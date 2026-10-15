@@ -124,11 +124,11 @@ To solve the lack of ADC pins on the Pi 5 and prevent Linux OS task scheduling j
 ## 📅 High-Velocity Roadmap (5 Phases)
 
 ### 🚀 Phase 1: Software Architecture & Environment Skeleton (Days 1–5)
-- [ ] Initialize modular Python project with `pyproject.toml` or `requirements.txt`.
-- [ ] Create mock abstractions for all hardware components:
-  - `actuators/mock_servo.py` vs `actuators/gpio_servo.py`
-  - `diagnostics/mock_serial.py` vs `diagnostics/serial_reader.py`
-- [ ] Implement standardized unified I/O message envelope:
+- [x] Initialize modular Python project with `pyproject.toml` or `requirements.txt`.
+- [x] Create mock abstractions for all hardware components:
+  - `actuators/mock_actuator.py` vs `actuators/gpio_servo.py`
+  - `diagnostics/mock_serial.py` vs `diagnostics/serial_monitor.py`
+- [x] Implement standardized unified I/O message envelope:
   ```json
   {
     "query_id": "uuid",

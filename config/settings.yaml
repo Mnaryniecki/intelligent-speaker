@@ -1,0 +1,16 @@
+# Configuration Settings for Autonomous Intelligent Speaker (HRI Core)
+
+network:
+  lan_ollama_host: "http://localhost:11434"
+  lan_model: "qwen2.5-coder:3b"
+  lan_timeout_s: 3.5
+
+hardware:
+  actuator_simulated_delay_ms: 15.0
+  diagnostics_simulated_latency_ms: 10.0
+
+audio:
+  whisper_model: "base"
+  compute_type: "float16" # use "int8" when deployed to Raspberry Pi 5
+  device: "cuda"          # "cpu" on Raspberry Pi 5
+  sample_rate: 16000
