@@ -1,0 +1,108 @@
+# ========================================================
+# 🛡️ ACADEMIC INTEGRITY & ANTI-PLAGIARISM (JSA) SAFEGUARDS
+# Prevent accidental git commit of thesis text, drafts, & papers
+# ========================================================
+thesis/
+manuscript/
+paper/
+drafts/
+notes/
+*.tex
+*.pdf
+*.docx
+*.doc
+*.odt
+handoff.md
+HANDOFF.md
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.run.xml
+*.synctex.gz
+*.toc
+*.lot
+*.lof
+*.nav
+*.snm
+*.vrb
+
+# ========================================================
+# 🐍 PYTHON & VIRTUAL ENVIRONMENTS
+# ========================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.venv/
+venv/
+ENV/
+env/
+
+# ========================================================
+# 🔑 CREDENTIALS, SECRETS & TOKENS
+# ========================================================
+.env
+.env.*
+*.key
+*.pem
+secrets/
+*token*
+*.kdbx
+
+# ========================================================
+# 🎙️ AUDIO RECORDINGS & MEDIA
+# ========================================================
+*.wav
+*.mp3
+*.webm
+*.ogg
+*.flac
+*.m4a
+input.wav
+response.wav
+temp/
+tmp/
+
+# ========================================================
+# 📊 BENCHMARK LOGS & LARGE BINARIES
+# ========================================================
+*.log
+diagnostics_dump/
+serial_capture.bin
+*.sqlite3
+*.db
+
+# ========================================================
+# 💻 OS & IDE ARTIFACTS
+# ========================================================
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.directory
