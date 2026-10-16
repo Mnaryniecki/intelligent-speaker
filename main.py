@@ -44,7 +44,17 @@ def main():
     parser.add_argument("--robot", type=str, default="arm", choices=["arm", "mobile", "default"],
                         help="Robot platform profile to load (arm: 3-DOF manipulator, mobile: 2-wheel parallel |--| differential drive, default: generic PWM)")
     parser.add_argument("--gui", action="store_true", help="Launch native 2D desktop Tkinter visualization window")
+    parser.add_argument("--web", action="store_true", help="Launch J.A.R.V.I.S. Web Dashboard on http://localhost:8000")
+    parser.add_argument("--port", type=int, default=8000, help="Port for Web Dashboard (default: 8000)")
     args = parser.parse_args()
+
+    # Launch Web Dashboard if flag is passed
+    if args.web:
+        import uvicorn
+        from src.web.app import app
+        print(f"🌐 Launching J.A.R.V.I.S. Web Dashboard on http://localhost:{args.port} (Press Ctrl+C to stop)...")
+        uvicorn.run(app, host="0.0.0.0", port=args.port)
+        return
 
     # Initialize robot interface based on flag
     robot = load_robot(args.robot)

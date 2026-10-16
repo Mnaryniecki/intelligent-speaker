@@ -1,0 +1,468 @@
+/* J.A.R.V.I.S. Sci-Fi Glassmorphism Stylesheet */
+:root {
+  --primary-cyan: #00f0ff;
+  --primary-cyan-glow: rgba(0, 240, 255, 0.45);
+  --primary-cyan-dim: rgba(0, 240, 255, 0.15);
+  --accent-blue: #0088ff;
+  --bg-dark: #050811;
+  --bg-card: rgba(8, 16, 28, 0.72);
+  --border-cyan: rgba(0, 240, 255, 0.28);
+  --text-main: #e0f8ff;
+  --text-muted: #6b8ea6;
+  --font-hud: 'Orbitron', monospace;
+  --font-data: 'Rajdhani', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body, html {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-dark);
+  font-family: var(--font-data);
+  color: var(--text-main);
+  user-select: none;
+}
+
+/* 3D WebGL Background Container */
+#canvas-container {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 1;
+  pointer-events: none;
+}
+
+/* Main HUD Overlay */
+.hud-overlay {
+  position: relative;
+  z-index: 10;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 24px 32px;
+  pointer-events: none;
+}
+
+/* Enable pointer events on interactive children */
+.hud-header, .hud-card, .hud-footer, .speech-bubble {
+  pointer-events: auto;
+}
+
+/* Top Navigation & System Status */
+.hud-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border-cyan);
+  padding-bottom: 12px;
+}
+
+.hud-logo {
+  display: flex;
+  flex-direction: column;
+}
+
+.hud-glitch {
+  font-family: var(--font-hud);
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 4px;
+  color: var(--primary-cyan);
+  text-shadow: 0 0 16px var(--primary-cyan-glow);
+}
+
+.hud-sub {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: var(--text-muted);
+}
+
+.system-status-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-cyan);
+  padding: 6px 14px;
+  border-radius: 20px;
+  font-family: var(--font-hud);
+  font-size: 11px;
+  letter-spacing: 1.5px;
+  color: var(--primary-cyan);
+  backdrop-filter: blur(8px);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--primary-cyan);
+  box-shadow: 0 0 8px var(--primary-cyan);
+}
+
+.status-dot.pulse {
+  animation: dotPulse 2s infinite ease-in-out;
+}
+
+@keyframes dotPulse {
+  0%, 100% { opacity: 0.4; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+/* Corner Glassmorphism Cards */
+.hud-card {
+  position: absolute;
+  width: 320px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-cyan);
+  border-radius: 12px;
+  padding: 16px;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4), inset 0 0 12px var(--primary-cyan-dim);
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.hud-card:hover {
+  border-color: var(--primary-cyan);
+  box-shadow: 0 12px 40px rgba(0, 240, 255, 0.15), inset 0 0 16px var(--primary-cyan-dim);
+}
+
+.top-left-card {
+  top: 80px;
+  left: 32px;
+}
+
+.top-right-card {
+  top: 80px;
+  right: 32px;
+}
+
+.bottom-right-card {
+  bottom: 100px;
+  right: 32px;
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-hud);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+  color: var(--primary-cyan);
+  margin-bottom: 12px;
+  border-bottom: 1px solid rgba(0, 240, 255, 0.15);
+  padding-bottom: 6px;
+}
+
+.card-header .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* Spotify / Media Card Styles */
+.media-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.media-artist {
+  font-size: 13px;
+  color: var(--primary-cyan);
+  margin-bottom: 12px;
+}
+
+.media-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-ctrl {
+  background: rgba(0, 240, 255, 0.08);
+  border: 1px solid var(--border-cyan);
+  color: var(--primary-cyan);
+  border-radius: 6px;
+  width: 32px;
+  height: 32px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  transition: all 0.2s ease;
+}
+
+.btn-ctrl:hover {
+  background: var(--primary-cyan);
+  color: #000;
+  box-shadow: 0 0 12px var(--primary-cyan-glow);
+}
+
+.btn-play {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  font-size: 13px;
+}
+
+.volume-slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.volume-slider-wrap input[type="range"] {
+  width: 70px;
+  accent-color: var(--primary-cyan);
+  cursor: pointer;
+}
+
+/* Robot Telemetry Card Styles */
+.telemetry-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.tele-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.tele-label {
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--text-muted);
+}
+
+.tele-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.joints-strip {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  background: rgba(0, 240, 255, 0.05);
+  border-radius: 4px;
+  padding: 4px 8px;
+  color: var(--primary-cyan);
+}
+
+/* 3-Tier Latency Benchmark Card */
+.tier-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.tier-badge {
+  background: var(--primary-cyan);
+  color: #000;
+  font-family: var(--font-hud);
+  font-size: 11px;
+  font-weight: 900;
+  padding: 3px 8px;
+  border-radius: 4px;
+}
+
+.tier-reason {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.latency-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.lat-row {
+  display: flex;
+  justify-content: space-between;
+}
+
+.lat-row strong {
+  color: var(--primary-cyan);
+}
+
+/* Center Transcript Banner (Below Center Orb) */
+.hud-center-transcript {
+  position: absolute;
+  top: 66%;
+  left: 50%;
+  transform: translate(-50%, 0);
+  width: 100%;
+  max-width: 680px;
+  text-align: center;
+}
+
+.speech-bubble {
+  background: rgba(8, 16, 28, 0.85);
+  border: 1px solid var(--border-cyan);
+  border-radius: 12px;
+  padding: 12px 24px;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 0 24px rgba(0, 240, 255, 0.12);
+  display: inline-block;
+}
+
+.ai-prefix {
+  font-family: var(--font-hud);
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--primary-cyan);
+  margin-right: 8px;
+}
+
+.ai-text {
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+}
+
+/* Bottom Command Input Bar & Mic Button */
+.hud-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+}
+
+.command-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 720px;
+}
+
+.mic-button {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: var(--bg-card);
+  border: 2px solid var(--primary-cyan);
+  color: var(--primary-cyan);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  backdrop-filter: blur(10px);
+  flex-shrink: 0;
+}
+
+.mic-icon {
+  width: 22px;
+  height: 22px;
+  z-index: 2;
+}
+
+.mic-button:hover, .mic-button.listening {
+  background: var(--primary-cyan);
+  color: #000;
+  box-shadow: 0 0 28px var(--primary-cyan-glow);
+}
+
+.mic-button.listening .mic-ring {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  right: -6px;
+  bottom: -6px;
+  border: 2px solid var(--primary-cyan);
+  border-radius: 50%;
+  animation: ringPulse 1.2s infinite ease-out;
+}
+
+@keyframes ringPulse {
+  0% { transform: scale(0.9); opacity: 1; }
+  100% { transform: scale(1.5); opacity: 0; }
+}
+
+.input-wrap {
+  display: flex;
+  align-items: center;
+  background: var(--bg-card);
+  border: 1px solid var(--border-cyan);
+  border-radius: 28px;
+  padding: 6px 8px 6px 20px;
+  flex-grow: 1;
+  backdrop-filter: blur(14px);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4), inset 0 0 8px var(--primary-cyan-dim);
+  transition: border-color 0.3s ease;
+}
+
+.input-wrap:focus-within {
+  border-color: var(--primary-cyan);
+  box-shadow: 0 0 20px var(--primary-cyan-glow);
+}
+
+.input-wrap input {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #fff;
+  font-family: var(--font-data);
+  font-size: 16px;
+  font-weight: 500;
+  width: 100%;
+}
+
+.input-wrap input::placeholder {
+  color: var(--text-muted);
+}
+
+.send-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(0, 240, 255, 0.15);
+  border: 1px solid var(--border-cyan);
+  color: var(--primary-cyan);
+  font-family: var(--font-hud);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  padding: 8px 16px;
+  border-radius: 20px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.send-button svg {
+  width: 12px;
+  height: 12px;
+}
+
+.send-button:hover {
+  background: var(--primary-cyan);
+  color: #000;
+  box-shadow: 0 0 16px var(--primary-cyan-glow);
+}
