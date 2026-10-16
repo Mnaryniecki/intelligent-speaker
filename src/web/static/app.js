@@ -449,17 +449,70 @@ async function startRecording() {
     systemState = 'listening';
 
     micBtn.classList.add('listening');
-    systemStateLabel.textContent = 'LISTENING... (Click mic to stop & send)';
-    responseText.textContent = "Listening to your voice... Speak now, then click the mic button to send.";
+    systemStateLabel.textContent = 'LISTENING... (Click mic to send)';
+    responseText.textContent = "Listening to your voice... Speak now, then click the mic button (or pause) to send.";
 
-    // Automatic safety stop after 5.5 seconds of recording
+    // Voice Activity Detection (VAD) via Web Audio API
+    let speechDetected = false;
+    let silenceStartTime = null;
+    let vadAudioCtx = null;
+    let vadAnalyser = null;
+    let vadInterval = null;
+
+    try {
+      vadAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const vadSource = vadAudioCtx.createMediaStreamSource(stream);
+      vadAnalyser = vadAudioCtx.createAnalyser();
+      vadAnalyser.fftSize = 256;
+      vadSource.connect(vadAnalyser);
+
+      const vadData = new Uint8Array(vadAnalyser.frequencyBinCount);
+
+      vadInterval = setInterval(() => {
+        if (!isRecording) {
+          clearInterval(vadInterval);
+          if (vadAudioCtx && vadAudioCtx.state !== 'closed') {
+            vadAudioCtx.close().catch(() => {});
+          }
+          return;
+        }
+
+        vadAnalyser.getByteFrequencyData(vadData);
+        let sum = 0;
+        for (let i = 0; i < vadData.length; i++) sum += vadData[i];
+        const micLevel = sum / (vadData.length * 255.0);
+
+        if (micLevel > 0.03) {
+          // User is actively speaking
+          speechDetected = true;
+          silenceStartTime = null;
+          systemStateLabel.textContent = 'LISTENING... (Voice detected)';
+        } else {
+          // Silence or pause
+          if (speechDetected) {
+            if (silenceStartTime === null) {
+              silenceStartTime = Date.now();
+            } else if (Date.now() - silenceStartTime > 1800) {
+              // 1.8s of silence after speech -> auto-stop and send
+              console.log("Natural silence detected for 1.8s after speech. Submitting.");
+              clearInterval(vadInterval);
+              stopRecording();
+            }
+          }
+        }
+      }, 100);
+    } catch (vadErr) {
+      console.warn("VAD analyser warning:", vadErr);
+    }
+
+    // Generous safety ceiling (35s) so speech is never cut off prematurely
     clearTimeout(autoStopRecordingTimer);
     autoStopRecordingTimer = setTimeout(() => {
       if (isRecording) {
-        console.log("Auto-stopping recording after 5.5s timeout.");
+        console.log("Max recording duration reached (35s).");
         stopRecording();
       }
-    }, 5500);
+    }, 35000);
 
   } catch (err) {
     console.error("Microphone access error:", err);
