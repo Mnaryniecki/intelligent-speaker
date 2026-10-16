@@ -191,8 +191,9 @@ const systemStateLabel = document.getElementById('system-state-label');
 
 let recognition = null;
 let isListening = false;
+let autoStopTimer = null;
 
-// Initialize Web Speech API if supported
+// Initialize Web Speech API if supported by the browser
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (SpeechRecognition) {
   recognition = new SpeechRecognition();
@@ -204,22 +205,38 @@ if (SpeechRecognition) {
     isListening = true;
     systemState = 'listening';
     micBtn.classList.add('listening');
-    systemStateLabel.textContent = 'LISTENING...';
-    responseText.textContent = "Listening to voice input...";
+    systemStateLabel.textContent = 'LISTENING... (Click to stop)';
+    responseText.textContent = "Listening to your voice...";
+
+    // Safety timeout: automatically stop listening after 6 seconds of silence
+    clearTimeout(autoStopTimer);
+    autoStopTimer = setTimeout(() => {
+      if (isListening) {
+        console.log("Auto-stopping listener after timeout.");
+        stopListening();
+      }
+    }, 6000);
   };
 
   recognition.onresult = (event) => {
+    clearTimeout(autoStopTimer);
     const transcript = event.results[0][0].transcript;
     queryInput.value = transcript;
+    stopListening();
     executeUserQuery(transcript);
   };
 
   recognition.onerror = (event) => {
     console.warn("Speech recognition error:", event.error);
+    clearTimeout(autoStopTimer);
     stopListening();
+    if (event.error !== 'no-speech') {
+      responseText.textContent = `Mic note: ${event.error}. You can also type in the textbox.`;
+    }
   };
 
   recognition.onend = () => {
+    clearTimeout(autoStopTimer);
     stopListening();
   };
 }
@@ -229,17 +246,28 @@ function startListening() {
   if (recognition) {
     try {
       recognition.start();
-    } catch (e) {}
+    } catch (e) {
+      console.warn("Could not start recognition:", e);
+      stopListening();
+    }
   } else {
-    // Fallback if browser doesn't support Web Speech API
-    systemState = 'listening';
-    micBtn.classList.add('listening');
-    systemStateLabel.textContent = 'LISTENING...';
+    // Browser does not support Web Speech API (e.g. Firefox or Linux Chromium)
+    responseText.textContent = "Voice STT is not supported in this browser. Please type in the textbox or use Chrome.";
+    systemStateLabel.textContent = "TYPE IN TEXTBOX";
+    setTimeout(() => {
+      systemStateLabel.textContent = "SYSTEM ONLINE";
+    }, 3000);
   }
 }
 
 function stopListening() {
+  clearTimeout(autoStopTimer);
   isListening = false;
+  if (recognition) {
+    try {
+      recognition.stop();
+    } catch (e) {}
+  }
   if (systemState === 'listening') {
     systemState = 'idle';
   }
@@ -249,7 +277,6 @@ function stopListening() {
 
 micBtn.addEventListener('click', () => {
   if (isListening) {
-    if (recognition) recognition.stop();
     stopListening();
   } else {
     startListening();
