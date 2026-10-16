@@ -8,6 +8,7 @@ Executes the 3-Tier Arbitration State Machine:
 
 import time
 import os
+from pathlib import Path
 import psutil
 from typing import Optional, Dict, Any, Union
 from ..schema import QueryContext
@@ -28,20 +29,33 @@ class HybridRouter:
     def __init__(
         self,
         robot: Optional[BaseRobot] = None,
-        lan_ollama_host: str = "http://localhost:11434",
-        lan_model: str = "qwen2.5-coder:3b",
-        lan_timeout_s: float = 3.5,
-        **kwargs  # Accept legacy actuator/diagnostics kwargs if provided
+        config_path: Optional[Union[str, Path]] = None,
+        lan_ollama_host: Optional[str] = None,
+        lan_model: Optional[str] = None,
+        lan_timeout_s: Optional[float] = None,
+        **kwargs  # Accept legacy kwargs if provided
     ):
         if robot is not None:
             self.robot = robot
         else:
             self.robot = load_robot()
 
+        # Load network & model settings from config/settings.yaml by default
+        if config_path is None:
+            config_path = Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
+
+        settings = {}
+        if Path(config_path).is_file():
+            import yaml
+            with open(config_path, "r", encoding="utf-8") as f:
+                settings = yaml.safe_load(f) or {}
+
+        net_cfg = settings.get("network", {})
+        self.lan_ollama_host = lan_ollama_host or net_cfg.get("lan_ollama_host", "http://localhost:11434")
+        self.lan_model = lan_model or net_cfg.get("lan_model", "qwen2.5-coder:3b")
+        self.lan_timeout_s = lan_timeout_s if lan_timeout_s is not None else float(net_cfg.get("lan_timeout_s", 3.5))
+
         self.classifier = DeterministicClassifier()
-        self.lan_ollama_host = lan_ollama_host
-        self.lan_model = lan_model
-        self.lan_timeout_s = lan_timeout_s
         self.process = psutil.Process(os.getpid())
 
     def _get_tools_spec(self):

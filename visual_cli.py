@@ -257,12 +257,7 @@ def main():
         viewer = RobotGuiViewer(robot)
         viewer.start()
 
-    router = HybridRouter(
-        robot=robot,
-        lan_ollama_host="http://localhost:11434",
-        lan_model="qwen2.5-coder:3b",
-        lan_timeout_s=3.5
-    )
+    router = HybridRouter(robot=robot)
 
     dashboard = LiveDashboard(robot, router)
     dashboard.run_live()

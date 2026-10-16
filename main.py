@@ -53,12 +53,7 @@ def main():
         viewer.start()
         print("🖥️  Desktop GUI viewer launched in background thread.\n")
 
-    router = HybridRouter(
-        robot=robot,
-        lan_ollama_host="http://localhost:11434",
-        lan_model="qwen2.5-coder:3b",
-        lan_timeout_s=3.5
-    )
+    router = HybridRouter(robot=robot)
 
     print(f"🕹️  Initial Robot State:  {robot.get_state_summary()}\n")
 
@@ -88,8 +83,8 @@ def main():
                 print(f"🕹️  Actuator State:  {ctx.actuator_state}")
             print(f"🤖 Response:      \"{ctx.response_text}\"\n")
 
-        except KeyboardInterrupt:
-            print("\nSession interrupted. Exiting...")
+        except (KeyboardInterrupt, EOFError):
+            print("\nSession closed. Exiting...")
             break
         except Exception as e:
             print(f"❌ Error: {e}")
