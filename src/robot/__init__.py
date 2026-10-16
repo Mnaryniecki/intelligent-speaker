@@ -18,7 +18,7 @@ def load_robot(config_source: Union[str, Path, Dict[str, Any]] = None) -> BaseRo
     robots_dir = Path(__file__).resolve().parent.parent.parent / "config" / "robots"
 
     if config_source is None or config_source == "default":
-        target_path = robots_dir / "default_robot.yaml"
+        target_path = robots_dir / "arm_robot.yaml"
         if target_path.exists():
             with open(target_path, "r", encoding="utf-8") as f:
                 config = yaml.safe_load(f).get("robot", {})
