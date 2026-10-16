@@ -4,16 +4,18 @@ Exposes REST APIs for browser interaction, query processing, telemetry streams,
 and serves the futuristic J.A.R.V.I.S. dual-layer 3D point-cloud orb dashboard.
 """
 
+import urllib.parse
 from pathlib import Path
 from typing import Dict, Any, Optional
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, Query
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from ..router.engine import HybridRouter
 from ..robot import load_robot
 from ..audio.stt import get_whisper_transcriber
+from ..audio.tts import get_qwen_tts
 
 app = FastAPI(
     title="Autonomous Intelligent Speaker - Web Companion",
@@ -61,6 +63,7 @@ def process_user_query(req: QueryRequest) -> Dict[str, Any]:
         "total_latency_ms": round(ctx.total_latency_ms, 2),
         "routing_latency_ms": round(ctx.routing_latency_ms, 3),
         "inference_latency_ms": round(ctx.inference_latency_ms, 2),
+        "audio_url": f"/api/tts?text={urllib.parse.quote(ctx.response_text)}",
         "state": router.robot.get_state() if router.robot else {},
         "telemetry": router.robot.get_telemetry() if router.robot else {},
         "media": router.services.media.get_status() if router.services else {},
@@ -88,6 +91,7 @@ async def process_user_audio(file: UploadFile = File(...)) -> Dict[str, Any]:
             "total_latency_ms": 0.0,
             "routing_latency_ms": 0.0,
             "inference_latency_ms": 0.0,
+            "audio_url": None,
             "state": router.robot.get_state() if router.robot else {},
             "telemetry": router.robot.get_telemetry() if router.robot else {},
             "media": router.services.media.get_status() if router.services else {},
@@ -104,10 +108,29 @@ async def process_user_audio(file: UploadFile = File(...)) -> Dict[str, Any]:
         "total_latency_ms": round(ctx.total_latency_ms, 2),
         "routing_latency_ms": round(ctx.routing_latency_ms, 3),
         "inference_latency_ms": round(ctx.inference_latency_ms, 2),
+        "audio_url": f"/api/tts?text={urllib.parse.quote(ctx.response_text)}",
         "state": router.robot.get_state() if router.robot else {},
         "telemetry": router.robot.get_telemetry() if router.robot else {},
         "media": router.services.media.get_status() if router.services else {},
     }
+
+
+@app.get("/api/tts")
+def generate_speech_endpoint(
+    text: str = Query(..., description="Text to synthesize with Qwen3-TTS"),
+    speaker: Optional[str] = Query(None, description="Optional neural speaker identity")
+):
+    """Synthesizes text using Qwen3-TTS and streams back 24kHz PCM WAV audio."""
+    clean_text = text.strip()
+    if not clean_text:
+        raise HTTPException(status_code=400, detail="Text cannot be empty.")
+
+    tts = get_qwen_tts()
+    wav_bytes = tts.synthesize_to_wav_bytes(clean_text, speaker=speaker)
+    if not wav_bytes:
+        raise HTTPException(status_code=500, detail="TTS synthesis produced empty audio.")
+
+    return Response(content=wav_bytes, media_type="audio/wav")
 
 
 @app.post("/api/transcribe")

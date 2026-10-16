@@ -117,3 +117,16 @@ def test_query_audio_empty(client, monkeypatch):
     data = response.json()
     assert data["query"] == ""
     assert "didn't catch that" in data["response_text"]
+
+
+def test_get_tts_endpoint(client, monkeypatch):
+    class MockTTS:
+        def synthesize_to_wav_bytes(self, text, speaker=None):
+            return b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00data\x00\x00\x00\x00"
+
+    monkeypatch.setattr("src.web.app.get_qwen_tts", lambda: MockTTS())
+
+    response = client.get("/api/tts?text=All+systems+operational")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.content.startswith(b"RIFF")

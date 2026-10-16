@@ -229,6 +229,59 @@ function speakResponse(text) {
   window.speechSynthesis.speak(utterance);
 }
 
+let currentTtsAudio = null;
+
+function playAssistantVoice(text, audioUrl) {
+  if (!text) return;
+
+  // 1. If backend Qwen-TTS audio_url is provided, stream neural audio
+  if (audioUrl) {
+    if (currentTtsAudio) {
+      try { currentTtsAudio.pause(); } catch (e) {}
+      currentTtsAudio = null;
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+
+    try {
+      const audio = new Audio(audioUrl);
+      currentTtsAudio = audio;
+
+      audio.onplay = () => {
+        isSpeaking = true;
+        systemState = 'speaking';
+        systemStateLabel.textContent = 'J.A.R.V.I.S. SPEAKING (Qwen3-TTS)...';
+      };
+
+      audio.onended = () => {
+        isSpeaking = false;
+        systemState = 'idle';
+        systemStateLabel.textContent = 'SYSTEM ONLINE';
+        currentTtsAudio = null;
+      };
+
+      audio.onerror = (e) => {
+        console.warn("Qwen3-TTS audio stream error, falling back to browser synthesis:", e);
+        currentTtsAudio = null;
+        speakResponse(text);
+      };
+
+      audio.play().catch((err) => {
+        console.warn("Audio play prevented or stream failed, falling back to browser synthesis:", err);
+        currentTtsAudio = null;
+        speakResponse(text);
+      });
+      return;
+    } catch (e) {
+      console.warn("Audio creation failed, falling back to browser synthesis:", e);
+    }
+  }
+
+  // 2. Fallback to client browser SpeechSynthesis
+  speakResponse(text);
+}
+
 // Ensure voices are loaded for Chrome/Firefox
 if ('speechSynthesis' in window) {
   window.speechSynthesis.onvoiceschanged = () => {
@@ -442,8 +495,8 @@ function handleQueryResult(data) {
   updateTelemetry(data.state, data.telemetry);
   updateMedia(data.media);
 
-  // Trigger TTS voice out loud (Outer Orb will deform dynamically to this!)
-  speakResponse(answer);
+  // Trigger TTS voice out loud (Plays Qwen3-TTS neural audio with browser fallback)
+  playAssistantVoice(answer, data.audio_url);
 }
 
 // ============================================================================

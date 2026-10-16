@@ -14,3 +14,7 @@ audio:
   compute_type: "float16" # use "int8" when deployed to Raspberry Pi 5
   device: "cuda"          # "cpu" on Raspberry Pi 5
   sample_rate: 16000
+  tts_model: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+  tts_speaker: "ryan"
+  tts_language: "english"
+  tts_device: "cuda"

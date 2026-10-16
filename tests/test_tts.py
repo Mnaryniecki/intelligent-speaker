@@ -1,0 +1,63 @@
+"""
+Unit Tests for the Qwen3-TTS Neural Speech Subsystem.
+Tests initialization, text cleaning, snapshot resolution, and WAV serialization.
+"""
+
+import io
+import wave
+import numpy as np
+import pytest
+from src.audio.tts import QwenTTS, get_qwen_tts, find_cached_snapshot
+
+
+def test_qwen_tts_initialization():
+    tts = QwenTTS(model_name="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", speaker="ryan", device="cpu")
+    assert tts.speaker == "ryan"
+    assert tts.device == "cpu"
+    assert tts.language == "english"
+    assert tts.is_custom_voice_model is True
+
+
+def test_qwen_tts_singleton():
+    t1 = get_qwen_tts()
+    t2 = get_qwen_tts()
+    assert t1 is t2
+
+
+def test_clean_text_for_speech():
+    tts = QwenTTS(device="cpu")
+    raw = "Hello **world**! Check [this link](https://example.com) and `print('code')`."
+    cleaned = tts.clean_text_for_speech(raw)
+    assert "**" not in cleaned
+    assert "https://" not in cleaned
+    assert "world" in cleaned
+    assert "print('code')" in cleaned
+
+
+def test_find_cached_snapshot():
+    # Should resolve existing cached model snapshot
+    snapshot = find_cached_snapshot("Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
+    assert snapshot is not None
+    assert "models--Qwen--Qwen3-TTS-12Hz-0.6B-CustomVoice" in snapshot
+
+
+def test_mock_synthesize_to_wav_bytes(monkeypatch):
+    tts = QwenTTS(device="cpu")
+
+    # Mock synthesize to return 0.5s of 24kHz audio
+    def mock_synthesize(text, **kwargs):
+        sr = 24000
+        samples = np.zeros(sr // 2, dtype=np.float32)
+        return samples, sr
+
+    monkeypatch.setattr(tts, "synthesize", mock_synthesize)
+
+    wav_bytes = tts.synthesize_to_wav_bytes("All systems operational.")
+    assert len(wav_bytes) > 44  # WAV header is 44 bytes
+
+    # Verify with standard wave module
+    buf = io.BytesIO(wav_bytes)
+    with wave.open(buf, "rb") as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getframerate() == 24000
+        assert wf.getsampwidth() == 2  # 16-bit PCM
