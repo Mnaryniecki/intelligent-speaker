@@ -71,6 +71,14 @@ class DeterministicClassifier:
             r"(?:what(?:'s|\s+is)\s+on\s+(?:my\s+)?(?:calendar|schedule)(?:\s+today)?|check\s+(?:my\s+)?calendar)",
             re.IGNORECASE
         )
+        self.test_pattern = re.compile(
+            r"^(?:test|ping|testing(?:\s+1\s*2\s*3)?|system\s+check)$",
+            re.IGNORECASE
+        )
+        self.greeting_pattern = re.compile(
+            r"^(?:hello|hi|hey(?:\s+jarvis)?|good\s+(?:morning|afternoon|evening)|yo(?:\s+jarvis)?)$",
+            re.IGNORECASE
+        )
 
     def classify(self, text: str) -> Optional[IntentMatch]:
         clean_text = text.strip()
@@ -168,6 +176,20 @@ class DeterministicClassifier:
                 tier="EDGE",
                 confidence=0.95,
                 params={"date": "today"}
+            )
+        if self.test_pattern.search(clean_text):
+            return IntentMatch(
+                intent="SYSTEM_PING",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+        if self.greeting_pattern.search(clean_text):
+            return IntentMatch(
+                intent="SYSTEM_GREETING",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
             )
 
         # No deterministic rule matched -> requires Tier 2 (LAN LLM) or Tier 3 (Cloud)

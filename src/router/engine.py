@@ -70,13 +70,14 @@ class HybridRouter:
                 "type": "function",
                 "function": {
                     "name": "play_music",
-                    "description": "Start playing music, ambient track, artist, or radio station",
+                    "description": "Play a specific song, artist, or radio station. ONLY call this when the user explicitly commands to play, listen to, or stream music. DO NOT call for greetings, tests, or general questions.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "query": {"type": "string", "description": "Song title, artist, genre, or radio station name", "default": "Daily Ambient Radio"},
-                            "radio": {"type": "boolean", "description": "Set to true if the user asked for a radio station or similar tracks for an artist/genre", "default": False}
-                        }
+                            "query": {"type": "string", "description": "Song title, artist, genre, or radio station name"},
+                            "radio": {"type": "boolean", "description": "Set to true if user requested radio station or similar tracks", "default": False}
+                        },
+                        "required": ["query"]
                     }
                 }
             },
@@ -383,6 +384,14 @@ class HybridRouter:
             ctx.response_text = self.services.calendar.get_summary(target_date)
             ctx.execution_success = True
 
+        elif match.intent == "SYSTEM_PING":
+            ctx.response_text = "All systems operational. J.A.R.V.I.S. is online and ready."
+            ctx.execution_success = True
+
+        elif match.intent == "SYSTEM_GREETING":
+            ctx.response_text = "Hello! J.A.R.V.I.S. is online and ready to assist."
+            ctx.execution_success = True
+
         # 2. Robot Actuation & Diagnostics
         elif match.intent == "SET_SERVO_ANGLE":
             channel = match.params.get("channel", 0)
@@ -425,13 +434,15 @@ class HybridRouter:
             telemetry = self.robot.get_telemetry()
             current_act_state = self.robot.get_state_summary()
             system_msg = (
-                "You are an intelligent voice assistant and smart home speaker supporting robotics. "
+                "You are J.A.R.V.I.S., an intelligent voice assistant supporting robotics and smart home IoT. "
                 "Keep answers very short, concise, and direct for text-to-speech. "
                 f"Platform: {getattr(self.robot, 'robot_type', 'generic').upper()}. "
                 f"Current telemetry: Bat={telemetry.get('battery_percent')}% Fault={telemetry.get('fault_code')}. "
                 f"Current robot state: {current_act_state}. "
-                "Tool instructions: "
-                "- For music / radio / audio playback: call play_music(query, radio=True/False), pause_music(), resume_music(), stop_music(), or set_volume(level). If user asked for a radio station or similar tracks, set radio=True. "
+                "CRITICAL INSTRUCTIONS ON CALLING TOOLS: "
+                "- DO NOT CALL TOOLS unless the user explicitly gave an action command (e.g. 'play music...', 'set timer...', 'drive...'). "
+                "- If the user says a greeting ('hello', 'hi'), a test phrase ('test', 'check'), or asks a general conversational question, DO NOT call any tool. Respond conversationally in plain text. "
+                "- For music / radio / audio playback: ONLY call play_music(query, radio=True/False) when user explicitly asks to play or listen to music. If user asked for a radio station or similar tracks, set radio=True. "
                 "- For schedule / calendar appointments: call add_calendar_event(title, time, date) or list_calendar_events(date). "
                 "- For countdown timers: call set_timer(duration_seconds, label) or cancel_timer(label). "
                 "- For robotic arm motion: call move_cartesian(x, y), trace_circle(steps, radius_cm), step_servo(channel, target_angle), set_servo_angle. "

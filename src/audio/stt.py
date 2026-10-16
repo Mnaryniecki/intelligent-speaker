@@ -1,0 +1,135 @@
+"""
+Local Speech-to-Text (STT) Engine using faster-whisper (CTranslate2).
+Provides on-device low-latency transcription for voice queries,
+operating completely decoupled from third-party cloud APIs (e.g. Google Speech API).
+"""
+
+import os
+import tempfile
+import logging
+from pathlib import Path
+from typing import Optional, Union, BinaryIO
+import yaml
+
+logger = logging.getLogger("stt_engine")
+
+
+class WhisperTranscriber:
+    """Wraps faster-whisper WhisperModel for local offline speech-to-text."""
+
+    def __init__(
+        self,
+        model_size: str = "base",
+        device: Optional[str] = None,
+        compute_type: Optional[str] = None,
+        config_path: Optional[str] = None
+    ):
+        # 1. Load defaults from settings.yaml if available
+        cfg_file = Path(config_path) if config_path else Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
+        if cfg_file.is_file():
+            try:
+                with open(cfg_file, "r") as f:
+                    cfg = yaml.safe_load(f)
+                    audio_cfg = cfg.get("audio", {})
+                    model_size = audio_cfg.get("whisper_model", model_size)
+                    device = device or audio_cfg.get("device", "cpu")
+                    compute_type = compute_type or audio_cfg.get("compute_type", "int8")
+            except Exception as e:
+                logger.warning(f"Failed to load audio config from {cfg_file}: {e}")
+
+        # 2. Check hardware accelerator availability
+        try:
+            import ctranslate2
+            cuda_count = ctranslate2.get_cuda_device_count()
+            if device == "cuda" and cuda_count == 0:
+                logger.info("CUDA requested but not available. Falling back to CPU with int8.")
+                device = "cpu"
+                compute_type = "int8"
+        except Exception:
+            device = "cpu"
+            compute_type = "int8"
+
+        self.model_size = model_size
+        self.device = device or "cpu"
+        self.compute_type = compute_type or "int8"
+
+        self._model = None
+        logger.info(f"Initialized WhisperTranscriber (model={self.model_size}, device={self.device}, compute={self.compute_type})")
+
+    @property
+    def model(self):
+        """Lazy load the WhisperModel upon first transcription call."""
+        if self._model is None:
+            from faster_whisper import WhisperModel
+            logger.info(f"Loading faster-whisper '{self.model_size}' onto {self.device}...")
+            self._model = WhisperModel(
+                self.model_size,
+                device=self.device,
+                compute_type=self.compute_type
+            )
+        return self._model
+
+    def transcribe(
+        self,
+        audio_input: Union[str, Path, bytes, BinaryIO],
+        language: Optional[str] = "en",
+        initial_prompt: Optional[str] = (
+            "J.A.R.V.I.S., test, ping, play music, pause, resume, stop, "
+            "set timer, check calendar, status, diagnostics, move servo, 6arelyhuman, d3r, kets4eki"
+        )
+    ) -> str:
+        """
+        Transcribes audio from a file path or raw bytes to text.
+        Supports WebM, WAV, OGG, MP3 containers through PyAV.
+        """
+        tmp_file_path = None
+        try:
+            if isinstance(audio_input, (bytes, bytearray)):
+                # Write in-memory bytes to temporary file for PyAV stream parsing
+                with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
+                    tmp.write(audio_input)
+                    tmp_file_path = tmp.name
+                input_source = tmp_file_path
+            elif hasattr(audio_input, "read"):
+                # Binary file-like object
+                content = audio_input.read()
+                with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
+                    tmp.write(content)
+                    tmp_file_path = tmp.name
+                input_source = tmp_file_path
+            else:
+                input_source = str(audio_input)
+
+            segments, info = self.model.transcribe(
+                input_source,
+                language=language,
+                beam_size=1,
+                initial_prompt=initial_prompt,
+                vad_filter=True,
+                vad_parameters=dict(min_silence_duration_ms=400)
+            )
+
+            transcription = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
+            return transcription.strip()
+
+        except Exception as e:
+            logger.error(f"STT transcription error: {e}")
+            return ""
+
+        finally:
+            if tmp_file_path and os.path.exists(tmp_file_path):
+                try:
+                    os.remove(tmp_file_path)
+                except OSError:
+                    pass
+
+
+# Global singleton instance for web/CLI reuse
+_transcriber_instance: Optional[WhisperTranscriber] = None
+
+
+def get_whisper_transcriber() -> WhisperTranscriber:
+    global _transcriber_instance
+    if _transcriber_instance is None:
+        _transcriber_instance = WhisperTranscriber()
+    return _transcriber_instance

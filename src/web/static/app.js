@@ -1,15 +1,21 @@
 /**
- * J.A.R.V.I.S. Dual-Layer Audio-Reactive Point Cloud Orb & Dashboard Controller.
- * Features:
- * - Three.js WebGL particle sphere:
- *   - Outer Layer: 3D point cloud rippling and deforming to voice frequencies.
- *   - Inner Layer: Static, rotating concentric core with state-dependent rotation speeds:
- *     * Idle: Normal rotation
- *     * Listening: Slower rotation
- *     * Processing / Routing: Rapid rotation
- * - Web Audio API AnalyserNode integration for real-time microphone displacement.
- * - Textbox & Speech recognition inputs routed to FastAPI /api/query.
- * - Live Spotify & Robot Telemetry polling.
+ * J.A.R.V.I.S. Sci-Fi Companion Dashboard & Dual-Layer 3D Point-Cloud Orb.
+ *
+ * Architecture Highlights:
+ * 1. Dual-Layer Three.js WebGL Hologram:
+ *    - Outer Layer: Point-cloud sphere rippling and deforming ONLY to assistant TTS speech.
+ *    - Inner Layer: Static concentric core rotating at state-dependent speeds:
+ *      * Idle: Normal speed (0.02)
+ *      * Listening: Slow speed (0.005)
+ *      * Processing: Rapid speed (0.09)
+ *      * Speaking: Moderate speed (0.035)
+ *    - Audio Reactivity: Strictly decoupled from user mic (mic does NOT deform the orb).
+ * 2. Cross-Browser Voice Pipeline (Zen, Brave, Firefox, Chrome):
+ *    - Uses standard HTML5 MediaRecorder API.
+ *    - Transcribes via local faster-whisper on backend (/api/query_audio).
+ * 3. Text-to-Speech (TTS):
+ *    - Native SpeechSynthesis with Zen/Firefox garbage-collection protection.
+ * 4. Hybrid Routing Telemetry & Spotify HUD.
  */
 
 // Global System State: 'idle' | 'listening' | 'processing' | 'speaking'
@@ -29,12 +35,10 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 container.appendChild(renderer.domElement);
 
-// --- A. OUTER POINT CLOUD LAYER (Voice-Reactive) ---
+// --- A. OUTER POINT CLOUD LAYER (Reacts ONLY to TTS Speech) ---
 const outerRadius = 2.4;
 const outerGeometry = new THREE.IcosahedronGeometry(outerRadius, 14);
 const outerVertexCount = outerGeometry.attributes.position.count;
-
-// Store original base positions for harmonic sine/audio displacement
 const outerOriginalPositions = new Float32Array(outerGeometry.attributes.position.array);
 
 const outerMaterial = new THREE.PointsMaterial({
@@ -62,7 +66,7 @@ const innerMaterial = new THREE.PointsMaterial({
 const innerCore = new THREE.Points(innerGeometry, innerMaterial);
 scene.add(innerCore);
 
-// Add subtle inner glowing ring
+// Subtle inner glowing ring
 const ringGeometry = new THREE.RingGeometry(1.05, 1.12, 64);
 const ringMaterial = new THREE.MeshBasicMaterial({
   color: 0x00f0ff,
@@ -82,56 +86,31 @@ window.addEventListener('resize', () => {
 });
 
 // ============================================================================
-// 2. WEB AUDIO API ANALYSER (Microphone Reactivity)
-// ============================================================================
-let audioCtx = null;
-let analyser = null;
-let micStream = null;
-let freqData = new Uint8Array(64);
-let audioLevel = 0.0;
-
-async function setupAudioAnalyser() {
-  if (audioCtx) return;
-  try {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 128;
-    freqData = new Uint8Array(analyser.frequencyBinCount);
-
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const source = audioCtx.createMediaStreamSource(micStream);
-    source.connect(analyser);
-    console.log("🎤 Web Audio Analyser connected.");
-  } catch (err) {
-    console.warn("Microphone access not granted or unavailable for audio analyser:", err);
-  }
-}
-
-// ============================================================================
-// 3. ANIMATION & RENDER LOOP
+// 2. ANIMATION & RENDER LOOP (TTS-Reactive Displacement Only)
 // ============================================================================
 let clock = new THREE.Clock();
+let isSpeaking = false;
+let ttsIntensity = 0.0;
 
 function animate() {
   requestAnimationFrame(animate);
 
   const elapsedTime = clock.getElapsedTime();
 
-  // 1. Sample Audio Frequencies
-  let avgAudio = 0;
-  if (analyser) {
-    analyser.getByteFrequencyData(freqData);
-    let sum = 0;
-    for (let i = 0; i < freqData.length; i++) {
-      sum += freqData[i];
-    }
-    avgAudio = sum / freqData.length / 255.0; // Normalized 0.0 to 1.0
+  // 1. Modulate TTS intensity envelope (Reacts ONLY during assistant speech)
+  if (isSpeaking) {
+    // Vocal cadence harmonics simulating syllables, pauses, and voice dynamics
+    const vocalCadence = Math.sin(elapsedTime * 10.0) * 0.35 + Math.sin(elapsedTime * 16.0) * 0.25;
+    const voiceShimmer = Math.sin(elapsedTime * 30.0) * 0.12;
+    const targetIntensity = Math.max(0.12, 0.65 + vocalCadence + voiceShimmer);
+    ttsIntensity += (targetIntensity - ttsIntensity) * 0.25;
+  } else {
+    // Smoothly decay to zero when silent
+    ttsIntensity += (0.0 - ttsIntensity) * 0.12;
+    if (ttsIntensity < 0.001) ttsIntensity = 0.0;
   }
 
-  // Smooth lerp of audio level
-  audioLevel += (avgAudio - audioLevel) * 0.25;
-
-  // 2. Outer Orb Animation (Idle harmonic breathing + Audio Rippling)
+  // 2. Outer Orb Vertex Displacement (Breathing + TTS Speech Waves)
   const posAttr = outerOrb.geometry.attributes.position;
   const positions = posAttr.array;
 
@@ -141,16 +120,15 @@ function animate() {
     const oy = outerOriginalPositions[idx + 1];
     const oz = outerOriginalPositions[idx + 2];
 
-    // Compute base radius length
     const len = Math.sqrt(ox * ox + oy * oy + oz * oz);
 
-    // Harmonic procedural breathing
-    const wave = Math.sin(len * 4.0 - elapsedTime * 2.5 + ox * 2.0) * 0.05;
+    // Gentle idle harmonic breathing
+    const breathingWave = Math.sin(len * 4.0 - elapsedTime * 2.5 + ox * 2.0) * 0.05;
 
-    // Audio-reactive displacement
-    const audioDisplacement = audioLevel * 0.65 * (1.0 + Math.sin(oz * 3.0 + elapsedTime * 6.0));
+    // TTS speech-only displacement (zero mic influence)
+    const ttsWave = ttsIntensity * 0.70 * (1.0 + Math.sin(oz * 4.5 + elapsedTime * 8.0) * 0.6);
 
-    const scale = 1.0 + (wave + audioDisplacement) / len;
+    const scale = 1.0 + (breathingWave + ttsWave) / len;
 
     positions[idx] = ox * scale;
     positions[idx + 1] = oy * scale;
@@ -158,18 +136,18 @@ function animate() {
   }
   posAttr.needsUpdate = true;
 
-  // Outer Orb Rotation
+  // Outer Orb continuous rotation
   outerOrb.rotation.y = elapsedTime * 0.12;
   outerOrb.rotation.x = Math.sin(elapsedTime * 0.08) * 0.15;
 
-  // 3. Inner Core Animation (State-dependent rotation speeds)
+  // 3. Inner Core State-Modulated Rotation Speed
   let innerSpeed = 0.02; // Normal idle speed
   if (systemState === 'listening') {
-    innerSpeed = 0.005;  // Rotates slower when listening
+    innerSpeed = 0.005;  // Rotates slower when listening to user
   } else if (systemState === 'processing') {
-    innerSpeed = 0.09;   // Rotates faster when processing queries
+    innerSpeed = 0.09;   // Rotates faster when processing / routing
   } else if (systemState === 'speaking') {
-    innerSpeed = 0.035;
+    innerSpeed = 0.035;  // Moderate pace during TTS speech
   }
 
   innerCore.rotation.y += innerSpeed;
@@ -181,7 +159,85 @@ function animate() {
 animate();
 
 // ============================================================================
-// 4. SPEECH RECOGNITION & QUERY DISPATCH
+// 3. TEXT-TO-SPEECH (TTS) SYNTHESIS CONTROLLER
+// ============================================================================
+let speechTimeout = null;
+
+function speakResponse(text) {
+  if (!text) return;
+  if (!('speechSynthesis' in window)) {
+    console.warn("SpeechSynthesis is not supported in this browser.");
+    systemState = 'idle';
+    systemStateLabel.textContent = 'SYSTEM ONLINE';
+    return;
+  }
+
+  // Cancel any ongoing speech
+  window.speechSynthesis.cancel();
+  clearTimeout(speechTimeout);
+
+  const cleanText = text.replace(/[*_#`]/g, '').trim();
+  const utterance = new SpeechSynthesisUtterance(cleanText);
+  utterance.rate = 1.04;
+  utterance.pitch = 1.0;
+  utterance.lang = 'en-US';
+
+  // Select preferred voice if available
+  const voices = window.speechSynthesis.getVoices();
+  const englishVoice = voices.find(v =>
+    v.lang.startsWith('en') &&
+    (v.name.includes('Natural') || v.name.includes('Google') || v.name.includes('Daniel') || v.name.includes('David'))
+  );
+  if (englishVoice) {
+    utterance.voice = englishVoice;
+  }
+
+  utterance.onstart = () => {
+    isSpeaking = true;
+    systemState = 'speaking';
+    systemStateLabel.textContent = 'J.A.R.V.I.S. SPEAKING...';
+  };
+
+  utterance.onend = () => {
+    isSpeaking = false;
+    clearTimeout(speechTimeout);
+    systemState = 'idle';
+    systemStateLabel.textContent = 'SYSTEM ONLINE';
+  };
+
+  utterance.onerror = (e) => {
+    console.warn("TTS utterance error:", e);
+    isSpeaking = false;
+    clearTimeout(speechTimeout);
+    systemState = 'idle';
+    systemStateLabel.textContent = 'SYSTEM ONLINE';
+  };
+
+  // Prevent Firefox/Zen garbage collection bug mid-speech
+  window.jarvisUtterance = utterance;
+
+  // Safety fallback timeout in case onend is dropped by the browser
+  const estimatedDurationMs = Math.max(2500, cleanText.length * 85);
+  speechTimeout = setTimeout(() => {
+    if (isSpeaking) {
+      isSpeaking = false;
+      systemState = 'idle';
+      systemStateLabel.textContent = 'SYSTEM ONLINE';
+    }
+  }, estimatedDurationMs);
+
+  window.speechSynthesis.speak(utterance);
+}
+
+// Ensure voices are loaded for Chrome/Firefox
+if ('speechSynthesis' in window) {
+  window.speechSynthesis.onvoiceschanged = () => {
+    window.speechSynthesis.getVoices();
+  };
+}
+
+// ============================================================================
+// 4. CROSS-BROWSER AUDIO RECORDING (Zen, Brave, Firefox, Chrome)
 // ============================================================================
 const micBtn = document.getElementById('mic-btn');
 const queryInput = document.getElementById('query-input');
@@ -189,114 +245,147 @@ const sendBtn = document.getElementById('send-btn');
 const responseText = document.getElementById('ai-response-text');
 const systemStateLabel = document.getElementById('system-state-label');
 
-let recognition = null;
-let isListening = false;
-let autoStopTimer = null;
+let mediaRecorder = null;
+let audioChunks = [];
+let activeStream = null;
+let isRecording = false;
+let autoStopRecordingTimer = null;
 
-// Initialize Web Speech API if supported by the browser
-const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (SpeechRecognition) {
-  recognition = new SpeechRecognition();
-  recognition.continuous = false;
-  recognition.interimResults = false;
-  recognition.lang = 'en-US';
+// Determine supported audio mime type
+function getSupportedMimeType() {
+  const types = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+    'audio/wav'
+  ];
+  for (const t of types) {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) {
+      return t;
+    }
+  }
+  return '';
+}
 
-  recognition.onstart = () => {
-    isListening = true;
-    systemState = 'listening';
-    micBtn.classList.add('listening');
-    systemStateLabel.textContent = 'LISTENING... (Click to stop)';
-    responseText.textContent = "Listening to your voice...";
+async function startRecording() {
+  if (isRecording) return;
 
-    // Safety timeout: automatically stop listening after 6 seconds of silence
-    clearTimeout(autoStopTimer);
-    autoStopTimer = setTimeout(() => {
-      if (isListening) {
-        console.log("Auto-stopping listener after timeout.");
-        stopListening();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    activeStream = stream;
+
+    const mimeType = getSupportedMimeType();
+    const options = mimeType ? { mimeType } : {};
+    mediaRecorder = new MediaRecorder(stream, options);
+    audioChunks = [];
+
+    mediaRecorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) {
+        audioChunks.push(event.data);
       }
-    }, 6000);
-  };
+    };
 
-  recognition.onresult = (event) => {
-    clearTimeout(autoStopTimer);
-    const transcript = event.results[0][0].transcript;
-    queryInput.value = transcript;
-    stopListening();
-    executeUserQuery(transcript);
-  };
+    mediaRecorder.onstop = async () => {
+      const blobType = mimeType || 'audio/webm';
+      const audioBlob = new Blob(audioChunks, { type: blobType });
 
-  recognition.onerror = (event) => {
-    console.warn("Speech recognition error:", event.error);
-    clearTimeout(autoStopTimer);
-    stopListening();
-    if (event.error !== 'no-speech') {
-      responseText.textContent = `Mic note: ${event.error}. You can also type in the textbox.`;
-    }
-  };
+      // Stop all mic tracks
+      if (activeStream) {
+        activeStream.getTracks().forEach(track => track.stop());
+        activeStream = null;
+      }
 
-  recognition.onend = () => {
-    clearTimeout(autoStopTimer);
-    stopListening();
-  };
-}
+      await sendAudioForTranscription(audioBlob);
+    };
 
-function startListening() {
-  setupAudioAnalyser();
-  if (recognition) {
-    try {
-      recognition.start();
-    } catch (e) {
-      console.warn("Could not start recognition:", e);
-      stopListening();
-    }
-  } else {
-    // Browser does not support Web Speech API (e.g. Firefox or Linux Chromium)
-    responseText.textContent = "Voice STT is not supported in this browser. Please type in the textbox or use Chrome.";
-    systemStateLabel.textContent = "TYPE IN TEXTBOX";
-    setTimeout(() => {
-      systemStateLabel.textContent = "SYSTEM ONLINE";
-    }, 3000);
-  }
-}
+    mediaRecorder.start(200);
+    isRecording = true;
+    systemState = 'listening';
 
-function stopListening() {
-  clearTimeout(autoStopTimer);
-  isListening = false;
-  if (recognition) {
-    try {
-      recognition.stop();
-    } catch (e) {}
-  }
-  if (systemState === 'listening') {
+    micBtn.classList.add('listening');
+    systemStateLabel.textContent = 'LISTENING... (Click mic to stop & send)';
+    responseText.textContent = "Listening to your voice... Speak now, then click the mic button to send.";
+
+    // Automatic safety stop after 5.5 seconds of recording
+    clearTimeout(autoStopRecordingTimer);
+    autoStopRecordingTimer = setTimeout(() => {
+      if (isRecording) {
+        console.log("Auto-stopping recording after 5.5s timeout.");
+        stopRecording();
+      }
+    }, 5500);
+
+  } catch (err) {
+    console.error("Microphone access error:", err);
+    isRecording = false;
     systemState = 'idle';
+    micBtn.classList.remove('listening');
+    systemStateLabel.textContent = 'SYSTEM ONLINE';
+    responseText.textContent = "Microphone access unavailable or denied. Please type your query in the textbox.";
   }
-  micBtn.classList.remove('listening');
-  systemStateLabel.textContent = 'SYSTEM ONLINE';
 }
 
+function stopRecording() {
+  clearTimeout(autoStopRecordingTimer);
+  if (!isRecording) return;
+  isRecording = false;
+  micBtn.classList.remove('listening');
+
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    mediaRecorder.stop();
+  }
+}
+
+async function sendAudioForTranscription(audioBlob) {
+  systemState = 'processing';
+  systemStateLabel.textContent = 'TRANSCRIBING & REASONING...';
+  responseText.textContent = "Transcribing voice via local faster-whisper...";
+
+  try {
+    const formData = new FormData();
+    formData.append('file', audioBlob, 'speech.webm');
+
+    const res = await fetch('/api/query_audio', {
+      method: 'POST',
+      body: formData
+    });
+
+    const data = await res.json();
+    handleQueryResult(data);
+
+  } catch (err) {
+    systemState = 'idle';
+    systemStateLabel.textContent = 'SYSTEM READY';
+    responseText.textContent = `Voice processing error: ${err.message}`;
+  }
+}
+
+// Mic button toggle
 micBtn.addEventListener('click', () => {
-  if (isListening) {
-    stopListening();
+  if (isRecording) {
+    stopRecording();
   } else {
-    startListening();
+    startRecording();
   }
 });
 
-// Textbox query dispatch
+// ============================================================================
+// 5. TEXTBOX QUERY DISPATCH
+// ============================================================================
 queryInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     const q = queryInput.value.trim();
-    if (q) executeUserQuery(q);
+    if (q) executeTextQuery(q);
   }
 });
 
 sendBtn.addEventListener('click', () => {
   const q = queryInput.value.trim();
-  if (q) executeUserQuery(q);
+  if (q) executeTextQuery(q);
 });
 
-async function executeUserQuery(query) {
+async function executeTextQuery(query) {
   systemState = 'processing';
   systemStateLabel.textContent = 'REASONING & ROUTING...';
   responseText.textContent = `Processing: "${query}"...`;
@@ -309,42 +398,7 @@ async function executeUserQuery(query) {
     });
 
     const data = await res.json();
-
-    systemState = 'speaking';
-    systemStateLabel.textContent = 'DISPATCH COMPLETED';
-    responseText.textContent = data.response_text || "Query executed.";
-
-    // Update 3-Tier Latency Card
-    document.getElementById('tier-badge').textContent = data.selected_tier || 'EDGE';
-    document.getElementById('tier-reason').textContent = data.routing_reason || '';
-    document.getElementById('lat-total').textContent = `${data.total_latency_ms} ms`;
-    document.getElementById('lat-routing').textContent = `${data.routing_latency_ms} ms`;
-    document.getElementById('lat-inference').textContent = `${data.inference_latency_ms} ms`;
-
-    // Tier badge color coding
-    const badge = document.getElementById('tier-badge');
-    if (data.selected_tier === 'EDGE') {
-      badge.style.background = '#00f0ff';
-      badge.style.color = '#000';
-    } else if (data.selected_tier === 'LAN') {
-      badge.style.background = '#00ff88';
-      badge.style.color = '#000';
-    } else {
-      badge.style.background = '#ffb300';
-      badge.style.color = '#000';
-    }
-
-    // Refresh telemetry and media HUD
-    updateTelemetry(data.state, data.telemetry);
-    updateMedia(data.media);
-
-    queryInput.value = '';
-
-    // Revert state to idle after speech display
-    setTimeout(() => {
-      systemState = 'idle';
-      systemStateLabel.textContent = 'SYSTEM ONLINE';
-    }, 3500);
+    handleQueryResult(data);
 
   } catch (err) {
     systemState = 'idle';
@@ -353,8 +407,47 @@ async function executeUserQuery(query) {
   }
 }
 
+function handleQueryResult(data) {
+  // Update query textbox with transcribed text if voice was used
+  if (data.query) {
+    queryInput.value = data.query;
+  }
+
+  // Update AI Response Text
+  const answer = data.response_text || "Query executed.";
+  responseText.textContent = answer;
+
+  // Update 3-Tier Latency Benchmark Card
+  const tier = data.selected_tier || 'EDGE';
+  const badge = document.getElementById('tier-badge');
+  badge.textContent = tier;
+  document.getElementById('tier-reason').textContent = data.routing_reason || '';
+  document.getElementById('lat-total').textContent = `${data.total_latency_ms} ms`;
+  document.getElementById('lat-routing').textContent = `${data.routing_latency_ms} ms`;
+  document.getElementById('lat-inference').textContent = `${data.inference_latency_ms} ms`;
+
+  // Color code tier badge
+  if (tier === 'EDGE') {
+    badge.style.background = '#00f0ff';
+    badge.style.color = '#000';
+  } else if (tier === 'LAN') {
+    badge.style.background = '#00ff88';
+    badge.style.color = '#000';
+  } else {
+    badge.style.background = '#ffb300';
+    badge.style.color = '#000';
+  }
+
+  // Refresh HUD components
+  updateTelemetry(data.state, data.telemetry);
+  updateMedia(data.media);
+
+  // Trigger TTS voice out loud (Outer Orb will deform dynamically to this!)
+  speakResponse(answer);
+}
+
 // ============================================================================
-// 5. HUD TELEMETRY & MEDIA UPDATERS
+// 6. HUD TELEMETRY & MEDIA UPDATERS
 // ============================================================================
 function updateTelemetry(state, telemetry) {
   if (state && state.cartesian_pose) {
@@ -383,7 +476,7 @@ function updateMedia(media) {
   if (!media) return;
   document.getElementById('media-track').textContent = media.current_track || 'Daily Ambient Radio';
   document.getElementById('media-artist').textContent = media.is_radio ? 'Spotify Dynamic Radio' : (media.current_artist || 'Local Stream');
-  
+
   const playBtn = document.getElementById('media-toggle');
   if (media.status === 'PLAYING') {
     playBtn.innerHTML = '&#10074;&#10074;'; // Pause icon
@@ -395,8 +488,7 @@ function updateMedia(media) {
 // Media Controls Event Listeners
 document.getElementById('media-toggle').addEventListener('click', async () => {
   try {
-    const res = await fetch('/api/media/toggle', { method: 'POST' });
-    const data = await res.json();
+    await fetch('/api/media/toggle', { method: 'POST' });
     fetchState();
   } catch (e) {}
 });
