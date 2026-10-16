@@ -82,6 +82,36 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "move_cartesian",
+                    "description": "Move robotic arm end-effector to Cartesian coordinates (X, Y in cm) using Inverse Kinematics",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "x": {"type": "number", "description": "Target X coordinate in cm"},
+                            "y": {"type": "number", "description": "Target Y coordinate in cm"}
+                        },
+                        "required": ["x", "y"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "drive",
+                    "description": "Navigate 2-wheel differential drive robot by translating distance (cm) and rotating relative heading angle (deg)",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "distance_cm": {"type": "number", "description": "Forward/backward translation distance in cm"},
+                            "angle_deg": {"type": "number", "description": "Relative rotation angle in degrees", "default": 0.0}
+                        },
+                        "required": ["distance_cm"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "emergency_stop",
                     "description": "Emergency stop: cut power immediately to all motors and actuators",
                     "parameters": {"type": "object", "properties": {}}
@@ -104,6 +134,17 @@ class HybridRouter:
             delay = float(args.get("delay_seconds", 0.5))
             res = self.robot.step_pwm(ch, target, step, delay)
             return res.get("message", f"Stepped channel {ch} to {target}.")
+        elif name in ("move_cartesian", "arm_move"):
+            x = float(args.get("x", 15.0))
+            y = float(args.get("y", 12.0))
+            z = float(args.get("z", 0.0))
+            res = self.robot.move_cartesian(x, y, z)
+            return res.get("message", f"Moved arm to Cartesian (X={x}, Y={y})")
+        elif name in ("drive", "nav_to", "move_robot"):
+            dist = float(args.get("distance_cm", args.get("distance", 0.0)))
+            angle = float(args.get("angle_deg", args.get("angle", 0.0)))
+            res = self.robot.drive(dist, angle)
+            return res.get("message", f"Drove robot {dist} cm, turned {angle}°")
         elif name == "emergency_stop":
             self.robot.emergency_stop()
             return "Emergency stop activated. All robot actuators halted."
@@ -196,7 +237,7 @@ class HybridRouter:
                         parsed_actions.append((fn_name, fn_args))
 
             # 2. Extract JSON tool calls from content (including multi-line sequential JSON)
-            if not parsed_actions and ("step_servo" in content or "set_servo_angle" in content or "emergency_stop" in content):
+            if not parsed_actions and any(t in content for t in ("step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "emergency_stop")):
                 cleaned = re.sub(r"```json\s*", "", content)
                 cleaned = re.sub(r"```\s*", "", cleaned)
 

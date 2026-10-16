@@ -167,6 +167,34 @@ class SerialRobot(BaseRobot):
             "message": "EMERGENCY STOP command transmitted over serial."
         }
 
+    def move_cartesian(self, x: float, y: float, z: Optional[float] = None) -> Dict[str, Any]:
+        start = time.perf_counter()
+        cmd = f"CMD:ARM_MOVE {x:.1f} {y:.1f} {z if z is not None else 0.0:.1f}"
+        sent = self._send_command(cmd)
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return {
+            "success": sent,
+            "target": {"x": x, "y": y, "z": z},
+            "elapsed_ms": elapsed_ms,
+            "message": f"Transmitted Cartesian move ({x:.1f}, {y:.1f}) to robot MCU"
+        }
+
+    def drive(self, distance_cm: float, angle_deg: float = 0.0) -> Dict[str, Any]:
+        start = time.perf_counter()
+        cmd = f"CMD:NAV_DRIVE {distance_cm:.1f} {angle_deg:.1f}"
+        sent = self._send_command(cmd)
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return {
+            "success": sent,
+            "distance_cm": distance_cm,
+            "angle_deg": angle_deg,
+            "elapsed_ms": elapsed_ms,
+            "message": f"Transmitted differential drive command (dist={distance_cm:.1f}cm, turn={angle_deg:.1f}°) to robot MCU"
+        }
+
+    def get_pose(self) -> Dict[str, Any]:
+        return {"x": 0.0, "y": 0.0}
+
     def get_telemetry(self) -> Dict[str, Any]:
         self._read_incoming_telemetry()
         return dict(self._latest_telemetry)

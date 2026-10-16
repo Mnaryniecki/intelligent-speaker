@@ -12,6 +12,7 @@ import sys
 import time
 import math
 import select
+import argparse
 from pathlib import Path
 from typing import Dict, Any, Optional
 
@@ -19,7 +20,7 @@ from typing import Dict, Any, Optional
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.robot import load_robot, BaseRobot
+from src.robot import load_robot, BaseRobot, RobotGuiViewer
 from src.router.engine import HybridRouter
 
 
@@ -244,7 +245,18 @@ class LiveDashboard:
 
 
 def main():
-    robot = load_robot()
+    parser = argparse.ArgumentParser(description="Live Interactive Visual CLI with Needle Dial & Telemetry")
+    parser.add_argument("--robot", type=str, default="arm", choices=["arm", "mobile", "default"],
+                        help="Robot platform profile (arm, mobile, default)")
+    parser.add_argument("--gui", action="store_true", help="Launch native 2D desktop Tkinter visualization window")
+    args = parser.parse_args()
+
+    robot = load_robot(args.robot)
+
+    if args.gui:
+        viewer = RobotGuiViewer(robot)
+        viewer.start()
+
     router = HybridRouter(
         robot=robot,
         lan_ollama_host="http://localhost:11434",

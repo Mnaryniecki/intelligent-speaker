@@ -5,26 +5,30 @@ Allows real-time command entry, telemetry inspection, and routing evaluation in 
 
 import sys
 import time
+import argparse
 from pathlib import Path
 
 # Add project root to sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.robot import load_robot
+from src.robot import load_robot, RobotGuiViewer
 from src.router.engine import HybridRouter
 
 
-def print_banner():
-    print("""
+def print_banner(robot_type: str = "generic"):
+    print(f"""
 ╔══════════════════════════════════════════════════════════════════════╗
 ║             AUTONOMOUS INTELLIGENT SPEAKER (HRI CORE)                ║
 ║           Edge AI & IoT Human-Robot Interaction Assistant            ║
 ╚══════════════════════════════════════════════════════════════════════╝
+Active Platform: [{robot_type.upper()}]
 Commands to try:
-  • "turn servo to 90 degrees"  --> [Tier 1: Edge Actuator]
+  • "turn servo to 90 degrees"  --> [Tier 1: Edge PWM Actuation]
+  • "reach coordinate x 16 y 12"--> [Tier 2: Task-Space Inverse Kinematics]
+  • "drive forward 40 cm"       --> [Tier 2: Differential Drive Navigation]
   • "check robot status"        --> [Tier 1: Edge Diagnostics]
-  • "emergency stop"            --> [Tier 1: Edge Safety Cut]
+  • "emergency stop"            --> [Tier 1: Safety E-Stop]
   • "explain motor jitter"      --> [Tier 2/3: LAN / Cloud Reasoning]
   • "exit" or "quit"            --> Terminate interactive session
 ════════════════════════════════════════════════════════════════════════
@@ -32,10 +36,22 @@ Commands to try:
 
 
 def main():
-    print_banner()
+    parser = argparse.ArgumentParser(description="Autonomous Intelligent Speaker HRI")
+    parser.add_argument("--robot", type=str, default="arm", choices=["arm", "mobile", "default"],
+                        help="Robot platform profile to load (arm: 3-DOF manipulator, mobile: 2-wheel parallel |--| differential drive, default: generic PWM)")
+    parser.add_argument("--gui", action="store_true", help="Launch native 2D desktop Tkinter visualization window")
+    args = parser.parse_args()
 
-    # Initialize robot interface (defaults to config/robots/default_robot.yaml)
-    robot = load_robot()
+    # Initialize robot interface based on flag
+    robot = load_robot(args.robot)
+    print_banner(getattr(robot, "robot_type", "generic"))
+
+    # Launch GUI viewer if flag is passed
+    if args.gui:
+        viewer = RobotGuiViewer(robot)
+        viewer.start()
+        print("🖥️  Desktop GUI viewer launched in background thread.\n")
+
     router = HybridRouter(
         robot=robot,
         lan_ollama_host="http://localhost:11434",

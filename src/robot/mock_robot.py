@@ -5,6 +5,7 @@ Simulates realistic hardware latency, smooth stepping animations, and fault inje
 """
 
 import time
+import math
 import random
 import logging
 from typing import Dict, Any, List, Optional, Callable
@@ -18,7 +19,9 @@ class MockRobot(BaseRobot):
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):
         self.config = config or {}
+        self.robot_type = self.config.get("type", "generic")
         hw = self.config.get("hardware", {})
+        kin = self.config.get("kinematics", {})
 
         # 1. Dynamic PWM Channels setup
         pwm_cfg = hw.get("pwm_channels", {})
@@ -38,15 +41,28 @@ class MockRobot(BaseRobot):
         self.adc_count = int(adc_cfg.get("count", 2))
         self.adc_max_v = float(adc_cfg.get("max_voltage", 12.6))
 
-        # 4. State & Telemetry
+        # 4. Kinematics parameters
+        if self.robot_type == "arm":
+            self.link1 = float(kin.get("link1_length_cm", 15.0))
+            self.link2 = float(kin.get("link2_length_cm", 12.0))
+            self.cartesian_pose: Dict[str, float] = {"x": 15.0, "y": 12.0, "z": 0.0}
+        elif self.robot_type == "mobile":
+            self.track_width = float(kin.get("track_width_cm", 20.0))
+            self.wheel_radius = float(kin.get("wheel_radius_cm", 3.5))
+            self.mobile_pose: Dict[str, float] = {"x": 0.0, "y": 0.0, "theta_deg": 0.0}
+        else:
+            self.cartesian_pose = {"x": 0.0, "y": 0.0, "z": 0.0}
+            self.mobile_pose = {"x": 0.0, "y": 0.0, "theta_deg": 0.0}
+
+        # 5. State & Telemetry
         self.is_emergency_stopped = False
         self.simulated_fault_code: str = "0x00"
         self._log_history: List[str] = []
-        self.on_update_callback: Optional[Callable[[int, float], None]] = None
+        self.on_update_callback: Optional[Callable[..., None]] = None
         self.animate_live: bool = False
 
         self._generate_initial_logs()
-        logger.info(f"Initialized MockRobot '{self.config.get('name', 'generic')}' with {self.pwm_count} PWM channels and {self.adc_count} ADC channels.")
+        logger.info(f"Initialized MockRobot '{self.config.get('name', 'generic')}' [{self.robot_type}] with {self.pwm_count} PWM channels.")
 
     def _generate_initial_logs(self):
         t = time.strftime("%H:%M:%S")
@@ -198,8 +214,125 @@ class MockRobot(BaseRobot):
                 f"Battery is at {telemetry['battery_percent']} percent."
             )
 
+    def move_cartesian(self, x: float, y: float, z: Optional[float] = None) -> Dict[str, Any]:
+        """Task-space Cartesian positioning (solved via Inverse Kinematics on arm or waypoint target on mobile)."""
+        start = time.perf_counter()
+        x, y = float(x), float(y)
+        z = float(z) if z is not None else 0.0
+
+        if self.robot_type == "arm":
+            # 2-link planar arm Inverse Kinematics
+            r = math.hypot(x, y)
+            max_reach = self.link1 + self.link2
+            min_reach = abs(self.link1 - self.link2)
+
+            # Clamp reach within physical limits
+            if r > max_reach:
+                scale = (max_reach - 0.2) / max(0.001, r)
+                x, y = x * scale, y * scale
+                r = math.hypot(x, y)
+            elif r < min_reach:
+                scale = (min_reach + 0.2) / max(0.001, r)
+                x, y = x * scale, y * scale
+                r = math.hypot(x, y)
+
+            cos_theta2 = (r**2 - self.link1**2 - self.link2**2) / (2.0 * self.link1 * self.link2)
+            cos_theta2 = max(-1.0, min(1.0, cos_theta2))
+            theta2_rad = math.acos(cos_theta2)
+
+            alpha = math.atan2(y, x)
+            beta = math.atan2(self.link2 * math.sin(theta2_rad), self.link1 + self.link2 * math.cos(theta2_rad))
+            theta1_rad = alpha - beta
+
+            theta1_deg = round(math.degrees(theta1_rad) % 180.0, 1)
+            theta2_deg = round(math.degrees(theta2_rad) % 180.0, 1)
+
+            # Assign joint angles to PWM channels (Ch1: Shoulder, Ch2: Elbow)
+            if 1 in self.pwm_channels:
+                self.pwm_channels[1] = theta1_deg
+            if 2 in self.pwm_channels:
+                self.pwm_channels[2] = theta2_deg
+
+            self.cartesian_pose = {"x": round(x, 1), "y": round(y, 1), "z": round(z, 1)}
+
+            if self.on_update_callback:
+                self.on_update_callback(1, theta1_deg)
+
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return {
+                "success": True,
+                "robot_type": "arm",
+                "target": {"x": x, "y": y, "z": z},
+                "pose": self.cartesian_pose,
+                "joint_angles": {"shoulder_deg": theta1_deg, "elbow_deg": theta2_deg},
+                "elapsed_ms": elapsed_ms,
+                "message": f"Arm reached Cartesian (X={x:.1f}, Y={y:.1f}) | Joints: Shoulder={theta1_deg}°, Elbow={theta2_deg}°"
+            }
+
+        elif self.robot_type == "mobile":
+            # Mobile waypoint navigation
+            dx = x - self.mobile_pose["x"]
+            dy = y - self.mobile_pose["y"]
+            dist = math.hypot(dx, dy)
+            target_heading = math.degrees(math.atan2(dy, dx))
+            turn_angle = target_heading - self.mobile_pose["theta_deg"]
+            return self.drive(distance_cm=dist, angle_deg=turn_angle)
+
+        else:
+            self.cartesian_pose = {"x": x, "y": y, "z": z}
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return {"success": True, "pose": self.cartesian_pose, "elapsed_ms": elapsed_ms, "message": f"Set Cartesian pose to ({x}, {y})"}
+
+    def drive(self, distance_cm: float, angle_deg: float = 0.0) -> Dict[str, Any]:
+        """High-level mobile navigation: translates distance (cm) and rotates relative angle (deg)."""
+        start = time.perf_counter()
+        dist = float(distance_cm)
+        turn = float(angle_deg)
+
+        if self.robot_type == "mobile":
+            # 1. Rotate in place (|--| parallel wheels in opposite directions)
+            new_theta = (self.mobile_pose["theta_deg"] + turn) % 360.0
+            # 2. Drive straight (parallel wheels in same direction)
+            rad = math.radians(new_theta)
+            new_x = self.mobile_pose["x"] + dist * math.cos(rad)
+            new_y = self.mobile_pose["y"] + dist * math.sin(rad)
+
+            # Update simulated wheel PWMs
+            if 0 in self.pwm_channels:
+                self.pwm_channels[0] = round(max(-100.0, min(100.0, dist)), 1)
+            if 1 in self.pwm_channels:
+                self.pwm_channels[1] = round(max(-100.0, min(100.0, dist)), 1)
+
+            self.mobile_pose = {"x": round(new_x, 1), "y": round(new_y, 1), "theta_deg": round(new_theta, 1)}
+
+            if self.on_update_callback:
+                self.on_update_callback(0, self.pwm_channels.get(0, 0.0))
+
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return {
+                "success": True,
+                "robot_type": "mobile",
+                "distance_cm": dist,
+                "angle_deg": turn,
+                "pose": self.mobile_pose,
+                "elapsed_ms": elapsed_ms,
+                "message": f"Mobile |--| robot turned {turn:.1f}° and drove {dist:.1f}cm. New pose: (X={new_x:.1f}cm, Y={new_y:.1f}cm, θ={new_theta:.1f}°)"
+            }
+        else:
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return {"success": True, "distance_cm": dist, "angle_deg": turn, "elapsed_ms": elapsed_ms, "message": f"Drove {dist}cm, turned {turn}°"}
+
+    def get_pose(self) -> Dict[str, Any]:
+        if self.robot_type == "arm":
+            return dict(self.cartesian_pose)
+        elif self.robot_type == "mobile":
+            return dict(self.mobile_pose)
+        return {"x": 0.0, "y": 0.0}
+
     def get_state(self) -> Dict[str, Any]:
         return {
+            "robot_type": self.robot_type,
+            "pose": self.get_pose(),
             "pwm_channels": dict(self.pwm_channels),
             "digital_pins": dict(self.digital_pins),
             "emergency_stop": self.is_emergency_stopped,
@@ -209,4 +342,8 @@ class MockRobot(BaseRobot):
     def get_state_summary(self) -> str:
         positions = " | ".join([f"Ch{ch}: {val:.1f}" for ch, val in sorted(self.pwm_channels.items())])
         status = " [HALTED/ESTOP]" if self.is_emergency_stopped else " [ACTIVE]"
+        if self.robot_type == "arm":
+            return f"Arm Cartesian: (X={self.cartesian_pose['x']:.1f}, Y={self.cartesian_pose['y']:.1f}) | Joints: {positions}{status}"
+        elif self.robot_type == "mobile":
+            return f"Mobile |--| Pose: (X={self.mobile_pose['x']:.1f}cm, Y={self.mobile_pose['y']:.1f}cm, θ={self.mobile_pose['theta_deg']:.1f}°) | Wheels: L={self.pwm_channels.get(0, 0.0):.1f} R={self.pwm_channels.get(1, 0.0):.1f}{status}"
         return f"{positions}{status}"

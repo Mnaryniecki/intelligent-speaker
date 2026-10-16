@@ -10,23 +10,34 @@ import yaml
 from .base import BaseRobot
 from .mock_robot import MockRobot
 from .serial_robot import SerialRobot
+from .gui_viewer import RobotGuiViewer
 
 
 def load_robot(config_source: Union[str, Path, Dict[str, Any]] = None) -> BaseRobot:
     """Factory function to instantiate the correct robot interface (Mock or Physical Serial)."""
-    if config_source is None:
-        # Default robot config location
-        default_path = Path(__file__).resolve().parent.parent.parent / "config" / "robots" / "default_robot.yaml"
-        if default_path.exists():
-            with open(default_path, "r", encoding="utf-8") as f:
-                data = yaml.safe_load(f)
-                config = data.get("robot", {})
+    robots_dir = Path(__file__).resolve().parent.parent.parent / "config" / "robots"
+
+    if config_source is None or config_source == "default":
+        target_path = robots_dir / "default_robot.yaml"
+        if target_path.exists():
+            with open(target_path, "r", encoding="utf-8") as f:
+                config = yaml.safe_load(f).get("robot", {})
         else:
             config = {}
+    elif isinstance(config_source, str) and config_source.lower() in ("arm", "robotic_arm", "manipulator"):
+        target_path = robots_dir / "arm_robot.yaml"
+        with open(target_path, "r", encoding="utf-8") as f:
+            config = yaml.safe_load(f).get("robot", {})
+    elif isinstance(config_source, str) and config_source.lower() in ("mobile", "diff", "wheeled", "differential"):
+        target_path = robots_dir / "mobile_robot.yaml"
+        with open(target_path, "r", encoding="utf-8") as f:
+            config = yaml.safe_load(f).get("robot", {})
     elif isinstance(config_source, (str, Path)):
-        with open(config_source, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-            config = data.get("robot", {})
+        p = Path(config_source)
+        if not p.is_file() and (robots_dir / f"{config_source}.yaml").is_file():
+            p = robots_dir / f"{config_source}.yaml"
+        with open(p, "r", encoding="utf-8") as f:
+            config = yaml.safe_load(f).get("robot", {})
     else:
         config = config_source
 
@@ -38,4 +49,4 @@ def load_robot(config_source: Union[str, Path, Dict[str, Any]] = None) -> BaseRo
         return SerialRobot(config)
 
 
-__all__ = ["BaseRobot", "MockRobot", "SerialRobot", "load_robot"]
+__all__ = ["BaseRobot", "MockRobot", "SerialRobot", "RobotGuiViewer", "load_robot"]

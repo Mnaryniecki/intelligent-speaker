@@ -1,0 +1,37 @@
+# Robot Capability & Communication Profile: 2-Wheel Differential Drive Mobile Robot
+# Architecture: Two parallel driven wheels on a common axle with a caster (|--| chassis)
+
+robot:
+  name: "diff_mobile_robot"
+  type: "mobile"
+  description: "2-wheel parallel differential drive mobile robot with |--| chassis"
+
+  communication:
+    mode: "mock"               # Options: "mock", "gpio_uart", "usb_serial", "wireless_serial"
+    gpio_port: "/dev/serial0"  # RPi 5 GPIO 14 (TX) / GPIO 15 (RX) UART
+    usb_port: "/dev/ttyUSB0"
+    baudrate: 115200
+    timeout_s: 0.5
+
+  kinematics:
+    type: "differential_drive"
+    track_width_cm: 20.0       # Axle separation between parallel left and right wheels
+    wheel_radius_cm: 3.5       # Wheel radius
+    max_linear_speed_cm_s: 40.0
+    max_angular_speed_deg_s: 90.0
+    arena_bounds_cm: [-200.0, 200.0, -200.0, 200.0]
+
+  hardware:
+    pwm_channels:
+      count: 2                 # Ch0: Left Wheel Motor speed, Ch1: Right Wheel Motor speed
+      min_val: -100.0          # Bidirectional motor duty (-100% full reverse to +100% full forward)
+      max_val: 100.0
+      default_val: 0.0
+
+    adc_channels:
+      count: 2                 # Ch0: Battery voltage, Ch1: Dual motor current draw
+      vref: 3.3
+      max_voltage: 12.6
+
+    digital_pins:
+      count: 2                 # Ch0: Headlights/LED, Ch1: Emergency brake solenoid

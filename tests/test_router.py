@@ -88,10 +88,56 @@ def test_mock_robot():
 
 
 def test_load_robot_factory():
-    robot = load_robot()
-    assert isinstance(robot, MockRobot)
-    assert robot.pwm_count == 4
-    assert robot.adc_count == 2
+    robot_default = load_robot("default")
+    assert isinstance(robot_default, MockRobot)
+    assert robot_default.pwm_count == 4
+
+    robot_arm = load_robot("arm")
+    assert robot_arm.robot_type == "arm"
+    assert hasattr(robot_arm, "link1")
+    assert hasattr(robot_arm, "link2")
+
+    robot_mobile = load_robot("mobile")
+    assert robot_mobile.robot_type == "mobile"
+    assert hasattr(robot_mobile, "track_width")
+
+
+def test_arm_inverse_kinematics():
+    arm = load_robot("arm")
+    res = arm.move_cartesian(16.0, 12.0)
+    assert res["success"] is True
+    assert res["robot_type"] == "arm"
+    assert arm.cartesian_pose["x"] == 16.0
+    assert arm.cartesian_pose["y"] == 12.0
+    # Shoulder & elbow PWM channels should be updated with valid angles
+    assert 0.0 <= arm.pwm_channels[1] <= 180.0
+    assert 0.0 <= arm.pwm_channels[2] <= 180.0
+
+    # Test reach clamping on out-of-workspace target
+    unreachable_res = arm.move_cartesian(100.0, 100.0)
+    assert unreachable_res["success"] is True
+    # Clamped within max reach of link1 (15) + link2 (12) = 27
+    clamped_x = unreachable_res["pose"]["x"]
+    clamped_y = unreachable_res["pose"]["y"]
+    assert (clamped_x**2 + clamped_y**2)**0.5 < 27.0
+
+
+def test_mobile_differential_drive():
+    mobile = load_robot("mobile")
+    assert mobile.mobile_pose == {"x": 0.0, "y": 0.0, "theta_deg": 0.0}
+
+    # Turn 90° and drive 50 cm
+    res = mobile.drive(distance_cm=50.0, angle_deg=90.0)
+    assert res["success"] is True
+    assert mobile.mobile_pose["theta_deg"] == 90.0
+    assert abs(mobile.mobile_pose["x"]) < 0.1  # cos(90) ~ 0
+    assert round(mobile.mobile_pose["y"], 1) == 50.0  # sin(90) = 1
+
+    # Turn back 90° (heading 0°) and drive 20 cm
+    res2 = mobile.drive(distance_cm=20.0, angle_deg=-90.0)
+    assert mobile.mobile_pose["theta_deg"] == 0.0
+    assert round(mobile.mobile_pose["x"], 1) == 20.0
+    assert round(mobile.mobile_pose["y"], 1) == 50.0
 
 
 def test_hybrid_router_tier1_execution():
@@ -132,3 +178,21 @@ def test_hybrid_router_fallback():
     assert ctx.selected_tier == "CLOUD"
     assert ctx.routing_reason == "FALLBACK"
     assert ctx.execution_success is True
+
+
+def test_router_kinematics_tool_execution():
+    # Test arm Cartesian execution via router tool executor
+    arm = load_robot("arm")
+    router_arm = HybridRouter(robot=arm)
+    ctx_arm = QueryContext(query_id="TEST_ARM", transcription="reach point x 15 y 10")
+    res_arm = router_arm._execute_tool("move_cartesian", {"x": 15.0, "y": 10.0}, ctx_arm)
+    assert "Cartesian" in res_arm
+    assert arm.cartesian_pose["x"] == 15.0
+
+    # Test mobile differential drive execution via router tool executor
+    mobile = load_robot("mobile")
+    router_mobile = HybridRouter(robot=mobile)
+    ctx_mobile = QueryContext(query_id="TEST_MOBILE", transcription="drive forward 30 cm")
+    res_mobile = router_mobile._execute_tool("drive", {"distance_cm": 30.0, "angle_deg": 0.0}, ctx_mobile)
+    assert "turned" in res_mobile or "drove" in res_mobile
+    assert mobile.mobile_pose["x"] == 30.0

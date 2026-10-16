@@ -42,6 +42,21 @@ class BaseRobot(ABC):
         pass
 
     @abstractmethod
+    def move_cartesian(self, x: float, y: float, z: Optional[float] = None) -> Dict[str, Any]:
+        """Task-space Cartesian positioning (solved via Inverse Kinematics on arm or waypoint target)."""
+        pass
+
+    @abstractmethod
+    def drive(self, distance_cm: float, angle_deg: float = 0.0) -> Dict[str, Any]:
+        """High-level mobile navigation: translates distance (cm) and rotates relative angle (deg)."""
+        pass
+
+    @abstractmethod
+    def get_pose(self) -> Dict[str, Any]:
+        """Return current task-space pose (x, y, z for arm; x, y, theta for mobile robot)."""
+        pass
+
+    @abstractmethod
     def get_state(self) -> Dict[str, Any]:
         """Return full state dictionary (all PWM channels, digital pins, and safety status)."""
         pass

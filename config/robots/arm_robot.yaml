@@ -1,0 +1,36 @@
+# Robot Capability & Communication Profile: Robotic Manipulator Arm
+# Uses Inverse Kinematics (IK) for task-space Cartesian positioning (X, Y)
+
+robot:
+  name: "robotic_arm_3dof"
+  type: "arm"
+  description: "3-DOF planar robotic manipulator with end-effector gripper"
+
+  communication:
+    mode: "mock"               # Options: "mock", "gpio_uart", "usb_serial", "wireless_serial"
+    gpio_port: "/dev/serial0"  # RPi 5 GPIO 14 (TX) / GPIO 15 (RX) UART
+    usb_port: "/dev/ttyUSB0"
+    baudrate: 115200
+    timeout_s: 0.5
+
+  kinematics:
+    type: "planar_2link"
+    link1_length_cm: 15.0      # Shoulder to elbow link length
+    link2_length_cm: 12.0      # Elbow to end-effector link length
+    workspace_x_bounds: [0.0, 27.0]
+    workspace_y_bounds: [-20.0, 20.0]
+
+  hardware:
+    pwm_channels:
+      count: 4                 # Ch0: Base, Ch1: Shoulder, Ch2: Elbow, Ch3: Wrist
+      min_val: 0.0
+      max_val: 180.0
+      default_val: 90.0
+
+    adc_channels:
+      count: 2                 # Ch0: Battery, Ch1: Joint motor current
+      vref: 3.3
+      max_voltage: 12.6
+
+    digital_pins:
+      count: 1                 # Ch0: Gripper solenoid/clamp state (0=Open, 1=Closed)
