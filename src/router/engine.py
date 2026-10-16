@@ -15,6 +15,7 @@ from ..schema import QueryContext
 from .classifier import DeterministicClassifier, IntentMatch
 from ..robot.base import BaseRobot
 from ..robot import load_robot
+from ..services import SpeakerServices, get_speaker_services
 
 try:
     import ollama
@@ -29,6 +30,7 @@ class HybridRouter:
     def __init__(
         self,
         robot: Optional[BaseRobot] = None,
+        services: Optional[SpeakerServices] = None,
         config_path: Optional[Union[str, Path]] = None,
         lan_ollama_host: Optional[str] = None,
         lan_model: Optional[str] = None,
@@ -39,6 +41,8 @@ class HybridRouter:
             self.robot = robot
         else:
             self.robot = load_robot()
+
+        self.services = services or get_speaker_services()
 
         # Load network & model settings from config/settings.yaml by default
         if config_path is None:
@@ -59,8 +63,119 @@ class HybridRouter:
         self.process = psutil.Process(os.getpid())
 
     def _get_tools_spec(self):
-        """Standard JSON schema of callable robot actuation and diagnostic functions for Ollama."""
+        """Standard JSON schema of callable robot actuation and smart speaker functions for Ollama."""
         return [
+            # 1. Smart Speaker Native Tools
+            {
+                "type": "function",
+                "function": {
+                    "name": "play_music",
+                    "description": "Start playing music, ambient track, artist, or radio station",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "query": {"type": "string", "description": "Song title, artist, genre, or radio station name", "default": "Daily Ambient Radio"}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "pause_music",
+                    "description": "Pause currently playing music or audio",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "resume_music",
+                    "description": "Resume paused music playback",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "stop_music",
+                    "description": "Stop audio playback",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "set_volume",
+                    "description": "Set speaker audio playback volume percentage (0 to 100)",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "level": {"type": "integer", "description": "Volume percentage from 0 to 100"}
+                        },
+                        "required": ["level"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "add_calendar_event",
+                    "description": "Add an appointment, meeting, task, or reminder to the schedule",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string", "description": "Title or description of the event"},
+                            "time": {"type": "string", "description": "Time of the event (e.g., '14:00', '2:30 PM')"},
+                            "date": {"type": "string", "description": "Target date or relative term (e.g. 'today', 'tomorrow', '2026-10-18')", "default": "today"}
+                        },
+                        "required": ["title", "time"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "list_calendar_events",
+                    "description": "List appointments or reminders scheduled for a given day",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "date": {"type": "string", "description": "Target date filter (e.g. 'today', 'tomorrow', 'all')", "default": "today"}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "set_timer",
+                    "description": "Set a countdown timer for a specified duration in seconds",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "duration_seconds": {"type": "integer", "description": "Duration in seconds (e.g., 300 for 5 minutes, 600 for 10 minutes)"},
+                            "label": {"type": "string", "description": "Label or purpose of the timer (e.g. 'tea', 'robot charge')", "default": "timer"}
+                        },
+                        "required": ["duration_seconds"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "cancel_timer",
+                    "description": "Cancel an active countdown timer",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "label": {"type": "string", "description": "Label of timer to cancel (optional; cancels all if omitted)", "default": ""}
+                        }
+                    }
+                }
+            },
+
+            # 2. Robotic Actuation & HRI Tools
             {
                 "type": "function",
                 "function": {
@@ -148,9 +263,48 @@ class HybridRouter:
         ]
 
     def _execute_tool(self, name: str, args: Dict[str, Any], ctx: QueryContext) -> str:
-        """Execute tool call on robot interface and return a user-facing confirmation."""
+        """Execute tool call on robot interface or native speaker services and return confirmation."""
         ctx.action_dispatched = name
-        if name in ("set_servo_angle", "set_pwm"):
+
+        # 1. Native Smart Speaker Tools
+        if name in ("play_music", "play_audio", "play_track"):
+            query = args.get("query", "Daily Ambient Radio")
+            res = self.services.media.play(query)
+            return res.get("message", f"Playing {query}.")
+        elif name in ("pause_music", "pause_audio"):
+            res = self.services.media.pause()
+            return res.get("message", "Paused playback.")
+        elif name in ("resume_music", "resume_audio"):
+            res = self.services.media.resume()
+            return res.get("message", "Resumed playback.")
+        elif name in ("stop_music", "stop_audio"):
+            res = self.services.media.stop()
+            return res.get("message", "Stopped audio playback.")
+        elif name in ("set_volume", "volume"):
+            lvl = int(args.get("level", 70))
+            res = self.services.media.set_volume(lvl)
+            return res.get("message", f"Volume set to {lvl}%.")
+        elif name in ("add_calendar_event", "add_event", "create_event"):
+            title = str(args.get("title", "Event"))
+            tm = str(args.get("time", "12:00"))
+            dt = str(args.get("date", "today"))
+            res = self.services.calendar.add_event(title, tm, dt)
+            return res.get("message", f"Added event '{title}'.")
+        elif name in ("list_calendar_events", "get_calendar", "check_calendar"):
+            dt = str(args.get("date", "today"))
+            return self.services.calendar.get_summary(dt)
+        elif name in ("set_timer", "create_timer"):
+            dur = int(args.get("duration_seconds", 60))
+            lbl = str(args.get("label", "timer"))
+            res = self.services.timer.set_timer(dur, lbl)
+            return res.get("message", f"Set timer for {dur}s.")
+        elif name in ("cancel_timer", "stop_timer"):
+            lbl = args.get("label")
+            res = self.services.timer.cancel_timer(str(lbl) if lbl else None)
+            return res.get("message", "Canceled timer.")
+
+        # 2. Robotic Actuation Tools
+        elif name in ("set_servo_angle", "set_pwm"):
             ch = int(args.get("channel", 0))
             angle = float(args.get("angle", args.get("value", 90.0)))
             res = self.robot.set_pwm(ch, angle)
@@ -184,7 +338,7 @@ class HybridRouter:
         return f"Executed action: {name}"
 
     def _execute_tier1(self, match: IntentMatch, ctx: QueryContext) -> QueryContext:
-        """Execute deterministic command immediately on-device."""
+        """Execute deterministic command immediately on-device (<1ms budget)."""
         action_name = match.intent
         ctx.selected_tier = "EDGE"
         ctx.routing_reason = "DETERMINISTIC_INTENT"
@@ -192,7 +346,41 @@ class HybridRouter:
 
         inference_start = time.perf_counter()
 
-        if match.intent == "SET_SERVO_ANGLE":
+        # 1. Native Speaker Controls
+        if match.intent == "MEDIA_PAUSE":
+            res = self.services.media.pause()
+            ctx.response_text = res.get("message", "Paused playback.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "MEDIA_RESUME":
+            res = self.services.media.resume()
+            ctx.response_text = res.get("message", "Resumed playback.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "MEDIA_STOP":
+            res = self.services.media.stop()
+            ctx.response_text = res.get("message", "Audio playback stopped.")
+            ctx.execution_success = True
+
+        elif match.intent == "GET_TIME":
+            ctx.response_text = f"The time is {self.services.timer.get_current_time()}."
+            ctx.execution_success = True
+
+        elif match.intent == "GET_DATE":
+            ctx.response_text = f"Today is {self.services.timer.get_current_date()}."
+            ctx.execution_success = True
+
+        elif match.intent == "CHECK_TIMERS":
+            ctx.response_text = self.services.timer.get_summary()
+            ctx.execution_success = True
+
+        elif match.intent == "CHECK_CALENDAR":
+            target_date = match.params.get("date", "today")
+            ctx.response_text = self.services.calendar.get_summary(target_date)
+            ctx.execution_success = True
+
+        # 2. Robot Actuation & Diagnostics
+        elif match.intent == "SET_SERVO_ANGLE":
             channel = match.params.get("channel", 0)
             angle = match.params.get("angle", 90.0)
             res = self.robot.set_pwm(channel=channel, value=angle)
@@ -214,7 +402,7 @@ class HybridRouter:
             ctx.response_text = f"Telemetry: Bat={telemetry.get('battery_percent')}% | I={telemetry.get('motor_current_a')}A | Fault={telemetry.get('fault_code')}"
             ctx.execution_success = True
 
-        ctx.actuator_state = self.robot.get_state_summary()
+        ctx.actuator_state = self.robot.get_state_summary() if self.robot else "NO_ROBOT"
         ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
         return ctx
 
@@ -233,17 +421,18 @@ class HybridRouter:
             telemetry = self.robot.get_telemetry()
             current_act_state = self.robot.get_state_summary()
             system_msg = (
-                "You are an intelligent voice assistant controlling an autonomous robot. "
+                "You are an intelligent voice assistant and smart home speaker supporting robotics. "
                 "Keep answers very short, concise, and direct for text-to-speech. "
                 f"Platform: {getattr(self.robot, 'robot_type', 'generic').upper()}. "
                 f"Current telemetry: Bat={telemetry.get('battery_percent')}% Fault={telemetry.get('fault_code')}. "
                 f"Current robot state: {current_act_state}. "
                 "Tool instructions: "
-                "- If user asks to move in a circle or trace circles/paths: call trace_circle(steps, radius_cm). "
-                "- If user asks to move to / reach coordinates: call move_cartesian(x, y). "
-                "- If user asks to drive or turn: call drive(distance_cm, angle_deg). "
-                "- If user asks to move or step a joint: call step_servo(channel, target_angle) or set_servo_angle. "
-                "- If user asks for emergency stop: call emergency_stop()."
+                "- For music / radio / audio playback: call play_music(query), pause_music(), resume_music(), stop_music(), or set_volume(level). "
+                "- For schedule / calendar appointments: call add_calendar_event(title, time, date) or list_calendar_events(date). "
+                "- For countdown timers: call set_timer(duration_seconds, label) or cancel_timer(label). "
+                "- For robotic arm motion: call move_cartesian(x, y), trace_circle(steps, radius_cm), step_servo(channel, target_angle), set_servo_angle. "
+                "- For mobile robot motion: call drive(distance_cm, angle_deg). "
+                "- For safety cut: call emergency_stop()."
             )
 
             tools = self._get_tools_spec()
@@ -274,7 +463,11 @@ class HybridRouter:
                         parsed_actions.append((fn_name, fn_args))
 
             # 2. Extract JSON tool calls from content (including multi-line sequential JSON)
-            if not parsed_actions and any(t in content for t in ("step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop")):
+            known_tools = (
+                "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
+                "play_music", "pause_music", "resume_music", "stop_music", "set_volume", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+            )
+            if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)
                 cleaned = re.sub(r"```\s*", "", cleaned)
 

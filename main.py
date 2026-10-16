@@ -24,12 +24,16 @@ def print_banner(robot_type: str = "generic"):
 ╚══════════════════════════════════════════════════════════════════════╝
 Active Platform: [{robot_type.upper()}]
 Commands to try:
+  • "what time is it"           --> [Tier 1: Speaker Clock (<1ms)]
+  • "pause music"               --> [Tier 1: Speaker Media (<1ms)]
+  • "play some synthwave music" --> [Tier 2: LAN Media Dispatch]
+  • "add meeting tomorrow at 10"--> [Tier 2: LAN Calendar Scheduling]
+  • "set a timer for 15 minutes"--> [Tier 2: LAN Timer Setting]
   • "turn servo to 90 degrees"  --> [Tier 1: Edge PWM Actuation]
   • "reach coordinate x 16 y 12"--> [Tier 2: Task-Space Inverse Kinematics]
   • "drive forward 40 cm"       --> [Tier 2: Differential Drive Navigation]
   • "check robot status"        --> [Tier 1: Edge Diagnostics]
   • "emergency stop"            --> [Tier 1: Safety E-Stop]
-  • "explain motor jitter"      --> [Tier 2/3: LAN / Cloud Reasoning]
   • "exit" or "quit"            --> Terminate interactive session
 ════════════════════════════════════════════════════════════════════════
 """)

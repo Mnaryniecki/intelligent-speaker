@@ -1,6 +1,7 @@
 """
 Deterministic Intent Classifier (Tier 1 Edge Decision Engine).
-Parses imperative HRI commands, actuator triggers, and diagnostic requests via compiled regex.
+Parses imperative HRI commands, actuator triggers, diagnostic requests,
+and smart speaker native controls (media, clock, timers, calendar) via compiled regex.
 Executes in sub-millisecond time (<1ms) to keep Tier 1 latency well below the 150ms budget.
 """
 
@@ -18,16 +19,16 @@ class IntentMatch:
 
 
 class DeterministicClassifier:
-    """Compiled regex pattern matcher for immediate on-device robot commands."""
+    """Compiled regex pattern matcher for zero-latency on-device speaker and robot commands."""
 
     def __init__(self):
-        # Compiled patterns for zero-latency runtime evaluation
+        # 1. Robotics & Safety Patterns
         self.servo_pattern = re.compile(
             r"(?:turn|rotate|move|set)\s+(?:(?:the\s+)?servo\s*(?:channel\s*)?(\d+)?\s+)?(?:to\s+)?(\d+(?:\.\d+)?)\s*(?:deg|degrees)?",
             re.IGNORECASE
         )
         self.stop_pattern = re.compile(
-            r"(?:emergency\s+stop|halt(?:\s+all)?|kill\s+power|stop(?:\s+now)?|freeze)",
+            r"(?:emergency\s+stop|halt(?:\s+all)?|kill\s+power|stop(?:\s+now)?$|e-stop|freeze)",
             re.IGNORECASE
         )
         self.health_pattern = re.compile(
@@ -39,12 +40,67 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
 
+        # 2. Smart Speaker Native Media Patterns
+        self.media_stop_pattern = re.compile(
+            r"(?:stop\s+(?:the\s+)?(?:music|playback|audio|song|track)|cancel\s+playback)$",
+            re.IGNORECASE
+        )
+        self.media_pause_pattern = re.compile(
+            r"^(?:pause(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|mute(?:\s+music)?)$",
+            re.IGNORECASE
+        )
+        self.media_resume_pattern = re.compile(
+            r"^(?:resume(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|unpause)$",
+            re.IGNORECASE
+        )
+
+        # 3. Smart Speaker Clock, Date & Timers Patterns
+        self.time_pattern = re.compile(
+            r"(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?time|what\s+time\s+is\s+it|current\s+time|tell\s+me\s+the\s+time)",
+            re.IGNORECASE
+        )
+        self.date_pattern = re.compile(
+            r"(?:what(?:'s|\s+is)\s+(?:the\s+)?(?:current\s+)?date|what\s+is\s+today(?:'s)?\s+date|today(?:'s)?\s+date|what\s+day\s+is\s+it)",
+            re.IGNORECASE
+        )
+        self.timers_pattern = re.compile(
+            r"(?:check\s+(?:active\s+)?timers?|active\s+timers?|how\s+much\s+time\s+(?:is\s+)?left(?:\s+on\s+timer)?|timer\s+status)",
+            re.IGNORECASE
+        )
+        self.calendar_summary_pattern = re.compile(
+            r"(?:what(?:'s|\s+is)\s+on\s+(?:my\s+)?(?:calendar|schedule)(?:\s+today)?|check\s+(?:my\s+)?calendar)",
+            re.IGNORECASE
+        )
+
     def classify(self, text: str) -> Optional[IntentMatch]:
         clean_text = text.strip()
         if not clean_text:
             return None
 
-        # 1. Emergency Stop (Highest Priority)
+        # 1. Media Stop / Pause / Resume (Check before generic emergency stop to avoid collision)
+        if self.media_stop_pattern.search(clean_text):
+            return IntentMatch(
+                intent="MEDIA_STOP",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+        if self.media_pause_pattern.search(clean_text):
+            return IntentMatch(
+                intent="MEDIA_PAUSE",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+        if self.media_resume_pattern.search(clean_text):
+            return IntentMatch(
+                intent="MEDIA_RESUME",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+
+        # 2. Emergency Stop (Highest Priority for hardware safety)
         if self.stop_pattern.search(clean_text):
             return IntentMatch(
                 intent="EMERGENCY_STOP",
@@ -53,7 +109,7 @@ class DeterministicClassifier:
                 params={}
             )
 
-        # 2. Servo Actuation
+        # 3. Servo Actuation
         servo_match = self.servo_pattern.search(clean_text)
         if servo_match:
             channel_str, angle_str = servo_match.groups()
@@ -66,7 +122,7 @@ class DeterministicClassifier:
                 params={"channel": channel, "angle": angle}
             )
 
-        # 3. System Health & Battery
+        # 4. System Health & Diagnostics
         if self.health_pattern.search(clean_text):
             return IntentMatch(
                 intent="QUERY_HEALTH",
@@ -75,13 +131,43 @@ class DeterministicClassifier:
                 params={}
             )
 
-        # 4. Serial Log Inspection
+        # 5. Serial Log Inspection
         if self.logs_pattern.search(clean_text):
             return IntentMatch(
                 intent="QUERY_LOGS",
                 tier="EDGE",
                 confidence=0.90,
                 params={"lines": 5}
+            )
+
+        # 6. Speaker Clock, Date & Timers
+        if self.time_pattern.search(clean_text):
+            return IntentMatch(
+                intent="GET_TIME",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+        if self.date_pattern.search(clean_text):
+            return IntentMatch(
+                intent="GET_DATE",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+        if self.timers_pattern.search(clean_text):
+            return IntentMatch(
+                intent="CHECK_TIMERS",
+                tier="EDGE",
+                confidence=0.95,
+                params={}
+            )
+        if self.calendar_summary_pattern.search(clean_text):
+            return IntentMatch(
+                intent="CHECK_CALENDAR",
+                tier="EDGE",
+                confidence=0.95,
+                params={"date": "today"}
             )
 
         # No deterministic rule matched -> requires Tier 2 (LAN LLM) or Tier 3 (Cloud)

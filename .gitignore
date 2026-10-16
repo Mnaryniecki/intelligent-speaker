@@ -55,7 +55,9 @@ var/
 wheels/
 *.egg-info/
 .installed.cfg
-*.egg
+# User data files
+config/calendar.json
+
 .venv/
 venv/
 ENV/

@@ -1,0 +1,133 @@
+"""
+Unit Tests for Smart Speaker Native Functionality.
+Validates:
+- MediaService (playback state, volume)
+- CalendarService (appointments, reminders, persistence)
+- TimerService (countdown timers, time & date queries)
+- DeterministicClassifier & HybridRouter Tier 1 integration (<1ms latency)
+"""
+
+import pytest
+from src.services.media import MediaService
+from src.services.calendar import CalendarService
+from src.services.timer import TimerService
+from src.services import SpeakerServices
+from src.router.classifier import DeterministicClassifier
+from src.router.engine import HybridRouter
+
+
+def test_media_service():
+    media = MediaService(initial_volume=60)
+    assert media.status == "STOPPED"
+    assert media.volume == 60
+
+    # Test play
+    res_play = media.play("Synthwave Chill")
+    assert res_play["success"] is True
+    assert media.status == "PLAYING"
+    assert media.current_track == "Synthwave Chill"
+
+    # Test pause
+    res_pause = media.pause()
+    assert res_pause["success"] is True
+    assert media.status == "PAUSED"
+
+    # Test resume
+    res_resume = media.resume()
+    assert res_resume["success"] is True
+    assert media.status == "PLAYING"
+
+    # Test volume adjustment
+    res_vol = media.set_volume(85)
+    assert res_vol["success"] is True
+    assert media.volume == 85
+
+    # Test stop
+    res_stop = media.stop()
+    assert res_stop["success"] is True
+    assert media.status == "STOPPED"
+
+
+def test_calendar_service(tmp_path):
+    storage_file = tmp_path / "test_calendar.json"
+    cal = CalendarService(storage_path=storage_file)
+    cal.clear()
+
+    # Add event
+    res1 = cal.add_event(title="Meeting with Supervisor", time_str="14:00", date_str="today")
+    assert res1["success"] is True
+
+    # List events
+    events = cal.list_events("today")
+    assert len(events) == 1
+    assert events[0]["title"] == "Meeting with Supervisor"
+
+    # Test summary formatting
+    summary = cal.get_summary("today")
+    assert "Meeting with Supervisor" in summary
+    assert "14:00" in summary
+
+
+def test_timer_service():
+    timer = TimerService()
+
+    # Test clock queries
+    assert ":" in timer.get_current_time()
+    assert len(timer.get_current_date()) > 5
+
+    # Test setting timer
+    res_timer = timer.set_timer(duration_seconds=300, label="tea")
+    assert res_timer["success"] is True
+    assert "5 minutes" in res_timer["message"]
+
+    # Test active timers
+    active = timer.get_active_timers()
+    assert len(active) == 1
+    assert active[0]["label"] == "tea"
+    assert active[0]["remaining_seconds"] > 0
+
+    # Summary
+    summary = timer.get_summary()
+    assert "tea" in summary
+
+    # Cancel timer
+    res_cancel = timer.cancel_timer(label="tea")
+    assert res_cancel["success"] is True
+    assert len(timer.get_active_timers()) == 0
+
+
+def test_router_smart_speaker_tier1(tmp_path):
+    """Ensure smart speaker queries are handled on Tier 1 Edge with sub-millisecond latency."""
+    storage_file = tmp_path / "cal.json"
+    services = SpeakerServices(
+        media=MediaService(),
+        calendar=CalendarService(storage_path=storage_file),
+        timer=TimerService()
+    )
+    router = HybridRouter(services=services)
+
+    # 1. Media play & pause
+    services.media.play("Ambient Radio")
+    ctx_pause = router.process_query("pause the music")
+    assert ctx_pause.selected_tier == "EDGE"
+    assert ctx_pause.routing_reason == "DETERMINISTIC_INTENT"
+    assert ctx_pause.action_dispatched == "MEDIA_PAUSE"
+    assert "Paused playback" in ctx_pause.response_text
+    assert ctx_pause.total_latency_ms < 5.0  # Zero-latency local execution
+
+    # 2. Time query
+    ctx_time = router.process_query("what time is it?")
+    assert ctx_time.selected_tier == "EDGE"
+    assert ctx_time.action_dispatched == "GET_TIME"
+    assert "The time is" in ctx_time.response_text
+
+    # 3. Date query
+    ctx_date = router.process_query("what is today's date?")
+    assert ctx_date.selected_tier == "EDGE"
+    assert ctx_date.action_dispatched == "GET_DATE"
+    assert "Today is" in ctx_date.response_text
+
+    # 4. Timer status
+    ctx_timer = router.process_query("check active timers")
+    assert ctx_timer.selected_tier == "EDGE"
+    assert ctx_timer.action_dispatched == "CHECK_TIMERS"
