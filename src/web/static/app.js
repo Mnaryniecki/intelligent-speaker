@@ -88,6 +88,34 @@ window.addEventListener('resize', () => {
 // ============================================================================
 // 2. ANIMATION & RENDER LOOP (TTS-Reactive Displacement Only)
 // ============================================================================
+// Web Audio Analyser for Neural Audio Speech Playback
+let ttsAudioCtx = null;
+let ttsAnalyser = null;
+let ttsSource = null;
+let ttsFreqData = new Uint8Array(64);
+
+function ensureTtsAudioContext(audioEl) {
+  try {
+    if (!ttsAudioCtx) {
+      ttsAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      ttsAnalyser = ttsAudioCtx.createAnalyser();
+      ttsAnalyser.fftSize = 128;
+      ttsFreqData = new Uint8Array(ttsAnalyser.frequencyBinCount);
+    }
+    if (ttsAudioCtx.state === 'suspended') {
+      ttsAudioCtx.resume();
+    }
+    if (!audioEl._attachedSource && ttsAudioCtx) {
+      ttsSource = ttsAudioCtx.createMediaElementSource(audioEl);
+      ttsSource.connect(ttsAnalyser);
+      ttsAnalyser.connect(ttsAudioCtx.destination);
+      audioEl._attachedSource = true;
+    }
+  } catch (err) {
+    console.warn("MediaElementSource notice:", err);
+  }
+}
+
 let clock = new THREE.Clock();
 let isSpeaking = false;
 let ttsIntensity = 0.0;
@@ -97,20 +125,36 @@ function animate() {
 
   const elapsedTime = clock.getElapsedTime();
 
-  // 1. Modulate TTS intensity envelope (Reacts ONLY during assistant speech)
+  // 1. Sample real neural audio output if available
+  let realAudioVolume = 0.0;
+  if (isSpeaking && ttsAnalyser) {
+    ttsAnalyser.getByteFrequencyData(ttsFreqData);
+    let sum = 0;
+    for (let i = 0; i < ttsFreqData.length; i++) {
+      sum += ttsFreqData[i];
+    }
+    realAudioVolume = sum / (ttsFreqData.length * 255.0);
+  }
+
+  // 2. Modulate TTS intensity envelope (Reacts ONLY during audible assistant speech)
   if (isSpeaking) {
-    // Vocal cadence harmonics simulating syllables, pauses, and voice dynamics
-    const vocalCadence = Math.sin(elapsedTime * 10.0) * 0.35 + Math.sin(elapsedTime * 16.0) * 0.25;
-    const voiceShimmer = Math.sin(elapsedTime * 30.0) * 0.12;
-    const targetIntensity = Math.max(0.12, 0.65 + vocalCadence + voiceShimmer);
-    ttsIntensity += (targetIntensity - ttsIntensity) * 0.25;
+    if (realAudioVolume > 0.015) {
+      // Deforms in real-time to the physical audio waveform
+      const targetIntensity = Math.min(1.15, realAudioVolume * 2.4);
+      ttsIntensity += (targetIntensity - ttsIntensity) * 0.35;
+    } else {
+      // During pauses between sentences or when speech hasn't articulated,
+      // quickly relax back to zero so the orb rests during pauses!
+      ttsIntensity += (0.0 - ttsIntensity) * 0.28;
+      if (ttsIntensity < 0.001) ttsIntensity = 0.0;
+    }
   } else {
     // Smoothly decay to zero when silent
-    ttsIntensity += (0.0 - ttsIntensity) * 0.12;
+    ttsIntensity += (0.0 - ttsIntensity) * 0.15;
     if (ttsIntensity < 0.001) ttsIntensity = 0.0;
   }
 
-  // 2. Outer Orb Vertex Displacement (Breathing + TTS Speech Waves)
+  // 3. Outer Orb Vertex Displacement (Breathing + Audible Voice Waves)
   const posAttr = outerOrb.geometry.attributes.position;
   const positions = posAttr.array;
 
@@ -125,8 +169,8 @@ function animate() {
     // Gentle idle harmonic breathing
     const breathingWave = Math.sin(len * 4.0 - elapsedTime * 2.5 + ox * 2.0) * 0.05;
 
-    // TTS speech-only displacement (zero mic influence)
-    const ttsWave = ttsIntensity * 0.70 * (1.0 + Math.sin(oz * 4.5 + elapsedTime * 8.0) * 0.6);
+    // TTS speech-only displacement (zero mic influence, rests during pauses)
+    const ttsWave = ttsIntensity * 0.75 * (1.0 + Math.sin(oz * 4.5 + elapsedTime * 8.0) * 0.6);
 
     const scale = 1.0 + (breathingWave + ttsWave) / len;
 
@@ -140,12 +184,12 @@ function animate() {
   outerOrb.rotation.y = elapsedTime * 0.12;
   outerOrb.rotation.x = Math.sin(elapsedTime * 0.08) * 0.15;
 
-  // 3. Inner Core State-Modulated Rotation Speed
+  // 4. Inner Core State-Modulated Rotation Speed
   let innerSpeed = 0.02; // Normal idle speed
   if (systemState === 'listening') {
     innerSpeed = 0.005;  // Rotates slower when listening to user
   } else if (systemState === 'processing') {
-    innerSpeed = 0.09;   // Rotates faster when processing / routing
+    innerSpeed = 0.09;   // Rotates faster when processing / synthesizing
   } else if (systemState === 'speaking') {
     innerSpeed = 0.035;  // Moderate pace during TTS speech
   }
@@ -167,22 +211,27 @@ function speakResponse(text) {
   if (!text) return;
   if (!('speechSynthesis' in window)) {
     console.warn("SpeechSynthesis is not supported in this browser.");
+    isSpeaking = false;
     systemState = 'idle';
     systemStateLabel.textContent = 'SYSTEM ONLINE';
     return;
   }
 
-  // Cancel any ongoing speech
   window.speechSynthesis.cancel();
   clearTimeout(speechTimeout);
 
-  const cleanText = text.replace(/[*_#`]/g, '').trim();
+  // 1. Format text with natural pauses and acronym normalization
+  let cleanText = text.replace(/[*_#`]/g, '').trim();
+  cleanText = cleanText.replace(/\bJ\.?A\.?R\.?V\.?I\.?S\.?\b/gi, 'Jarvis');
+  cleanText = cleanText.replace(/([.!?])\s+/g, '$1 ... ');
+  cleanText = cleanText.replace(/,\s*/g, ', ... ');
+
   const utterance = new SpeechSynthesisUtterance(cleanText);
-  utterance.rate = 1.04;
+  // Calm, composed speech pacing with natural breath time
+  utterance.rate = 0.92;
   utterance.pitch = 1.0;
   utterance.lang = 'en-US';
 
-  // Select preferred voice if available
   const voices = window.speechSynthesis.getVoices();
   const englishVoice = voices.find(v =>
     v.lang.startsWith('en') &&
@@ -192,10 +241,27 @@ function speakResponse(text) {
     utterance.voice = englishVoice;
   }
 
+  // Do NOT deform orb until words actually sound
+  isSpeaking = false;
+  systemState = 'processing';
+  systemStateLabel.textContent = 'INITIALIZING SPEECH...';
+
+  utterance.onboundary = (e) => {
+    if (!isSpeaking && e.name === 'word') {
+      isSpeaking = true;
+      systemState = 'speaking';
+      systemStateLabel.textContent = 'J.A.R.V.I.S. SPEAKING...';
+    }
+  };
+
   utterance.onstart = () => {
-    isSpeaking = true;
-    systemState = 'speaking';
-    systemStateLabel.textContent = 'J.A.R.V.I.S. SPEAKING...';
+    setTimeout(() => {
+      if (!isSpeaking) {
+        isSpeaking = true;
+        systemState = 'speaking';
+        systemStateLabel.textContent = 'J.A.R.V.I.S. SPEAKING...';
+      }
+    }, 160);
   };
 
   utterance.onend = () => {
@@ -213,11 +279,9 @@ function speakResponse(text) {
     systemStateLabel.textContent = 'SYSTEM ONLINE';
   };
 
-  // Prevent Firefox/Zen garbage collection bug mid-speech
   window.jarvisUtterance = utterance;
 
-  // Safety fallback timeout in case onend is dropped by the browser
-  const estimatedDurationMs = Math.max(2500, cleanText.length * 85);
+  const estimatedDurationMs = Math.max(3000, cleanText.length * 110);
   speechTimeout = setTimeout(() => {
     if (isSpeaking) {
       isSpeaking = false;
@@ -245,27 +309,55 @@ function playAssistantVoice(text, audioUrl) {
     }
 
     try {
-      const audio = new Audio(audioUrl);
+      const audio = new Audio();
+      audio.crossOrigin = 'anonymous';
+      audio.src = audioUrl;
       currentTtsAudio = audio;
 
-      audio.onplay = () => {
+      // Crucial: Set state to processing while loading/generating audio
+      // Do NOT set isSpeaking = true yet!
+      isSpeaking = false;
+      systemState = 'processing';
+      systemStateLabel.textContent = 'SYNTHESIZING NEURAL VOICE...';
+
+      // Attach audio analyzer for physical amplitude reactivity
+      ensureTtsAudioContext(audio);
+
+      // ONLY set isSpeaking = true when sound ACTUALLY begins playing!
+      audio.addEventListener('playing', () => {
         isSpeaking = true;
         systemState = 'speaking';
         systemStateLabel.textContent = 'J.A.R.V.I.S. SPEAKING (Qwen3-TTS)...';
-      };
+      });
 
-      audio.onended = () => {
+      audio.addEventListener('timeupdate', () => {
+        if (audio.currentTime > 0.05 && !audio.paused && !isSpeaking) {
+          isSpeaking = true;
+          systemState = 'speaking';
+        }
+      });
+
+      audio.addEventListener('waiting', () => {
+        isSpeaking = false;
+        systemStateLabel.textContent = 'BUFFERING AUDIO...';
+      });
+
+      audio.addEventListener('pause', () => {
+        isSpeaking = false;
+      });
+
+      audio.addEventListener('ended', () => {
         isSpeaking = false;
         systemState = 'idle';
         systemStateLabel.textContent = 'SYSTEM ONLINE';
         currentTtsAudio = null;
-      };
+      });
 
-      audio.onerror = (e) => {
+      audio.addEventListener('error', (e) => {
         console.warn("Qwen3-TTS audio stream error, falling back to browser synthesis:", e);
         currentTtsAudio = null;
         speakResponse(text);
-      };
+      });
 
       audio.play().catch((err) => {
         console.warn("Audio play prevented or stream failed, falling back to browser synthesis:", err);

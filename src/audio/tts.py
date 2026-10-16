@@ -94,18 +94,25 @@ class QwenTTS:
         return self._model
 
     def clean_text_for_speech(self, text: str) -> str:
-        """Strips markdown links, bolding, code fences, and special chars for natural phonetics."""
+        """Strips markdown formatting, normalizes acronyms/units, and formats pauses."""
         if not text:
             return ""
-        # Remove markdown code blocks and inline code
+        # 1. Normalize Jarvis acronym to avoid false splits or letter-by-letter spelling
+        text = re.sub(r"\bJ\.?A\.?R\.?V\.?I\.?S\.?\b", "Jarvis", text, flags=re.IGNORECASE)
+        # 2. Expand common units for natural spoken cadence
+        text = re.sub(r"(\d+)\s*cm\b", r"\1 centimeters", text, flags=re.IGNORECASE)
+        text = re.sub(r"(\d+)\s*deg(?:rees)?\b", r"\1 degrees", text, flags=re.IGNORECASE)
+        text = re.sub(r"(\d+)\s*%", r"\1 percent", text)
+        text = re.sub(r"(\d+)\s*ms\b", r"\1 milliseconds", text, flags=re.IGNORECASE)
+        # 3. Remove markdown code blocks and inline code
         text = re.sub(r"```[\s\S]*?```", "", text)
         text = re.sub(r"`([^`]+)`", r"\1", text)
-        # Remove URLs and links
+        # 4. Remove URLs and links
         text = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
         text = re.sub(r"https?://\S+", "", text)
-        # Remove markdown symbols (*, _, #, ~)
+        # 5. Remove markdown symbols (*, _, #, ~)
         text = re.sub(r"[*_#~>]", "", text)
-        # Normalize whitespace
+        # 6. Normalize whitespace
         text = re.sub(r"\s+", " ", text).strip()
         return text
 
@@ -121,6 +128,44 @@ class QwenTTS:
             self._cached_prompts[cache_key] = prompt
         return self._cached_prompts[cache_key]
 
+    def _synthesize_single_clause(
+        self,
+        clause: str,
+        speaker: str,
+        language: str,
+        ref_audio: Optional[str] = None,
+        ref_text: Optional[str] = None,
+        max_new_tokens: int = 120
+    ) -> Tuple[np.ndarray, int]:
+        """Synthesizes a single clean sentence or clause."""
+        # Ensure punctuation ends the clause for natural intonation
+        if not clause.endswith((".", "!", "?", ";", ":")):
+            clause += "."
+
+        # Expand intra-sentence commas with breath ellipsis for natural cadence
+        formatted_clause = re.sub(r",\s*", ", ... ", clause)
+
+        if ref_audio and ref_text:
+            prompt = self.get_voice_clone_prompt(ref_audio, ref_text)
+            wavs, sr = self.model.generate_voice_clone(
+                text=formatted_clause,
+                language=language.capitalize(),
+                voice_clone_prompt=prompt,
+                max_new_tokens=max_new_tokens
+            )
+        else:
+            wavs, sr = self.model.generate_custom_voice(
+                text=formatted_clause,
+                speaker=speaker,
+                language=language,
+                max_new_tokens=max_new_tokens
+            )
+
+        samples = wavs[0]
+        if hasattr(samples, "cpu"):
+            samples = samples.cpu().numpy()
+        return np.asarray(samples, dtype=np.float32), sr
+
     def synthesize(
         self,
         text: str,
@@ -129,10 +174,12 @@ class QwenTTS:
         ref_audio: Optional[str] = None,
         ref_text: Optional[str] = None,
         max_new_tokens: int = 120,
-        output_path: Optional[str] = None
+        output_path: Optional[str] = None,
+        pause_duration_s: float = 0.45
     ) -> Tuple[np.ndarray, int]:
         """
         Synthesizes text to 24kHz audio waveform using Qwen3-TTS.
+        Splits multi-sentence responses and inserts deliberate silence pauses between sentences.
         Returns:
             Tuple of (audio_samples_ndarray_float32, sample_rate)
         """
@@ -145,28 +192,33 @@ class QwenTTS:
 
         t0 = time.time()
 
-        # Branch 1: Voice Cloning Mode (if ref_audio/ref_text provided or Base model used)
-        if ref_audio and ref_text:
-            prompt = self.get_voice_clone_prompt(ref_audio, ref_text)
-            wavs, sr = self.model.generate_voice_clone(
-                text=clean_text,
-                language=target_lang.capitalize(),
-                voice_clone_prompt=prompt,
-                max_new_tokens=max_new_tokens
-            )
-        # Branch 2: Custom Voice Multi-Speaker Mode
-        else:
-            wavs, sr = self.model.generate_custom_voice(
-                text=clean_text,
-                speaker=target_speaker,
-                language=target_lang,
-                max_new_tokens=max_new_tokens
-            )
+        # Split multi-sentence text into individual sentence chunks
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", clean_text) if s.strip()]
 
-        samples = wavs[0]
-        if hasattr(samples, "cpu"):
-            samples = samples.cpu().numpy()
-        samples = np.asarray(samples, dtype=np.float32)
+        if len(sentences) > 1:
+            chunks = []
+            sr = 24000
+            pause_samples = np.zeros(int(pause_duration_s * sr), dtype=np.float32)
+            lead_silence = np.zeros(int(0.06 * sr), dtype=np.float32)
+            tail_silence = np.zeros(int(0.12 * sr), dtype=np.float32)
+
+            chunks.append(lead_silence)
+            for idx, s in enumerate(sentences):
+                seg_samples, sr = self._synthesize_single_clause(
+                    s, target_speaker, target_lang, ref_audio, ref_text, max_new_tokens
+                )
+                chunks.append(seg_samples)
+                if idx < len(sentences) - 1:
+                    chunks.append(pause_samples)
+            chunks.append(tail_silence)
+            samples = np.concatenate(chunks)
+        else:
+            samples, sr = self._synthesize_single_clause(
+                clean_text, target_speaker, target_lang, ref_audio, ref_text, max_new_tokens
+            )
+            # Add small padding to prevent clipped audio edges
+            pad = np.zeros(int(0.06 * sr), dtype=np.float32)
+            samples = np.concatenate([pad, samples, pad])
 
         dur = len(samples) / sr
         logger.info(f"Synthesized {dur:.2f}s of speech in {time.time()-t0:.2f}s (sr={sr}) for '{clean_text[:40]}...'")
