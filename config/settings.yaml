@@ -3,7 +3,7 @@
 network:
   lan_ollama_host: "http://localhost:11434"
   lan_model: "qwen2.5-coder:3b"
-  lan_timeout_s: 3.5
+  lan_timeout_s: 6.0
 
 hardware:
   actuator_simulated_delay_ms: 15.0

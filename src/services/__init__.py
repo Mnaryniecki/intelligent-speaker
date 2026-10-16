@@ -8,6 +8,7 @@ Provides non-IoT base speaker capabilities:
 
 from typing import Optional
 from .media import MediaService
+from .spotify_service import SpotifyService, normalize_artist_entity, parse_music_query
 from .calendar import CalendarService
 from .timer import TimerService
 

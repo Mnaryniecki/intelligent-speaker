@@ -15,7 +15,7 @@ from ..schema import QueryContext
 from .classifier import DeterministicClassifier, IntentMatch
 from ..robot.base import BaseRobot
 from ..robot import load_robot
-from ..services import SpeakerServices, get_speaker_services
+from ..services import SpeakerServices, get_speaker_services, normalize_artist_entity
 
 try:
     import ollama
@@ -74,7 +74,8 @@ class HybridRouter:
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "query": {"type": "string", "description": "Song title, artist, genre, or radio station name", "default": "Daily Ambient Radio"}
+                            "query": {"type": "string", "description": "Song title, artist, genre, or radio station name", "default": "Daily Ambient Radio"},
+                            "radio": {"type": "boolean", "description": "Set to true if the user asked for a radio station or similar tracks for an artist/genre", "default": False}
                         }
                     }
                 }
@@ -269,6 +270,9 @@ class HybridRouter:
         # 1. Native Smart Speaker Tools
         if name in ("play_music", "play_audio", "play_track"):
             query = args.get("query", "Daily Ambient Radio")
+            is_radio = bool(args.get("radio", False) or args.get("is_radio", False))
+            if is_radio and not query.lower().endswith("radio"):
+                query = f"{query} radio"
             res = self.services.media.play(query)
             return res.get("message", f"Playing {query}.")
         elif name in ("pause_music", "pause_audio"):
@@ -427,7 +431,7 @@ class HybridRouter:
                 f"Current telemetry: Bat={telemetry.get('battery_percent')}% Fault={telemetry.get('fault_code')}. "
                 f"Current robot state: {current_act_state}. "
                 "Tool instructions: "
-                "- For music / radio / audio playback: call play_music(query), pause_music(), resume_music(), stop_music(), or set_volume(level). "
+                "- For music / radio / audio playback: call play_music(query, radio=True/False), pause_music(), resume_music(), stop_music(), or set_volume(level). If user asked for a radio station or similar tracks, set radio=True. "
                 "- For schedule / calendar appointments: call add_calendar_event(title, time, date) or list_calendar_events(date). "
                 "- For countdown timers: call set_timer(duration_seconds, label) or cancel_timer(label). "
                 "- For robotic arm motion: call move_cartesian(x, y), trace_circle(steps, radius_cm), step_servo(channel, target_angle), set_servo_angle. "
@@ -552,11 +556,12 @@ class HybridRouter:
         Records granular microsecond metrics for thesis evaluation.
         """
         total_start = time.perf_counter()
+        normalized_query = normalize_artist_entity(query)
         ctx = QueryContext.create(transcription=query, raw_audio_path=raw_audio_path)
 
         # 1. Routing & Classification Stage
         routing_start = time.perf_counter()
-        match = self.classifier.classify(query)
+        match = self.classifier.classify(normalized_query)
         ctx.routing_latency_ms = (time.perf_counter() - routing_start) * 1000.0
 
         # 2. Execution Stage (Tier 1 vs Tier 2 vs Tier 3)
@@ -564,10 +569,10 @@ class HybridRouter:
             ctx = self._execute_tier1(match, ctx)
         else:
             # Query requires reasoning: Try Tier 2 (LAN) first
-            lan_success = self._execute_tier2_lan(query, ctx)
+            lan_success = self._execute_tier2_lan(normalized_query, ctx)
             if not lan_success:
                 # If LAN timed out or failed, fall back to Tier 3
-                self._execute_tier3_cloud_fallback(query, ctx)
+                self._execute_tier3_cloud_fallback(normalized_query, ctx)
 
         # 3. Final metrics calculation
         if not ctx.actuator_state:
