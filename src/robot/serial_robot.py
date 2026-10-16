@@ -192,6 +192,18 @@ class SerialRobot(BaseRobot):
             "message": f"Transmitted differential drive command (dist={distance_cm:.1f}cm, turn={angle_deg:.1f}°) to robot MCU"
         }
 
+    def trace_circle(self, radius_cm: float = 4.0, steps: int = 10) -> Dict[str, Any]:
+        start = time.perf_counter()
+        sent = self._send_command(f"CMD:TRAJ_CIRCLE {radius_cm:.1f} {steps}")
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return {
+            "success": sent,
+            "radius_cm": radius_cm,
+            "steps": steps,
+            "elapsed_ms": elapsed_ms,
+            "message": f"Transmitted circular trajectory command (R={radius_cm:.1f}cm, steps={steps}) to robot MCU"
+        }
+
     def get_pose(self) -> Dict[str, Any]:
         return {"x": 0.0, "y": 0.0}
 

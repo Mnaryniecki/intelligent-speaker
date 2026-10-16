@@ -214,49 +214,64 @@ class MockRobot(BaseRobot):
                 f"Battery is at {telemetry['battery_percent']} percent."
             )
 
-    def move_cartesian(self, x: float, y: float, z: Optional[float] = None) -> Dict[str, Any]:
+    def _solve_arm_ik(self, x: float, y: float) -> tuple:
+        """Calculates 2-link planar IK and returns (clamped_x, clamped_y, theta1_deg, theta2_deg)."""
+        r = math.hypot(x, y)
+        max_reach = self.link1 + self.link2
+        min_reach = abs(self.link1 - self.link2)
+
+        if r > max_reach:
+            scale = (max_reach - 0.2) / max(0.001, r)
+            x, y = x * scale, y * scale
+            r = math.hypot(x, y)
+        elif r < min_reach:
+            scale = (min_reach + 0.2) / max(0.001, r)
+            x, y = x * scale, y * scale
+            r = math.hypot(x, y)
+
+        cos_theta2 = (r**2 - self.link1**2 - self.link2**2) / (2.0 * self.link1 * self.link2)
+        cos_theta2 = max(-1.0, min(1.0, cos_theta2))
+        theta2_rad = math.acos(cos_theta2)
+
+        alpha = math.atan2(y, x)
+        beta = math.atan2(self.link2 * math.sin(theta2_rad), self.link1 + self.link2 * math.cos(theta2_rad))
+        theta1_rad = alpha - beta
+
+        theta1_deg = round(math.degrees(theta1_rad) % 180.0, 1)
+        theta2_deg = round(math.degrees(theta2_rad) % 180.0, 1)
+        return x, y, theta1_deg, theta2_deg
+
+    def move_cartesian(self, x: float, y: float, z: Optional[float] = None, animate: Optional[bool] = None) -> Dict[str, Any]:
         """Task-space Cartesian positioning (solved via Inverse Kinematics on arm or waypoint target on mobile)."""
         start = time.perf_counter()
         x, y = float(x), float(y)
         z = float(z) if z is not None else 0.0
 
         if self.robot_type == "arm":
-            # 2-link planar arm Inverse Kinematics
-            r = math.hypot(x, y)
-            max_reach = self.link1 + self.link2
-            min_reach = abs(self.link1 - self.link2)
+            start_x = self.cartesian_pose.get("x", 15.0)
+            start_y = self.cartesian_pose.get("y", 12.0)
+            should_animate = self.animate_live if animate is None else animate
 
-            # Clamp reach within physical limits
-            if r > max_reach:
-                scale = (max_reach - 0.2) / max(0.001, r)
-                x, y = x * scale, y * scale
-                r = math.hypot(x, y)
-            elif r < min_reach:
-                scale = (min_reach + 0.2) / max(0.001, r)
-                x, y = x * scale, y * scale
-                r = math.hypot(x, y)
+            steps = 8 if (should_animate and math.hypot(x - start_x, y - start_y) > 1.5) else 1
+            final_th1, final_th2 = 90.0, 90.0
+            actual_x, actual_y = x, y
 
-            cos_theta2 = (r**2 - self.link1**2 - self.link2**2) / (2.0 * self.link1 * self.link2)
-            cos_theta2 = max(-1.0, min(1.0, cos_theta2))
-            theta2_rad = math.acos(cos_theta2)
+            for s in range(1, steps + 1):
+                interp = s / float(steps)
+                cur_x = start_x + (x - start_x) * interp
+                cur_y = start_y + (y - start_y) * interp
+                actual_x, actual_y, final_th1, final_th2 = self._solve_arm_ik(cur_x, cur_y)
 
-            alpha = math.atan2(y, x)
-            beta = math.atan2(self.link2 * math.sin(theta2_rad), self.link1 + self.link2 * math.cos(theta2_rad))
-            theta1_rad = alpha - beta
+                if 1 in self.pwm_channels:
+                    self.pwm_channels[1] = final_th1
+                if 2 in self.pwm_channels:
+                    self.pwm_channels[2] = final_th2
+                self.cartesian_pose = {"x": round(actual_x, 1), "y": round(actual_y, 1), "z": round(z, 1)}
 
-            theta1_deg = round(math.degrees(theta1_rad) % 180.0, 1)
-            theta2_deg = round(math.degrees(theta2_rad) % 180.0, 1)
-
-            # Assign joint angles to PWM channels (Ch1: Shoulder, Ch2: Elbow)
-            if 1 in self.pwm_channels:
-                self.pwm_channels[1] = theta1_deg
-            if 2 in self.pwm_channels:
-                self.pwm_channels[2] = theta2_deg
-
-            self.cartesian_pose = {"x": round(x, 1), "y": round(y, 1), "z": round(z, 1)}
-
-            if self.on_update_callback:
-                self.on_update_callback(1, theta1_deg)
+                if self.on_update_callback:
+                    self.on_update_callback(1, final_th1)
+                if should_animate and steps > 1:
+                    time.sleep(0.03)
 
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             return {
@@ -264,9 +279,9 @@ class MockRobot(BaseRobot):
                 "robot_type": "arm",
                 "target": {"x": x, "y": y, "z": z},
                 "pose": self.cartesian_pose,
-                "joint_angles": {"shoulder_deg": theta1_deg, "elbow_deg": theta2_deg},
+                "joint_angles": {"shoulder_deg": final_th1, "elbow_deg": final_th2},
                 "elapsed_ms": elapsed_ms,
-                "message": f"Arm reached Cartesian (X={x:.1f}, Y={y:.1f}) | Joints: Shoulder={theta1_deg}°, Elbow={theta2_deg}°"
+                "message": f"Arm reached Cartesian (X={actual_x:.1f}, Y={actual_y:.1f}) | Joints: Shoulder={final_th1}°, Elbow={final_th2}°"
             }
 
         elif self.robot_type == "mobile":
@@ -282,6 +297,63 @@ class MockRobot(BaseRobot):
             self.cartesian_pose = {"x": x, "y": y, "z": z}
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             return {"success": True, "pose": self.cartesian_pose, "elapsed_ms": elapsed_ms, "message": f"Set Cartesian pose to ({x}, {y})"}
+
+    def trace_circle(self, radius_cm: float = 4.0, steps: int = 10) -> Dict[str, Any]:
+        """Trajectory generation: moves arm or mobile robot in a circular path in discrete steps."""
+        start = time.perf_counter()
+        steps = max(4, min(36, int(steps)))
+        radius = float(radius_cm)
+
+        if self.robot_type == "arm":
+            cx = self.cartesian_pose.get("x", 16.0)
+            cy = self.cartesian_pose.get("y", 12.0)
+            if cx < 8.0: cx = 16.0
+            if cy < 6.0: cy = 12.0
+
+            trajectory = []
+            for k in range(steps + 1):
+                angle = (2.0 * math.pi * k) / steps
+                tx = cx + radius * math.cos(angle)
+                ty = cy + radius * math.sin(angle)
+                res = self.move_cartesian(tx, ty, animate=False)
+                trajectory.append(res.get("pose"))
+                if self.animate_live:
+                    time.sleep(0.06)
+
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return {
+                "success": True,
+                "robot_type": "arm",
+                "shape": "circle",
+                "center": {"x": cx, "y": cy},
+                "radius_cm": radius,
+                "steps": steps,
+                "elapsed_ms": elapsed_ms,
+                "message": f"Arm traced circle of radius {radius:.1f}cm across {steps} steps around (X={cx:.1f}, Y={cy:.1f})."
+            }
+
+        elif self.robot_type == "mobile":
+            turn_step = 360.0 / steps
+            arc_step = (2.0 * math.pi * radius) / steps
+            for _ in range(steps):
+                self.drive(distance_cm=arc_step, angle_deg=turn_step)
+                if self.animate_live:
+                    time.sleep(0.06)
+
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return {
+                "success": True,
+                "robot_type": "mobile",
+                "shape": "circle",
+                "radius_cm": radius,
+                "steps": steps,
+                "pose": self.mobile_pose,
+                "elapsed_ms": elapsed_ms,
+                "message": f"Mobile |--| robot completed circular path of radius {radius:.1f}cm in {steps} steps."
+            }
+        else:
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return {"success": True, "shape": "circle", "elapsed_ms": elapsed_ms, "message": "Traced circle."}
 
     def drive(self, distance_cm: float, angle_deg: float = 0.0) -> Dict[str, Any]:
         """High-level mobile navigation: translates distance (cm) and rotates relative angle (deg)."""

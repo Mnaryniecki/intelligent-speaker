@@ -48,6 +48,7 @@ def main():
 
     # Launch GUI viewer if flag is passed
     if args.gui:
+        robot.animate_live = True
         viewer = RobotGuiViewer(robot)
         viewer.start()
         print("🖥️  Desktop GUI viewer launched in background thread.\n")

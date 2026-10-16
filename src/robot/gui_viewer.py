@@ -27,6 +27,8 @@ class RobotGuiViewer:
         self.canvas = None
         self.is_running = False
         self._thread: Optional[threading.Thread] = None
+        self.path_trail = []
+        self.mobile_trail = []
 
     def start(self):
         """Starts the Tkinter event loop in a dedicated background thread."""
@@ -133,20 +135,29 @@ class RobotGuiViewer:
             self._draw_generic_gauges(state)
 
     def _draw_arm(self, state):
-        """Draws a 2-link planar manipulator arm with shoulder & elbow joints."""
+        """Draws a 2-link planar manipulator arm with shoulder, elbow joints, and base yaw dial."""
+        import tkinter as tk
         c = self.canvas
-        # Base origin in canvas coordinates
         ox, oy = 250, 310
 
         # Draw ground platform
         c.create_rectangle(50, 310, 450, 340, fill="#313244", outline="")
-        c.create_rectangle(220, 290, 280, 310, fill="#45475a", outline="#89b4fa", width=2)
-        c.create_text(250, 325, text="ROBOT BASE WORKSPACE", font=("Consolas", 8), fill="#6c7086")
+        c.create_rectangle(210, 290, 290, 310, fill="#45475a", outline="#89b4fa", width=2)
 
-        # Joint angles from PWM channels (Ch1: Shoulder, Ch2: Elbow)
+        # Joint angles from PWM channels (Ch0: Base, Ch1: Shoulder, Ch2: Elbow, Ch3: Gripper)
         pwms = state.get("pwm_channels", {})
+        base_deg = pwms.get(0, 90.0)
         sh_deg = pwms.get(1, 45.0)
         el_deg = pwms.get(2, 60.0)
+        grip = pwms.get(3, 90.0)
+
+        # Base Yaw rotation dial (semi-circular compass on base)
+        c.create_arc(ox - 30, oy - 20, ox + 30, oy + 40, start=0, extent=180, fill="#181825", outline="#fab387")
+        base_rad = math.radians(180.0 - base_deg)
+        bx = ox + 22 * math.cos(base_rad)
+        by = (oy + 10) - 16 * math.sin(base_rad)
+        c.create_line(ox, oy + 10, bx, by, fill="#fab387", width=3, arrow=tk.LAST)
+        c.create_text(ox, oy + 26, text=f"Base: {base_deg:.0f}°", font=("Consolas", 8, "bold"), fill="#fab387")
 
         # Scale link lengths for screen (1 cm = 8 pixels)
         scale = 8.0
@@ -161,6 +172,20 @@ class RobotGuiViewer:
         th2_rad = th1_rad - math.radians(el_deg)
         ee_x = j1_x + l2 * math.cos(th2_rad)
         ee_y = j1_y - l2 * math.sin(th2_rad)
+
+        # Record end-effector path trail
+        self.path_trail.append((ee_x, ee_y))
+        if len(self.path_trail) > 60:
+            self.path_trail.pop(0)
+
+        # Draw trajectory trail
+        if len(self.path_trail) > 1:
+            for i in range(len(self.path_trail) - 1):
+                c.create_line(
+                    self.path_trail[i][0], self.path_trail[i][1],
+                    self.path_trail[i+1][0], self.path_trail[i+1][1],
+                    fill="#f5c2e7", width=2, dash=(2, 2)
+                )
 
         # Link 1 (Shoulder to Elbow)
         c.create_line(ox, oy, j1_x, j1_y, fill="#89b4fa", width=8, capstyle="round")
@@ -178,8 +203,8 @@ class RobotGuiViewer:
         pose = state.get("pose", {})
         cx_val = pose.get("x", 0.0)
         cy_val = pose.get("y", 0.0)
-        c.create_text(80, 40, text=f"End-Effector (IK):\nX: {cx_val:5.1f} cm\nY: {cy_val:5.1f} cm", font=("Consolas", 10, "bold"), fill="#89dceb", anchor="nw")
-        c.create_text(350, 40, text=f"Joint Angles:\nShoulder: {sh_deg:5.1f}°\nElbow:    {el_deg:5.1f}°", font=("Consolas", 10, "bold"), fill="#f9e2af", anchor="nw")
+        c.create_text(50, 30, text=f"End-Effector (IK):\nX: {cx_val:5.1f} cm\nY: {cy_val:5.1f} cm", font=("Consolas", 10, "bold"), fill="#89dceb", anchor="nw")
+        c.create_text(350, 30, text=f"Joints:\nBase:     {base_deg:5.1f}°\nShoulder: {sh_deg:5.1f}°\nElbow:    {el_deg:5.1f}°", font=("Consolas", 10, "bold"), fill="#f9e2af", anchor="nw")
 
     def _draw_mobile_robot(self, state):
         """Draws top-down arena view of 2-wheel differential drive |--| chassis."""

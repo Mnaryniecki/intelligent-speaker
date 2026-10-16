@@ -112,6 +112,20 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "trace_circle",
+                    "description": "Generate and execute a circular trajectory (circle motion) in discrete steps for the robot",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "steps": {"type": "integer", "description": "Number of trajectory waypoints/steps around the circle", "default": 10},
+                            "radius_cm": {"type": "number", "description": "Radius of the circle in cm", "default": 4.0}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "emergency_stop",
                     "description": "Emergency stop: cut power immediately to all motors and actuators",
                     "parameters": {"type": "object", "properties": {}}
@@ -145,6 +159,11 @@ class HybridRouter:
             angle = float(args.get("angle_deg", args.get("angle", 0.0)))
             res = self.robot.drive(dist, angle)
             return res.get("message", f"Drove robot {dist} cm, turned {angle}°")
+        elif name in ("trace_circle", "circle_move", "draw_circle"):
+            steps = int(args.get("steps", 10))
+            radius = float(args.get("radius_cm", args.get("radius", 4.0)))
+            res = self.robot.trace_circle(radius_cm=radius, steps=steps)
+            return res.get("message", f"Traced circle of radius {radius}cm across {steps} steps.")
         elif name == "emergency_stop":
             self.robot.emergency_stop()
             return "Emergency stop activated. All robot actuators halted."
@@ -202,11 +221,15 @@ class HybridRouter:
             system_msg = (
                 "You are an intelligent voice assistant controlling an autonomous robot. "
                 "Keep answers very short, concise, and direct for text-to-speech. "
-                f"Current robot telemetry: Bat={telemetry.get('battery_percent')}% "
-                f"Current={telemetry.get('motor_current_a')}A Fault={telemetry.get('fault_code')}. "
-                f"Current actuator positions: {current_act_state}. "
-                "If the user asks to move, step, or halt actuators, invoke the appropriate tool function. "
-                "Note: 90% position on a 180-degree actuator corresponds to 162."
+                f"Platform: {getattr(self.robot, 'robot_type', 'generic').upper()}. "
+                f"Current telemetry: Bat={telemetry.get('battery_percent')}% Fault={telemetry.get('fault_code')}. "
+                f"Current robot state: {current_act_state}. "
+                "Tool instructions: "
+                "- If user asks to move in a circle or trace circles/paths: call trace_circle(steps, radius_cm). "
+                "- If user asks to move to / reach coordinates: call move_cartesian(x, y). "
+                "- If user asks to drive or turn: call drive(distance_cm, angle_deg). "
+                "- If user asks to move or step a joint: call step_servo(channel, target_angle) or set_servo_angle. "
+                "- If user asks for emergency stop: call emergency_stop()."
             )
 
             tools = self._get_tools_spec()
@@ -237,7 +260,7 @@ class HybridRouter:
                         parsed_actions.append((fn_name, fn_args))
 
             # 2. Extract JSON tool calls from content (including multi-line sequential JSON)
-            if not parsed_actions and any(t in content for t in ("step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "emergency_stop")):
+            if not parsed_actions and any(t in content for t in ("step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop")):
                 cleaned = re.sub(r"```json\s*", "", content)
                 cleaned = re.sub(r"```\s*", "", cleaned)
 

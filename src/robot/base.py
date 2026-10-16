@@ -52,6 +52,11 @@ class BaseRobot(ABC):
         pass
 
     @abstractmethod
+    def trace_circle(self, radius_cm: float = 4.0, steps: int = 10) -> Dict[str, Any]:
+        """Trajectory generation: moves arm or mobile robot in a circular path in discrete steps."""
+        pass
+
+    @abstractmethod
     def get_pose(self) -> Dict[str, Any]:
         """Return current task-space pose (x, y, z for arm; x, y, theta for mobile robot)."""
         pass
