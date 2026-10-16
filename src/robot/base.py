@@ -1,0 +1,52 @@
+"""
+Abstract Base Class for Robot Hardware Interface.
+Defines a capability-agnostic contract for communicating with any robot platform
+over serial (wired GPIO UART, USB serial, or wireless) or headless simulation.
+"""
+
+from abc import ABC, abstractmethod
+from typing import Dict, Any, List, Optional
+
+
+class BaseRobot(ABC):
+    """Abstract interface defining standard actuation, sensing, and safety controls for any robot."""
+
+    @abstractmethod
+    def set_pwm(self, channel: int, value: float) -> Dict[str, Any]:
+        """Set a PWM channel (servo angle, motor speed, duty cycle) within physical bounds."""
+        pass
+
+    @abstractmethod
+    def step_pwm(self, channel: int, target: float, step_size: float = 10.0, delay_seconds: float = 0.5) -> Dict[str, Any]:
+        """Step a PWM channel gradually toward target value in increments with delays."""
+        pass
+
+    @abstractmethod
+    def set_digital_pin(self, channel: int, state: bool) -> Dict[str, Any]:
+        """Control a binary output pin (relay, gripper solenoid, LED)."""
+        pass
+
+    @abstractmethod
+    def emergency_stop(self) -> Dict[str, Any]:
+        """Immediate safety cut: halts all motion, cuts PWM signals, and sets emergency latch."""
+        pass
+
+    @abstractmethod
+    def get_telemetry(self) -> Dict[str, Any]:
+        """Fetch latest sensor readings (ADC battery, current, fault codes, temperatures)."""
+        pass
+
+    @abstractmethod
+    def get_health_summary(self) -> str:
+        """Return conversational summary of robot status for speech synthesis."""
+        pass
+
+    @abstractmethod
+    def get_state(self) -> Dict[str, Any]:
+        """Return full state dictionary (all PWM channels, digital pins, and safety status)."""
+        pass
+
+    @abstractmethod
+    def get_state_summary(self) -> str:
+        """Return compact single-line status string of all channels."""
+        pass

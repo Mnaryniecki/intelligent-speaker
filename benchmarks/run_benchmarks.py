@@ -16,8 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.schema import QueryContext
-from src.actuators.mock_actuator import MockActuator
-from src.diagnostics.mock_serial import MockSerialMonitor
+from src.robot import load_robot
 from src.router.engine import HybridRouter
 
 
@@ -36,12 +35,10 @@ def run_benchmark():
     print(f"📂 Output Directory: {results_dir}")
     print("=" * 70)
 
-    # Initialize router with mock hardware drivers
-    actuator = MockActuator(simulated_delay_ms=18.0)
-    diagnostics = MockSerialMonitor(simulate_latency_ms=12.0)
+    # Initialize router with mock robot interface
+    robot = load_robot()
     router = HybridRouter(
-        actuator=actuator,
-        diagnostics=diagnostics,
+        robot=robot,
         lan_ollama_host="http://localhost:11434",
         lan_model="qwen2.5-coder:3b",
         lan_timeout_s=3.5
@@ -57,9 +54,9 @@ def run_benchmark():
 
         # Inject diagnostic fault code on specific query to test error telemetry
         if "0x4B" in query_text:
-            diagnostics.inject_fault("0x4B")
+            robot.inject_fault("0x4B")
         else:
-            diagnostics.clear_fault()
+            robot.clear_fault()
 
         # Process query through 3-tier state machine
         ctx = router.process_query(query_text)

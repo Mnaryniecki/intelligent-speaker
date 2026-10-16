@@ -19,8 +19,7 @@ from typing import Dict, Any, Optional
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.actuators.mock_actuator import MockActuator
-from src.diagnostics.mock_serial import MockSerialMonitor
+from src.robot import load_robot, BaseRobot
 from src.router.engine import HybridRouter
 
 
@@ -74,9 +73,8 @@ def render_ascii_dial(angle_deg: float, channel: int = 0, width: int = 33, heigh
 
 
 class LiveDashboard:
-    def __init__(self, actuator: MockActuator, diagnostics: MockSerialMonitor, router: HybridRouter):
-        self.actuator = actuator
-        self.diagnostics = diagnostics
+    def __init__(self, robot: BaseRobot, router: HybridRouter):
+        self.robot = robot
         self.router = router
         self.selected_channel = 0
         self.last_ctx = None
@@ -85,8 +83,10 @@ class LiveDashboard:
         self.start_time = time.time()
 
         # Wire up live update callback so physical/mock actions animate immediately
-        self.actuator.animate_live = True
-        self.actuator.on_update_callback = self.on_servo_update
+        if hasattr(self.robot, "animate_live"):
+            self.robot.animate_live = True
+        if hasattr(self.robot, "on_update_callback"):
+            self.robot.on_update_callback = self.on_servo_update
 
     def on_servo_update(self, channel: int, angle: float):
         """Called automatically during intermediate stepping and sweeps."""
@@ -94,12 +94,12 @@ class LiveDashboard:
 
     def render(self):
         """Draws the entire dashboard at cursor home (\\033[H) for smooth, flicker-free refresh."""
-        state = self.actuator.get_state()
-        channels = state["channels"]
+        state = self.robot.get_state()
+        channels = state.get("pwm_channels", {})
         current_angle = channels.get(self.selected_channel, 90.0)
-        is_estop = state["emergency_stop"]
+        is_estop = state.get("emergency_stop", False)
 
-        telemetry = self.diagnostics.read_telemetry()
+        telemetry = self.robot.get_telemetry()
         bat_pct = telemetry.get("battery_percent", 0)
         current_a = telemetry.get("motor_current_a", 0.0)
         temp_c = telemetry.get("mcu_temp_c", 38.0)
@@ -172,7 +172,7 @@ class LiveDashboard:
             numeric_angle = float(cmd)
             self.status_msg = f"Sweeping Channel {self.selected_channel} to {numeric_angle}°..."
             self.render()
-            self.actuator.set_servo_angle(self.selected_channel, numeric_angle, animate=True)
+            self.robot.set_pwm(self.selected_channel, numeric_angle, animate=True)
             self.status_msg = f"Position set to {numeric_angle}°"
             return True
         except ValueError:
@@ -244,17 +244,15 @@ class LiveDashboard:
 
 
 def main():
-    actuator = MockActuator(simulated_delay_ms=10.0)
-    diagnostics = MockSerialMonitor(simulate_latency_ms=5.0)
+    robot = load_robot()
     router = HybridRouter(
-        actuator=actuator,
-        diagnostics=diagnostics,
+        robot=robot,
         lan_ollama_host="http://localhost:11434",
         lan_model="qwen2.5-coder:3b",
         lan_timeout_s=3.5
     )
 
-    dashboard = LiveDashboard(actuator, diagnostics, router)
+    dashboard = LiveDashboard(robot, router)
     dashboard.run_live()
 
 

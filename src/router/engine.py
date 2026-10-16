@@ -9,11 +9,11 @@ Executes the 3-Tier Arbitration State Machine:
 import time
 import os
 import psutil
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Union
 from ..schema import QueryContext
 from .classifier import DeterministicClassifier, IntentMatch
-from ..actuators.base import BaseActuator
-from ..diagnostics.base import BaseDiagnosticMonitor
+from ..robot.base import BaseRobot
+from ..robot import load_robot
 
 try:
     import ollama
@@ -27,14 +27,17 @@ class HybridRouter:
 
     def __init__(
         self,
-        actuator: BaseActuator,
-        diagnostics: BaseDiagnosticMonitor,
+        robot: Optional[BaseRobot] = None,
         lan_ollama_host: str = "http://localhost:11434",
         lan_model: str = "qwen2.5-coder:3b",
-        lan_timeout_s: float = 3.5
+        lan_timeout_s: float = 3.5,
+        **kwargs  # Accept legacy actuator/diagnostics kwargs if provided
     ):
-        self.actuator = actuator
-        self.diagnostics = diagnostics
+        if robot is not None:
+            self.robot = robot
+        else:
+            self.robot = load_robot()
+
         self.classifier = DeterministicClassifier()
         self.lan_ollama_host = lan_ollama_host
         self.lan_model = lan_model
@@ -87,24 +90,23 @@ class HybridRouter:
         ]
 
     def _execute_tool(self, name: str, args: Dict[str, Any], ctx: QueryContext) -> str:
-        """Execute tool call on hardware drivers and return a user-facing confirmation."""
+        """Execute tool call on robot interface and return a user-facing confirmation."""
         ctx.action_dispatched = name
-        if name == "set_servo_angle":
+        if name in ("set_servo_angle", "set_pwm"):
             ch = int(args.get("channel", 0))
-            angle = float(args.get("angle", 90.0))
-            res = self.actuator.set_servo_angle(ch, angle)
-            return f"Moved servo channel {ch} to {angle} degrees."
-        elif name == "step_servo":
+            angle = float(args.get("angle", args.get("value", 90.0)))
+            res = self.robot.set_pwm(ch, angle)
+            return res.get("message", f"Set PWM channel {ch} to {angle}.")
+        elif name in ("step_servo", "step_pwm"):
             ch = int(args.get("channel", 0))
-            # Interpret 90% as 162° if angle exceeds 100 or specified as pct
-            target = float(args.get("target_angle", 90.0))
+            target = float(args.get("target_angle", args.get("target", 90.0)))
             step = float(args.get("step_size", 10.0))
             delay = float(args.get("delay_seconds", 0.5))
-            res = self.actuator.step_servo(ch, target, step, delay)
-            return res.get("message", f"Stepped servo channel {ch} to {target} degrees.")
+            res = self.robot.step_pwm(ch, target, step, delay)
+            return res.get("message", f"Stepped channel {ch} to {target}.")
         elif name == "emergency_stop":
-            self.actuator.emergency_stop()
-            return "Emergency stop activated. All servos halted."
+            self.robot.emergency_stop()
+            return "Emergency stop activated. All robot actuators halted."
         return f"Executed action: {name}"
 
     def _execute_tier1(self, match: IntentMatch, ctx: QueryContext) -> QueryContext:
@@ -119,26 +121,26 @@ class HybridRouter:
         if match.intent == "SET_SERVO_ANGLE":
             channel = match.params.get("channel", 0)
             angle = match.params.get("angle", 90.0)
-            res = self.actuator.set_servo_angle(channel=channel, angle=angle)
-            ctx.response_text = f"Moving servo channel {channel} to {angle} degrees."
+            res = self.robot.set_pwm(channel=channel, value=angle)
+            ctx.response_text = res.get("message", f"Moving channel {channel} to {angle}.")
             ctx.execution_success = res.get("success", False)
 
         elif match.intent == "EMERGENCY_STOP":
-            res = self.actuator.emergency_stop()
-            ctx.response_text = "Emergency stop activated. All actuators halted."
+            res = self.robot.emergency_stop()
+            ctx.response_text = "Emergency stop activated. All robot actuators halted."
             ctx.execution_success = res.get("success", False)
 
         elif match.intent == "QUERY_HEALTH":
-            summary = self.diagnostics.get_health_summary()
+            summary = self.robot.get_health_summary()
             ctx.response_text = summary
             ctx.execution_success = True
 
         elif match.intent == "QUERY_LOGS":
-            recent = self.diagnostics.get_recent_logs(max_lines=match.params.get("lines", 4))
-            ctx.response_text = "Recent serial logs: " + " | ".join(recent)
+            telemetry = self.robot.get_telemetry()
+            ctx.response_text = f"Telemetry: Bat={telemetry.get('battery_percent')}% | I={telemetry.get('motor_current_a')}A | Fault={telemetry.get('fault_code')}"
             ctx.execution_success = True
 
-        ctx.actuator_state = self.actuator.get_state_summary()
+        ctx.actuator_state = self.robot.get_state_summary()
         ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
         return ctx
 
@@ -154,16 +156,16 @@ class HybridRouter:
             client = ollama.Client(host=self.lan_ollama_host, timeout=self.lan_timeout_s)
             
             # Fetch recent diagnostics & actuator state as live context
-            telemetry = self.diagnostics.read_telemetry()
-            current_act_state = self.actuator.get_state_summary()
+            telemetry = self.robot.get_telemetry()
+            current_act_state = self.robot.get_state_summary()
             system_msg = (
-                "You are an intelligent voice assistant controlling an autonomous robot with servos. "
+                "You are an intelligent voice assistant controlling an autonomous robot. "
                 "Keep answers very short, concise, and direct for text-to-speech. "
                 f"Current robot telemetry: Bat={telemetry.get('battery_percent')}% "
                 f"Current={telemetry.get('motor_current_a')}A Fault={telemetry.get('fault_code')}. "
                 f"Current actuator positions: {current_act_state}. "
-                "If the user asks to move, step, or halt servos, invoke the appropriate tool function. "
-                "Note: 90% position on a 180-degree servo corresponds to 162 degrees."
+                "If the user asks to move, step, or halt actuators, invoke the appropriate tool function. "
+                "Note: 90% position on a 180-degree actuator corresponds to 162."
             )
 
             tools = self._get_tools_spec()
@@ -246,7 +248,7 @@ class HybridRouter:
             else:
                 ctx.response_text = content
 
-            ctx.actuator_state = self.actuator.get_state_summary()
+            ctx.actuator_state = self.robot.get_state_summary()
             ctx.selected_tier = "LAN"
             ctx.routing_reason = "REASONING_REQUIRED"
             ctx.execution_success = True
@@ -269,7 +271,7 @@ class HybridRouter:
         ctx.response_text = (
             f"LAN reasoning server was unreachable. Executing cloud fallback for: '{prompt}'."
         )
-        ctx.actuator_state = self.actuator.get_state_summary()
+        ctx.actuator_state = self.robot.get_state_summary()
         ctx.execution_success = True
         ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
 
@@ -298,7 +300,7 @@ class HybridRouter:
 
         # 3. Final metrics calculation
         if not ctx.actuator_state:
-            ctx.actuator_state = self.actuator.get_state_summary()
+            ctx.actuator_state = self.robot.get_state_summary()
         ctx.total_latency_ms = (time.perf_counter() - total_start) * 1000.0
         ctx.cpu_percent = psutil.cpu_percent(interval=None)
         ctx.ram_mb = round(self.process.memory_info().rss / (1024 * 1024), 2)

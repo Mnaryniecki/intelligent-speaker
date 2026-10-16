@@ -11,8 +11,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.actuators.mock_actuator import MockActuator
-from src.diagnostics.mock_serial import MockSerialMonitor
+from src.robot import load_robot
 from src.router.engine import HybridRouter
 
 
@@ -35,18 +34,16 @@ Commands to try:
 def main():
     print_banner()
 
-    # Initialize headless mock environment
-    actuator = MockActuator(simulated_delay_ms=15.0)
-    diagnostics = MockSerialMonitor(simulate_latency_ms=10.0)
+    # Initialize robot interface (defaults to config/robots/default_robot.yaml)
+    robot = load_robot()
     router = HybridRouter(
-        actuator=actuator,
-        diagnostics=diagnostics,
+        robot=robot,
         lan_ollama_host="http://localhost:11434",
         lan_model="qwen2.5-coder:3b",
         lan_timeout_s=3.5
     )
 
-    print(f"🕹️  Initial Actuator State:  {actuator.get_state_summary()}\n")
+    print(f"🕹️  Initial Robot State:  {robot.get_state_summary()}\n")
 
     while True:
         try:
