@@ -23,7 +23,7 @@
 | **A. Software Architecture & Hybrid Router** | 20% | `████████████████████████░░░░░░` **75%** | 🟡 In Progress | Router, FastMCP, Web HUD implemented; end-to-end integration pending final physical hardware |
 | **B. Physical Audio Pipeline (Mic + Speaker Driver)** | 15% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | RPi 5 has no onboard DAC/ADC; component selection (I2S vs USB), wiring, ALSA tuning |
 | **C. Robot Hardware, ESP32 Firmware & Serial Link** | 20% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | No physical robot; FreeRTOS firmware, UART/USB-CDC configuration, power regulation |
-| **D. Acoustic Enclosure & 3D Printing** | 10% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | CAD modeling of sealed speaker back-box & mic isolation baffle, 3D printing, assembly |
+| **D. Acoustic Enclosure & Mechanical Fabrication** | 10% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | CAD modeling of sealed speaker back-box & mic isolation baffle, fabrication (3D print / CNC / welded metal), assembly |
 | **E. Empirical Benchmarking on Target Platform** | 15% | `██████░░░░░░░░░░░░░░░░░░░░░░░░` **20%** | 🟡 In Progress | 50-query dataset and runner scripts ready; awaiting physical RPi 5 and robot |
 | **F. Thesis Manuscript Drafting (LaTeX)** | 20% | `██░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **5%** | 🟡 In Progress | Topic card and outline approved; literature review and thesis chapters unstarted |
 
@@ -235,7 +235,7 @@ engineering_project/
 - **Acoustic Enclosure & Mechanical Assembly:**
   - [ ] CAD design of custom enclosure integrating RPi 5, bare speaker driver, MEMS microphone, and ESP32.
   - [ ] Acoustic isolation: internal sealed baffle separating the microphone from speaker chassis vibrations; cooling airflow path for RPi 5 Active Cooler.
-  - [ ] 3D printing (PLA/PETG) and mechanical hardware assembly.
+  - [ ] Mechanical fabrication (FDM 3D printing, CNC milled acrylic, or cut/welded sheet metal) and physical assembly.
 
 ### 🧠 Weeks 5–6: Local Edge AI Model Deployment & LAN Ollama Integration
 - [x] **Local Edge AI Model:** Deterministic grammar intent parser ([`src/router/classifier.py`](file:///home/melgvor/Projects/engineering_project/src/router/classifier.py)) executing instantaneous edge commands (<0.1 ms).
@@ -303,6 +303,11 @@ All 49 unit and integration tests execute headlessly without requiring external 
   - *Option:* 2-wheel differential drive mobile base (planar ground navigation)
   - *Option:* 2-DOF pan-tilt articulated head (tracks user azimuth and elevation during speech)
   - *Option:* 3-DOF articulated robotic arm (planar or spatial Cartesian manipulation)
+- [ ] **Type of chassis fabrication & structural materials:**
+  - *Option:* CNC milled / laser-cut sheet acrylic plates
+  - *Option:* Cut, bent, or welded sheet metal / aluminum brackets
+  - *Option:* 3D-printed mechanical links and motor mounts
+  - *Option:* Modular extruded aluminum framing (e.g. 1515 / 2020 T-slot)
 - [ ] **Type of actuators:**
   - *Option:* DC micro gearmotors (with rubber wheels for mobile navigation)
   - *Option:* Positional micro servos (50 Hz PWM angle control for head/arm actuation)
@@ -324,15 +329,22 @@ All 49 unit and integration tests execute headlessly without requiring external 
   - *Option:* USB-CDC virtual COM port (standard USB cable, provides 5V power + bidirectional data)
 
 ### Housing & Acoustics
-- [ ] **Type of enclosure material:**
-  - *Option:* FDM 3D printing (rigid PLA or PETG with $\ge 2.4\text{ mm}$ wall thickness for acoustic resonance damping)
+- [ ] **Type of enclosure material & fabrication method:**
+  - *Option:* FDM / Resin 3D printing (rigid PLA, PETG, or ABS with high infill for acoustic mass)
+  - *Option:* CNC milled / laser-cut acrylic (sheet panels, solvent-welded or fastened, high structural rigidity)
+  - *Option:* Cut, bent, and welded metal (aluminum or sheet steel, exceptional mechanical durability and natural EMI/RF shielding)
+  - *Option:* Hybrid construction (welded/machined metal or acrylic exterior frame with 3D-printed internal acoustic baffles)
 - [ ] **Type of acoustic chamber design:**
   - *Option:* Dual-chamber enclosure with sealed speaker back-box ($V_b \approx 70\text{--}100\text{ cm}^3$) and isolated electronics bay
+  - *Option:* Single-box enclosure with an internal acoustic isolation partition / bulkhead
 - [ ] **Type of acoustic sealing & damping material:**
-  - *Option:* Flexible elastomeric gasket (TPU or EVA foam) for airtight driver flange seal
+  - *Option:* Flexible elastomeric gasket (TPU, silicone, or EVA foam) for airtight driver flange seal
   - *Option:* Polyester fiber batting (polyfil) or open-cell acoustic foam for internal wave absorption
 - [ ] **Type of vibration isolation mounting:**
   - *Option:* Silicone rubber grommet or soft O-ring boot (mechanically decouples microphone from chassis vibrations)
-- [ ] **Mechanical fasteners & hardware:**
-  - *Option:* Brass heat-set threaded inserts (M2, M2.5) melted into 3D prints with machine screws
+- [ ] **Type of joining, fasteners & assembly hardware:**
+  - *Option:* Machine screws into direct tapped metal threads (for welded/machined metal)
+  - *Option:* Brass heat-set threaded inserts (for thermoplastic 3D prints)
+  - *Option:* Chemical solvent welding (acrylic/plastics) or metal weld seams (TIG/MIG)
+  - *Option:* Structural standoffs, corner brackets, and through-bolts
 
