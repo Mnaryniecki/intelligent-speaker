@@ -144,11 +144,10 @@ def compress_audio_transparent(
     # High-fidelity perceptual compression preserving full sample rate and bandwidth
     try:
         import subprocess
-        # If target_kbps > 160, use 44100 Hz output container rate so LAME allows up to 320 kbps bitrates
-        out_sr = 44100 if target_kbps > 160 else sample_rate
+        # Encode using native sample rate with multi-threading for maximum speed
         cmd = [
-            "ffmpeg", "-y", "-f", "s16le", "-ar", str(sample_rate), "-ac", "1", "-i", "pipe:0",
-            "-c:a", "libmp3lame", "-b:a", f"{target_kbps}k", "-ar", str(out_sr),
+            "ffmpeg", "-y", "-threads", "2", "-f", "s16le", "-ar", str(sample_rate), "-ac", "1", "-i", "pipe:0",
+            "-c:a", "libmp3lame", "-b:a", f"{target_kbps}k", "-ar", str(sample_rate),
             "-f", "mp3", "pipe:1"
         ]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -709,10 +708,21 @@ class PiperTTS:
 
         import wave
         syn_cfg = None
-        effective_scale = length_scale if length_scale is not None else self.length_scale
+        # Dynamically scale generation pacing (speed) and phoneme tightness based on compression slider
+        effective_size = size_pct if size_pct is not None else (target_size_pct if target_size_pct is not None else self.size_pct)
+        if effective_size is not None and effective_size < 98.0:
+            t = max(0.0, min(1.0, (effective_size - 10.0) / 90.0))
+            # Smoothly speed up pacing and reduce synthesis latency at lower target sizes
+            calc_scale = self.length_scale * (0.80 + 0.20 * t)
+            calc_noise = 0.20 + 0.467 * t
+        else:
+            calc_scale = self.length_scale
+            calc_noise = 0.667
+
+        effective_scale = length_scale if length_scale is not None else calc_scale
         try:
             from piper.config import SynthesisConfig
-            syn_cfg = SynthesisConfig(length_scale=effective_scale)
+            syn_cfg = SynthesisConfig(length_scale=effective_scale, noise_scale=calc_noise)
         except Exception as e:
             logger.debug(f"SynthesisConfig not available: {e}")
 
