@@ -135,13 +135,10 @@ def apply_audio_dsp_effects(
     **kwargs
 ) -> np.ndarray:
     """
-    Applies audio DSP coloration, bandpass filtering, and dynamic compression:
-    - 'radio': Vintage AM radio / military transceiver / walkie-talkie effect.
-               Aggressive 320Hz-3600Hz bandpass filter, 2.1kHz speaker horn resonance (+6dB),
-               squashed 8:1 AGC dynamic compression, and transistor overdrive saturation.
-    - 'robot': Retro sci-fi robot transponder effect.
-               All 'radio' processing plus metallic acoustic comb delay resonance (~220Hz)
-               and subtle 125Hz electronic carrier ring modulation.
+    Applies audio DSP coloration, filtering, and dynamic compression:
+    - 'radio': Modern tactical comms / cockpit helmet radio (punchy, clean, tight low end, 4.5:1 AGC compression, warm preamp).
+    - 'robot': Modern futuristic AI robot (clear wide bandwidth with subtle metallic acoustic comb resonance).
+    - 'vintage_radio': Old 1940s AM walkie-talkie (narrow 320-3600Hz bandpass, 2.1kHz horn peak, 8:1 squashed AGC, transistor grit).
     - 'studio': Clean modern broadcast presence (80Hz HPF, 3.8kHz presence shelf, 3.2:1 compression).
     - 'none': Raw untouched TTS audio.
     """
@@ -160,55 +157,99 @@ def apply_audio_dsp_effects(
     try:
         import scipy.signal
 
-        # 1. Bandpass filter: 320 Hz to 3600 Hz (vintage AM transceiver bandwidth)
-        if sample_rate > 7200:
-            b_hp, a_hp = scipy.signal.butter(3, 320.0, btype="highpass", fs=sample_rate)
-            x = scipy.signal.lfilter(b_hp, a_hp, x)
-            b_lp, a_lp = scipy.signal.butter(3, 3600.0, btype="lowpass", fs=sample_rate)
-            x = scipy.signal.lfilter(b_lp, a_lp, x)
+        if mode in ("vintage_radio", "old_radio", "walkie_talkie", "am_radio"):
+            # Old 1940s AM transceiver bandpass (320 Hz - 3600 Hz)
+            if sample_rate > 7200:
+                b_hp, a_hp = scipy.signal.butter(3, 320.0, btype="highpass", fs=sample_rate)
+                x = scipy.signal.lfilter(b_hp, a_hp, x)
+                b_lp, a_lp = scipy.signal.butter(3, 3600.0, btype="lowpass", fs=sample_rate)
+                x = scipy.signal.lfilter(b_lp, a_lp, x)
 
-        # 2. Resonant Horn / Transistor Speaker peak at 2.1 kHz (+6 dB, Q=1.6)
-        if sample_rate > 4200:
-            f0 = 2100.0
-            gain_db = 6.0
-            Q = 1.6
+            # 2.1 kHz horn peak (+6 dB, Q=1.6)
+            f0, gain_db, Q = 2100.0, 6.0, 1.6
             w0 = 2.0 * np.pi * f0 / sample_rate
             alpha = np.sin(w0) / (2.0 * Q)
             A = 10.0 ** (gain_db / 40.0)
-            b0 = 1.0 + alpha * A
-            b1 = -2.0 * np.cos(w0)
-            b2 = 1.0 - alpha * A
-            a0 = 1.0 + alpha / A
-            a1 = -2.0 * np.cos(w0)
-            a2 = 1.0 - alpha / A
-            x = scipy.signal.lfilter(np.array([b0, b1, b2]) / a0, np.array([a0, a1, a2]) / a0, x)
+            b = np.array([1.0 + alpha * A, -2.0 * np.cos(w0), 1.0 - alpha * A])
+            a = np.array([1.0 + alpha / A, -2.0 * np.cos(w0), 1.0 - alpha / A])
+            x = scipy.signal.lfilter(b / a[0], a / a[0], x)
 
-        # 3. Squashing Radio Dynamic Compression: 8:1 ratio, -22dB threshold, fast 25ms release
-        tau_rel = 0.025
-        alpha_rel = np.exp(-1.0 / (sample_rate * tau_rel))
-        env = scipy.signal.lfilter([1.0 - alpha_rel], [1.0, -alpha_rel], np.abs(x))
-        env_db = 20.0 * np.log10(np.maximum(env, 1e-6))
-        threshold_db = -22.0
-        ratio = 8.0
-        gain_red = np.zeros_like(env_db)
-        mask = env_db > threshold_db
-        gain_red[mask] = (threshold_db - env_db[mask]) * (1.0 - 1.0 / ratio)
-        comp_gain = 10.0 ** (gain_red / 20.0)
-        x = x * comp_gain
+            # Squashed 8:1 AGC dynamic compression
+            tau_rel = 0.025
+            alpha_rel = np.exp(-1.0 / (sample_rate * tau_rel))
+            env = scipy.signal.lfilter([1.0 - alpha_rel], [1.0, -alpha_rel], np.abs(x))
+            env_db = 20.0 * np.log10(np.maximum(env, 1e-6))
+            threshold_db = -22.0
+            ratio = 8.0
+            gain_red = np.zeros_like(env_db)
+            mask = env_db > threshold_db
+            gain_red[mask] = (threshold_db - env_db[mask]) * (1.0 - 1.0 / ratio)
+            x = x * (10.0 ** (gain_red / 20.0))
+            x = np.tanh(x * 2.2)
 
-        # 4. Transistor saturation / overdrive (harmonics)
-        drive = 2.2
-        x = np.tanh(x * drive)
+        elif mode in ("robot", "android", "cyborg"):
+            # Modern robotic AI: clear wide bandwidth with acoustic comb resonance
+            if sample_rate > 14400:
+                b_lp, a_lp = scipy.signal.butter(2, 7500.0, btype="lowpass", fs=sample_rate)
+                x = scipy.signal.lfilter(b_lp, a_lp, x)
+            b_hp, a_hp = scipy.signal.butter(2, 140.0, btype="highpass", fs=sample_rate)
+            x = scipy.signal.lfilter(b_hp, a_hp, x)
 
-        # 5. Metallic comb filter resonance and carrier modulation for robot mode
-        if "robot" in mode:
-            delay_s = 0.0045 # ~222 Hz metallic acoustic resonance
-            d_samples = max(1, int(sample_rate * delay_s))
+            # Metallic cavity comb resonance (~285 Hz, 3.5ms delay)
+            d_samples = max(1, int(sample_rate * 0.0035))
             comb = np.zeros_like(x)
-            comb[d_samples:] = x[:-d_samples] * 0.35
-            t = np.arange(len(x)) / sample_rate
-            carrier = 0.12 * np.sin(2.0 * np.pi * 125.0 * t)
-            x = (x * 0.75 + comb) + (x * carrier)
+            comb[d_samples:] = x[:-d_samples] * 0.28
+            x = x * 0.85 + comb
+
+            # Fast 4:1 dynamic compression
+            tau_rel = 0.035
+            alpha_rel = np.exp(-1.0 / (sample_rate * tau_rel))
+            env = scipy.signal.lfilter([1.0 - alpha_rel], [1.0, -alpha_rel], np.abs(x))
+            env_db = 20.0 * np.log10(np.maximum(env, 1e-6))
+            threshold_db = -18.0
+            ratio = 4.0
+            gain_red = np.zeros_like(env_db)
+            mask = env_db > threshold_db
+            gain_red[mask] = (threshold_db - env_db[mask]) * (1.0 - 1.0 / ratio)
+            x = x * (10.0 ** (gain_red / 20.0))
+            x = np.tanh(x * 1.3)
+
+        else:
+            # Default 'radio' / 'comms': Modern tactical / helmet comms radio
+            # 1. High-Pass: 160 Hz (retains male vocal warmth, removes sub-bass room rumble)
+            b_hp, a_hp = scipy.signal.butter(2, 160.0, btype="highpass", fs=sample_rate)
+            x = scipy.signal.lfilter(b_hp, a_hp, x)
+
+            # 2. Low-Pass: 7200 Hz (smooth FM radio/aviation transceiver rolloff, high intelligibility)
+            if sample_rate > 14400:
+                b_lp, a_lp = scipy.signal.butter(2, 7200.0, btype="lowpass", fs=sample_rate)
+                x = scipy.signal.lfilter(b_lp, a_lp, x)
+
+            # 3. Comms presence peak at 3200 Hz (+3.5 dB, Q=1.2) for articulate up-front clarity
+            f0, gain_db, Q = 3200.0, 3.5, 1.2
+            w0 = 2.0 * np.pi * f0 / sample_rate
+            alpha = np.sin(w0) / (2.0 * Q)
+            A = 10.0 ** (gain_db / 40.0)
+            b = np.array([1.0 + alpha * A, -2.0 * np.cos(w0), 1.0 - alpha * A])
+            a = np.array([1.0 + alpha / A, -2.0 * np.cos(w0), 1.0 - alpha / A])
+            x = scipy.signal.lfilter(b / a[0], a / a[0], x)
+
+            # 4. Punchy Radio AGC Compression: 4.5:1 ratio, -18 dBFS threshold, 35ms release
+            tau_rel = 0.035
+            alpha_rel = np.exp(-1.0 / (sample_rate * tau_rel))
+            env = scipy.signal.lfilter([1.0 - alpha_rel], [1.0, -alpha_rel], np.abs(x))
+            env_db = 20.0 * np.log10(np.maximum(env, 1e-6))
+            threshold_db = -18.0
+            ratio = 4.5
+            gain_red = np.zeros_like(env_db)
+            mask = env_db > threshold_db
+            gain_red[mask] = (threshold_db - env_db[mask]) * (1.0 - 1.0 / ratio)
+            comp_gain = 10.0 ** (gain_red / 20.0)
+            x = x * comp_gain
+
+            # 5. Preamp warmth and makeup gain (1.1x soft saturation, no harsh fuzz)
+            makeup = 10.0 ** (3.0 / 20.0)
+            x = np.tanh(x * makeup * 1.1)
 
         # Normalize safely to 0.95 peak ceiling
         peak = np.max(np.abs(x))
