@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>J.A.R.V.I.S. — Autonomous Voice Assistant (HRI Core)</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v=20261017_2">
   <!-- Google Fonts: Orbitron & Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -153,7 +153,10 @@
         </label>
         <div class="compression-slider-wrap">
           <span class="slider-title">COMPRESSION:</span>
-          <input type="range" id="audio-compression-slider" min="10" max="100" value="100" step="5" title="Compression Strength (% of original audio file size)">
+          <input type="range" id="audio-compression-slider" min="10" max="100" value="100" step="5"
+                 oninput="updateCompressionDisplay(this.value)"
+                 onchange="updateCompressionDisplay(this.value)"
+                 title="Compression Strength (% of original audio file size)">
           <span id="compression-val-label" class="slider-val">100% (Original WAV)</span>
         </div>
       </div>
@@ -161,6 +164,16 @@
 
   </div>
 
-  <script src="/static/app.js"></script>
+  <script>
+    function updateCompressionDisplay(val) {
+      val = parseInt(val, 10);
+      window.currentCompressionPct = val;
+      const label = document.getElementById('compression-val-label');
+      if (label) {
+        label.textContent = val >= 98 ? '100% (Original WAV)' : val + '% size';
+      }
+    }
+  </script>
+  <script src="/static/app.js?v=20261017_2"></script>
 </body>
 </html>

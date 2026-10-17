@@ -42,6 +42,16 @@ app.add_middleware(
     ],
 )
 
+
+@app.middleware("http")
+async def add_no_cache_headers(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/static") or request.url.path == "/" or request.url.path.startswith("/api/tts"):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
 # Shared Router instance
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 router = HybridRouter()

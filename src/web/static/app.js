@@ -316,13 +316,10 @@ async function playAssistantVoice(text, audioUrl) {
 
       // Append compression strength percentage to audioUrl
       const compSlider = document.getElementById('audio-compression-slider');
-      const sizePct = compSlider ? compSlider.value : 100;
+      const sizePct = compSlider ? parseInt(compSlider.value, 10) : (window.currentCompressionPct || 100);
       let finalAudioUrl = audioUrl;
-      if (finalAudioUrl.includes('?')) {
-        finalAudioUrl += `&size_pct=${sizePct}`;
-      } else {
-        finalAudioUrl += `?size_pct=${sizePct}`;
-      }
+      const sep = finalAudioUrl.includes('?') ? '&' : '?';
+      finalAudioUrl += `${sep}size_pct=${sizePct}&_t=${Date.now()}`;
 
       const fetchStart = performance.now();
       const resp = await fetch(finalAudioUrl);
@@ -348,11 +345,11 @@ async function playAssistantVoice(text, audioUrl) {
       const audioSizeEl = document.getElementById('audio-size-metric');
       if (audioSizeEl) {
         const kbSize = (blob.size / 1024).toFixed(1);
-        if (sizePct >= 99) {
+        if (sizePct >= 98) {
           audioSizeEl.textContent = `${kbSize} KB (100% WAV)`;
           audioSizeEl.style.color = '#38bdf8';
         } else {
-          audioSizeEl.textContent = `${kbSize} KB (${sizePct}% size - Zero Quality Lost)`;
+          audioSizeEl.textContent = `${kbSize} KB (${sizePct}% size)`;
           audioSizeEl.style.color = '#00ff88';
         }
       }
@@ -778,16 +775,24 @@ fetchState();
 setInterval(fetchState, 3000);
 
 // Audio Compression Strength Slider Listener
-const compressionSlider = document.getElementById('audio-compression-slider');
-const compressionLabel = document.getElementById('compression-val-label');
-if (compressionSlider && compressionLabel) {
-  compressionSlider.addEventListener('input', () => {
+function initCompressionSlider() {
+  const compressionSlider = document.getElementById('audio-compression-slider');
+  const compressionLabel = document.getElementById('compression-val-label');
+  if (!compressionSlider || !compressionLabel) return;
+
+  function update() {
     const val = parseInt(compressionSlider.value, 10);
-    if (val === 100) {
-      compressionLabel.textContent = '100% (Original WAV)';
-    } else {
-      compressionLabel.textContent = `${val}% size (Zero Quality Lost)`;
-    }
-  });
+    window.currentCompressionPct = val;
+    compressionLabel.textContent = val >= 98 ? '100% (Original WAV)' : `${val}% size`;
+  }
+
+  compressionSlider.addEventListener('input', update);
+  compressionSlider.addEventListener('change', update);
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initCompressionSlider);
+} else {
+  initCompressionSlider();
 }
 
