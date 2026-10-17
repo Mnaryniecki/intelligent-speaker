@@ -1,37 +1,34 @@
 # Autonomous Voice Assistant in IoT & Edge AI for Human-Robot Interaction (HRI)
 
-**Engineering Diploma Thesis Project (*Praca Inżynierska*)**  
+**Engineering Diploma Thesis Project (B.Sc. Eng.)**  
 - **Author:** Mateusz Naryniecki  
-- **Degree Program:** Electronic and Computer Engineering (ECE), 1st cycle (Inżynier / B.Sc.)  
-- **Faculty:** Faculty of Electronics, Photonics and Microsystems (W12), Wrocław University of Science and Technology (*Politechnika Wrocławska*)  
-- **Thesis Supervisor:** dr inż. Krzysztof Arent  
-- **Diploma Seminar Leader:** prof. dr hab. inż. Krzysztof Abramski  
+- **Degree Program:** Electronic and Computer Engineering (ECE), 1st cycle (B.Sc. Eng.)  
+- **Faculty:** Faculty of Electronics, Photonics and Microsystems (W12), Wrocław University of Science and Technology  
+- **Thesis Supervisor:** Krzysztof Arent, Ph.D., Eng.  
+- **Diploma Seminar Leader:** Prof. Krzysztof Abramski, Ph.D., D.Sc., Eng.  
 - **Official APD Topic:** *Design and implementation of an autonomous voice assistant within IoT and Edge AI architecture supporting human-robot interaction*  
-  *(Projekt i implementacja autonomicznego asystenta głosowego w architekturze IoT i Edge AI wspierającego interakcję człowiek-robot)*  
-
----
 
 ---
 
 ## 📊 Real-World Project & Thesis Progress (Weighted)
 
 > [!IMPORTANT]
-> **Realistyczna ocena zaawansowania projektu inżynierskiego:**  
-> Choć prototyp programowy (router, algorytmy audio, interfejs WebGL) został w pełni zaimplementowany w symulacji, **fizyczna warstwa sprzętowa jest na etapie początkowym** — Raspberry Pi 5 pozostaje obecnie układem „głuchoniemym” (brak fizycznego mikrofonu, głośnika, obudowy akustycznej oraz fizycznego robota z firmware ESP32).  
-> Wagi uwzględniają rzeczywisty nakład pracy, czasochłonność montażu, uruchomienia firmware'u i badań empirycznych.
+> **Realistic Engineering Progress Assessment:**  
+> While the software prototype (query router, speech pipelines, WebGL companion HUD) is fully implemented and verified in simulation, **the physical hardware layer is at the initial stage** — the Raspberry Pi 5 currently remains a "deaf and mute" bare board (no physical microphone, speaker driver, acoustic enclosure, or physical robot with flashed ESP32 firmware).  
+> Weights account for real-world engineering effort, assembly time, firmware debugging, physical calibration, and empirical measurements.
 
-| Domena / Moduł | Waga | Postęp | Status | Rzeczywisty stan realizacji |
+| Domain / Subsystem | Weight | Progress | Status | Real-World Implementation State |
 | :--- | :---: | :--- | :---: | :--- |
-| **CAŁKOWITY POSTĘP PROJEKTU I PRACY** | **100%** | `██████████████░░░░░░░░░░░░░░░░` **35%** | 🟡 Realistyczny | Ukończony rdzeń programowy; oczekuje na budowę sprzętu i redakcję |
-| **A. Architektura programowa i router 3-tier** | 20% | `██████████████████████████████` **100%** | ✅ Ukończone | Router Edge/LAN/Cloud, FastMCP, Web HUD 3D, 49 testów jednostkowych |
-| **B. Fizyczny tor audio (Mikrofon + Głośnik)** | 15% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Nierozpoczęte | RPi 5 bez fizycznego audio; dobór modułów (USB/I2S), okablowanie, ALSA |
-| **C. Robot, Firmware ESP32 i łącze szeregowe** | 20% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Nierozpoczęte | Brak fizycznego robota; firmware FreeRTOS, konfiguracja UART/USB-CDC, zasilanie |
-| **D. Obudowa akustyczna i druk 3D** | 10% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Nierozpoczęte | Projekt CAD komory głośnika i przegrody mikrofonu, druk 3D, montaż |
-| **E. Pomiary empiryczne na platformie docelowej**| 15% | `██████░░░░░░░░░░░░░░░░░░░░░░░░` **20%** | 🟡 W toku | Zbiór 50 zapytań i skrypty gotowe; oczekuje na fizyczne RPi 5 i robota |
-| **F. Redakcja tekstu pracy dyplomowej (LaTeX)** | 20% | `████░░░░░░░░░░░░░░░░░░░░░░░░░░` **15%** | 🟡 W toku | Karta tematu APD i konspekt zatwierdzone; pisanie rozdziałów 1–6 przed nami |
+| **OVERALL PROJECT & THESIS PROGRESS** | **100%** | `██████████████░░░░░░░░░░░░░░░░` **35%** | 🟡 Realistic | Software core complete; awaiting physical hardware build, bench tests, and thesis drafting |
+| **A. Software Architecture & 3-Tier Router** | 20% | `██████████████████████████████` **100%** | ✅ Complete | Edge/LAN/Cloud router, FastMCP, 3D Web HUD, 49 passing unit tests |
+| **B. Physical Audio Pipeline (Mic + Speaker Driver)** | 15% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | RPi 5 has no onboard DAC/ADC; component selection (I2S vs USB), wiring, ALSA tuning |
+| **C. Robot Hardware, ESP32 Firmware & Serial Link** | 20% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | No physical robot; FreeRTOS firmware, UART/USB-CDC configuration, power regulation |
+| **D. Acoustic Enclosure & 3D Printing** | 10% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | CAD modeling of sealed speaker back-box & mic isolation baffle, 3D printing, assembly |
+| **E. Empirical Benchmarking on Target Platform** | 15% | `██████░░░░░░░░░░░░░░░░░░░░░░░░` **20%** | 🟡 In Progress | 50-query dataset and runner scripts ready; awaiting physical RPi 5 and robot |
+| **F. Thesis Manuscript Drafting (LaTeX)** | 20% | `████░░░░░░░░░░░░░░░░░░░░░░░░░░` **15%** | 🟡 In Progress | Topic card and outline approved; drafting chapters 1–6 in progress |
 
-> ⏱️ **Pozycja w semestrze:** Tydzień 2 semestru (początek 3.) na 15 tygodni semestru zimowego.  
-> 💡 **Kluczowe wąskie gardło:** Przejście z symulacji na fizyczny węzeł sprzętowy (dobór toru audio, wgranie firmware ESP32, eliminacja sprzężeń akustycznych w obudowie).
+> ⏱️ **Academic Semester Position:** Week 2 (formally start of Week 3) out of 15 weeks in the winter semester.  
+> 💡 **Key Hardware Bottleneck:** Bridging simulation to the physical embedded node (transducer selection, ESP32 firmware bring-up, eliminating acoustic feedback in the enclosure).
 
 ---
 
@@ -110,9 +107,9 @@
 
 > [!WARNING]
 > ### REPOSITORY MUST REMAIN STRICTLY PRIVATE BEFORE DEFENSE
-> In Poland, all diploma theses uploaded to the university APD system undergo verification through **JSA (*Jednolity System Antyplagiatowy*)**.  
+> In Poland, all diploma theses uploaded to the university APD system undergo automated verification through **JSA (*Uniform Anti-Plagiarism System / Jednolity System Antyplagiatowy*)**.  
 > JSA indexes all public web content, including public GitHub repositories and open-access documents:
-> - **If code or thesis text is made public on GitHub prior to your defense**, JSA will flag a high **PRP (*Procentowy Rozmiar Podobieństwa*)** against your own repository, triggering administrative plagiarism investigations.
+> - **If code or thesis text is made public on GitHub prior to your defense**, JSA will flag a high **PRP (*Similarity Percentage Ratio / Procentowy Rozmiar Podobieństwa*)** against your own repository, triggering administrative plagiarism investigations.
 > - **Separation of Concerns:** Software source code resides in this private repository. The LaTeX manuscript directory (`/home/melgvor/Projects/engineering_thesis`) is maintained strictly separate and blocked by `.gitignore`.
 
 ---
@@ -282,64 +279,64 @@ engineering_project/
 
 ---
 
-## 📅 Harmonogram Realizacji Pracy Inżynierskiej (Oficjalny 10-Tygodniowy)
+## 📅 Engineering Thesis Implementation Schedule (Official 10-Week Plan)
 
-> **Oficjalny plan etapów zatwierdzony na Seminarium Dyplomowym:**  
-> ⏱️ **Aktualny stan semestru (Październik 2026):** Trwa **Tydzień 2** (formalnie początek 3., 1. tydzień obejmował tylko 2 dni bez zajęć).  
-> ⚠️ **Status realizacji:** Warstwa programowa (router 3-tier, algorytmy audio, interfejs Three.js WebGL) została zaimplementowana w środowisku symulacyjnym. **Fizyczna warstwa sprzętowa pozostaje na etapie zerowym** — Raspberry Pi 5 jest obecnie układem „głuchoniemym” bez fizycznego toru audio, robota, firmware'u i obudowy. Realizacja zadań fizycznych w Tygodniach 3–4 stanowi kluczowy kamień milowy projektu.
+> **Official Milestone Schedule Approved at the Diploma Seminar:**  
+> ⏱️ **Current Semester Status (October 2026):** Currently in **Week 2** (formally start of Week 3; Week 1 consisted of only 2 days without scheduled classes).  
+> ⚠️ **Implementation Status:** The software layer (3-tier router, DSP/speech synthesis algorithms, Three.js WebGL interface) has been implemented in simulation. **The physical hardware layer remains at zero percent** — the Raspberry Pi 5 is currently a "deaf and mute" board without physical audio transducers, an assembled robot, firmware, or an acoustic enclosure. Completing the physical hardware tasks in Weeks 3–4 is the critical upcoming milestone.
 
-### 🗓️ Tydzień 1–2: Przegląd literatury (IoT, Edge AI, HRI), przygotowanie środowiska oraz dobór modułów
-- [x] **Przegląd literatury:** Analiza stanu techniki w zakresie Edge AI, mikro-LLM, architektury HRI oraz protokołów IoT.
-- [x] **Przygotowanie środowiska:** Konfiguracja systemu operacyjnego (Linux / Raspberry Pi OS 64-bit), środowiska Python 3.11/3.12, wirtualnego środowiska (`.venv`) oraz konfiguracji ([`config/settings.yaml`](file:///home/melgvor/Projects/engineering_project/config/settings.yaml)).
-- [x] **Dobór i ewaluacja modułów:** Wybór i integracja modułów audio (`openWakeWord`, `faster-whisper` int8, `Piper ONNX` / `Qwen-TTS`).
-- [x] **Architektura telemetrii:** Wdrożenie ujednoliconego rekordu pomiarowego `QueryContext` z mikrosekundowym profilowaniem czasów (STT, routing, wnioskowanie, TTS).
+### 🗓️ Weeks 1–2: Literature Review (IoT, Edge AI, HRI), Environment Setup & Module Selection
+- [x] **Literature Review:** State-of-the-art analysis in Edge AI, micro-LLMs, HRI architectures, and IoT communication protocols.
+- [x] **Environment Preparation:** Operating system configuration (Linux / Raspberry Pi OS 64-bit), Python 3.11/3.12 environment, virtual environment (`.venv`), and configuration file ([`config/settings.yaml`](file:///home/melgvor/Projects/engineering_project/config/settings.yaml)).
+- [x] **Module Selection & Evaluation:** Evaluation and integration of speech modules (`openWakeWord`, `faster-whisper` int8, `Piper ONNX` / `Qwen-TTS`).
+- [x] **Telemetry Architecture:** Unified `QueryContext` telemetry record with microsecond-level profiling (STT, routing, inference, TTS).
 
-### 🎙️ Tydzień 3–4: Uruchomienie i integracja toru audio oraz podłączenie modułu wykonawczego IoT
-- **Tor Audio (Oprogramowanie & Algorytmy):**
-  - [x] Implementacja modułu STT ([`src/audio/stt.py`](file:///home/melgvor/Projects/engineering_project/src/audio/stt.py)) w oparciu o `faster-whisper` z dynamicznym Web Audio VAD i buforowaniem w pamięci RAM.
-  - [x] Implementacja silnika `Piper ONNX` ([`src/audio/tts.py`](file:///home/melgvor/Projects/engineering_project/src/audio/tts.py)) z dynamiczną kompresją dynamiki, korekcją pasma mowy oraz płynną regulacją kompresji bitowej modulującą tempo mowy.
-- **Fizyczny Tor Audio (Mikrofon + Głośnik dla RPi 5):**
-  - [ ] Dobór i podłączenie sprzętowego przetwornika (RPi 5 nie posiada złącza audio jack 3.5mm; wybór: USB Audio Codec vs. I2S INMP441 + MAX98357A DAC/Amp + głośnik 4Ω 3W).
-  - [ ] Konfiguracja podsystemu dźwięku ALSA / PulseAudio na Raspberry Pi OS (sterowniki, mapowanie urządzeń `hw:x,y`, tłumienie echa AEC).
-- **Moduł Wykonawczy IoT (Robot, Firmware ESP32 i Łącze Szeregowe):**
-  - [x] Abstrakcja programowa: [`src/robot/base.py`](file:///home/melgvor/Projects/engineering_project/src/robot/base.py) oraz sterownik szeregowy [`src/robot/serial_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/serial_robot.py).
-  - [ ] Budowa fizycznego robota (podwozie kołowe 2WD lub ramię/pan-tilt SG90) i sekcji zasilania (pakiet Li-Ion / przetwornica step-down).
-  - [ ] Opracowanie i wgranie firmware FreeRTOS na ESP32-C3 (generowanie sygnałów PWM serwomechanizmów/silników, pomiar napięcia baterii przez 12-bit ADC).
-  - [ ] Konfiguracja i testy fizycznej magistrali komunikacyjnej (USB-CDC / UART) pomiędzy RPi 5 a ESP32-C3 pod obciążeniem.
-- **Obudowa Akustyczna i Mechanika:**
-  - [ ] Projekt CAD obudowy integrującej RPi 5, mikrofon, głośnik i ESP32.
-  - [ ] Izolacja akustyczna: fizyczna przegroda (baffle) oddzielająca mikrofon od wibracji głośnika oraz kanały wentylacyjne dla Active Coolera RPi 5.
-  - [ ] Wydruk 3D i montaż mechaniczny podzespołów.
+### 🎙️ Weeks 3–4: Audio Pipeline Integration & IoT Actuator Subsystem Setup
+- **Audio Pipeline (Software & Algorithms):**
+  - [x] STT module ([`src/audio/stt.py`](file:///home/melgvor/Projects/engineering_project/src/audio/stt.py)) using `faster-whisper` with dynamic Web Audio VAD and RAM ring buffering.
+  - [x] TTS engine ([`src/audio/tts.py`](file:///home/melgvor/Projects/engineering_project/src/audio/tts.py)) using `Piper ONNX` with dynamic vocal compression, presence EQ, and progressive bit-compression modulating pacing.
+- **Physical Audio Hardware (Microphone + Speaker Driver for RPi 5):**
+  - [ ] Hardware transducer selection and connection (RPi 5 has no 3.5mm jack; evaluate I2S INMP441 + MAX98357A DAC/amp + 4Ω 3W bare driver vs. USB codec).
+  - [ ] ALSA / PulseAudio sound architecture configuration on Raspberry Pi OS (device mapping `hw:x,y`, driver bindings, AEC echo cancellation).
+- **IoT Actuator Subsystem (Robot Hardware, ESP32 Firmware & Serial Link):**
+  - [x] Software abstraction: [`src/robot/base.py`](file:///home/melgvor/Projects/engineering_project/src/robot/base.py) and serial driver [`src/robot/serial_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/serial_robot.py).
+  - [ ] Physical robot build (2WD differential chassis or SG90 servo pan-tilt/arm) and power regulation circuitry (Li-Ion pack / step-down buck converter).
+  - [ ] FreeRTOS / Arduino C++ firmware development for ESP32-C3 (hardware LEDC PWM generation, 12-bit ADC battery sensing, failsafe ESTOP).
+  - [ ] Physical bus configuration and stress testing (USB-CDC / UART) between RPi 5 and ESP32-C3 under continuous load.
+- **Acoustic Enclosure & Mechanical Assembly:**
+  - [ ] CAD design of custom enclosure integrating RPi 5, bare speaker driver, MEMS microphone, and ESP32.
+  - [ ] Acoustic isolation: internal sealed baffle separating the microphone from speaker chassis vibrations; cooling airflow path for RPi 5 Active Cooler.
+  - [ ] 3D printing (PLA/PETG) and mechanical hardware assembly.
 
-### 🧠 Tydzień 5–6: Wdrożenie lokalnego modelu Edge AI oraz konfiguracja komunikacji z serwerem Ollama (LAN)
-- [x] **Lokalny model Edge AI:** Implementacja deterministycznego analizatora intencji gramatycznych ([`src/router/classifier.py`](file:///home/melgvor/Projects/engineering_project/src/router/classifier.py)) realizującego natychmiastowe komendy sterujące na krawędzi (<0.1 ms).
-- [x] **Integracja z serwerem LAN Ollama:** Klient HTTP asynchronicznie odpytujący serwer desktopowy LAN GPU (np. `qwen2.5-coder:14b` / `llama3.2`) dla zapytań wymagających wnioskowania i syntezy wiedzy (200–800 ms).
-- [x] **Zewnętrzny interfejs narzędziowy (MCP):** Serwer Model Context Protocol ([`src/mcp_server.py`](file:///home/melgvor/Projects/engineering_project/src/mcp_server.py)) udostępniający narzędzia sterowania robotem, Spotify, kalendarzem i timerami.
+### 🧠 Weeks 5–6: Local Edge AI Model Deployment & LAN Ollama Integration
+- [x] **Local Edge AI Model:** Deterministic grammar intent parser ([`src/router/classifier.py`](file:///home/melgvor/Projects/engineering_project/src/router/classifier.py)) executing instantaneous edge commands (<0.1 ms).
+- [x] **LAN Ollama Server Integration:** Asynchronous HTTP client communicating with desktop LAN GPU server (e.g. `qwen2.5-coder:14b` / `llama3.2`) for complex reasoning and knowledge synthesis (200–800 ms).
+- [x] **External Tool Interface (MCP):** Model Context Protocol server ([`src/mcp_server.py`](file:///home/melgvor/Projects/engineering_project/src/mcp_server.py)) exposing tools for robot actuation, Spotify control, calendar, and timers.
 
-### 🔀 Tydzień 7–8: Implementacja logiki routera zapytań (Edge ↔ LAN ↔ Cloud) oraz interfejsu HRI
-- [x] **3-Poziomowy Hybrydowy Router Zapytań:** Silnik arbitrażu ([`src/router/engine.py`](file:///home/melgvor/Projects/engineering_project/src/router/engine.py)) dynamicznie przydzielający zapytania do węzła EDGE, serwera LAN lub zewnętrznego API w chmurze (Cloud fallback) z automatycznym mechanizmem failover.
-- [x] **Sterowanie IoT/HRI i interpretacja logów:** Bezpośrednia kontrola ramienia robotycznego (`reach coordinate x 16 y 12`), nawigacja kołowa oraz diagnostyka stanu technicznego węzła IoT.
-- [x] **Web Companion Dashboard (Interfejs HRI):**
-  - [x] Wizualizacja 3D WebGL (Three.js): podwójna sfera punktowa (hologram J.A.R.V.I.S.) reagująca w czasie rzeczywistym na widmo audio asystenta.
-  - [x] Karta benchmarkowa w czasie rzeczywistym (czas routingu, czas wnioskowania, latencja TTS, rozmiar payloadu).
-  - [x] Natywna integracja ze Spotify przez magistralę D-Bus MPRIS ([`src/services/spotify_service.py`](file:///home/melgvor/Projects/engineering_project/src/services/spotify_service.py)).
+### 🔀 Weeks 7–8: Query Router Logic (Edge ↔ LAN ↔ Cloud) & HRI Interface
+- [x] **3-Tier Adaptive Query Router:** Arbitration engine ([`src/router/engine.py`](file:///home/melgvor/Projects/engineering_project/src/router/engine.py)) dynamically dispatching queries to EDGE, LAN, or Cloud with automatic failover.
+- [x] **IoT / HRI Control & Diagnostic Interpretation:** Direct robot manipulator positioning (`reach coordinate x 16 y 12`), wheeled navigation, and IoT node telemetry interpretation.
+- [x] **Web Companion Dashboard (HRI Visual Interface):**
+  - [x] Three.js WebGL 3D visualization: dual-layer particle hologram (J.A.R.V.I.S. sphere) reactive to real-time audio spectrum.
+  - [x] Live benchmark telemetry card (routing latency, inference time, TTS synthesis latency, payload size).
+  - [x] Native Spotify integration via Linux D-Bus MPRIS ([`src/services/spotify_service.py`](file:///home/melgvor/Projects/engineering_project/src/services/spotify_service.py)).
 
-### 📊 Tydzień 9: Pomiary wydajnościowe (opóźnienie, zużycie RAM/CPU, trafność komend) w scenariuszu IoT/HRI
-- [x] **Zbiór testowy 50 zapytań:** Zbalansowany zestaw ewaluacyjny ([`benchmarks/test_dataset.json`](file:///home/melgvor/Projects/engineering_project/benchmarks/test_dataset.json)) pokrywający komendy deterministyczne, diagnostyczne, wnioskowanie złożone i wiedzę ogólną.
-- [x] **Zautomatyzowany runner pomiarowy:** Skrypt testowy ([`benchmarks/run_benchmarks.py`](file:///home/melgvor/Projects/engineering_project/benchmarks/run_benchmarks.py)) rejestrujący czasy TTFT, latencję decyzyjną oraz czas całkowity dla każdego poziomu (Edge vs LAN vs Cloud).
-- [x] **Generator wykresów publikacyjnych:** Skrypt ([`benchmarks/plot_results.py`](file:///home/melgvor/Projects/engineering_project/benchmarks/plot_results.py)) tworzący wektorowe wykresy pudełkowe (boxplots) i rozkłady czasowe do pracy dyplomowej.
-- [x] **Pakiet testów jednostkowych i integracyjnych:** 49 testów weryfikujących poprawność architektury ([`pytest tests/`](file:///home/melgvor/Projects/engineering_project/tests)).
-- [ ] **Seria pomiarowa na fizycznym RPi 5:** Wykonanie pełnego przejścia pomiarowego na platformie docelowej z profilem termicznym i zużyciem pamięci RAM/CPU.
+### 📊 Week 9: Performance Benchmarks (Latency, RAM/CPU, Command Accuracy) in IoT/HRI
+- [x] **50-Query Evaluation Dataset:** Standardized test dataset ([`benchmarks/test_dataset.json`](file:///home/melgvor/Projects/engineering_project/benchmarks/test_dataset.json)) covering deterministic commands, diagnostics, multi-step reasoning, and general open-domain queries.
+- [x] **Automated Benchmark Runner:** Test harness ([`benchmarks/run_benchmarks.py`](file:///home/melgvor/Projects/engineering_project/benchmarks/run_benchmarks.py)) recording TTFT, decision latency, and end-to-end turnaround across Edge, LAN, and Cloud.
+- [x] **Publication Figure Generator:** Script ([`benchmarks/plot_results.py`](file:///home/melgvor/Projects/engineering_project/benchmarks/plot_results.py)) generating vector boxplots and latency distributions for thesis inclusion.
+- [x] **Automated Test Suite:** 49 unit and integration tests verifying architectural integrity ([`pytest tests/`](file:///home/melgvor/Projects/engineering_project/tests)).
+- [ ] **Physical Hardware Sweep on RPi 5:** Full benchmark sweep directly on target hardware with thermal profiling and RAM/CPU resource monitoring.
 
-### ✍️ Tydzień 10: Opracowanie wniosków, dyskusja wyników w systemach IoT i robotyce oraz redakcja pracy
-- [ ] **Analiza wyników badań:** Ocena kompromisów jakościowych i opóźnień (Edge vs LAN vs Cloud) w zastosowaniach Human-Robot Interaction.
-- [ ] **Redakcja pracy inżynierskiej (w `/home/melgvor/Projects/engineering_thesis`):**
-  - [ ] Rozdział 1: Wstęp, cel i zakres pracy dyplomowej.
-  - [ ] Rozdział 2: Stan wiedzy i przegląd rozwiązań (Edge AI, Whisper, Piper ONNX, FreeRTOS w HRI).
-  - [ ] Rozdział 3: Projekt architektury systemu (topologia 3-poziomowa, protokoły komunikacyjne IoT).
-  - [ ] Rozdział 4: Implementacja sprzętowa i programowa (RPi 5, ESP32-C3, tor audio, interfejs webowy).
-  - [ ] Rozdział 5: Pomiary wydajnościowe i analiza wyników (opóźnienia, profil zasobowy, trafność komend).
-  - [ ] Rozdział 6: Podsumowanie, wnioski końcowe i kierunki dalszego rozwoju.
+### ✍️ Week 10: Conclusion Synthesis, Discussion of Results in IoT/HRI & Thesis Drafting
+- [ ] **Empirical Data Analysis:** Analysis of performance trade-offs (Edge vs LAN vs Cloud) in Human-Robot Interaction contexts.
+- [ ] **Thesis Manuscript Drafting (in `/home/melgvor/Projects/engineering_thesis`):**
+  - [ ] Chapter 1: Introduction, Objectives, and Scope of the Thesis.
+  - [ ] Chapter 2: State-of-the-Art and Related Work (Edge AI, Whisper, Piper ONNX, FreeRTOS in HRI).
+  - [ ] Chapter 3: System Architecture Design (3-tier topology, IoT communication protocols).
+  - [ ] Chapter 4: Hardware and Software Implementation (RPi 5, ESP32-C3, audio pipeline, web interface).
+  - [ ] Chapter 5: Empirical Benchmarking and Performance Evaluation (latencies, resource profiles, command accuracy).
+  - [ ] Chapter 6: Summary, Conclusions, and Future Work.
 
 ---
 
