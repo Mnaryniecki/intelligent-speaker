@@ -189,7 +189,9 @@ engineering_project/
 
 ## 📅 Harmonogram Realizacji Pracy Inżynierskiej (Oficjalny 10-Tygodniowy)
 
-> **Oficjalny plan etapów zatwierdzony na Seminarium Dyplomowym:**
+> **Oficjalny plan etapów zatwierdzony na Seminarium Dyplomowym:**  
+> ⏱️ **Aktualny stan semestru (Październik 2026):** Trwa **Tydzień 2** (formalnie początek 3., 1. tydzień obejmował tylko 2 dni bez zajęć).  
+> 🚀 **Status realizacji:** Dzięki przyjętej strategii wczesnego rozprzęgania sprzętu (*Hardware Decoupling*), cała baza programowa, tor audio, interfejs WebGL oraz hybrydowy router zapytań (etapy Tydzień 1–8) zostały ukończone ze **znacznym wyprzedzeniem harmonogramu**, dając pełen komfort na pomiary wydajnościowe i redakcję tekstu.
 
 ### 🗓️ Tydzień 1–2: Przegląd literatury (IoT, Edge AI, HRI), przygotowanie środowiska oraz dobór modułów
 - [x] **Przegląd literatury:** Analiza stanu techniki w zakresie Edge AI, mikro-LLM, architektury HRI oraz protokołów IoT.
