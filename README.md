@@ -281,26 +281,58 @@ All 49 unit and integration tests execute headlessly without requiring external 
 
 ## 📋 Hardware Parts TODO List
 
-*Checklist of component types to be selected, procured, and integrated (no decisions or component IDs assigned yet):*
+*Checklist of component types and architectural options to evaluate and select (no specific part numbers or models locked in):*
 
 ### Audio Subsystem
-- [ ] Type of speaker driver (bare acoustic transducer)
-- [ ] Type of audio amplifier / DAC stage
-- [ ] Type of microphone (capture transducer)
+- [ ] **Type of speaker driver (bare acoustic transducer):**
+  - *Option:* Full-range dynamic cone (~40mm, speech-optimized frequency response 250 Hz – 10 kHz)
+  - *Option:* Larger full-range dynamic cone (~50mm, warmer vocal body, requires larger back-box cavity)
+  - *Option:* Miniature thin mylar driver (ultra-compact, lower acoustic output)
+  - *Option:* Surface exciter / vibration transducer (bonds directly to enclosure wall, turns chassis into radiator)
+- [ ] **Type of audio amplifier / DAC stage:**
+  - *Option:* Integrated digital I2S DAC + Class-D mono amplifier IC (direct digital GPIO audio path, no analog PCB traces)
+  - *Option:* Discrete I2S DAC breakout + separate analog Class-D amplifier module (allows physical volume potentiometer)
+  - *Option:* USB Audio Class codec interface (standard USB endpoint, independent of GPIO headers)
+- [ ] **Type of microphone (capture transducer):**
+  - *Option:* Digital MEMS microphone (integrated 24-bit ADC, direct I2S digital bus sharing with amplifier)
+  - *Option:* Analog electret capsule + dedicated pre-amplifier stage with Automatic Gain Control (AGC) into an ADC
+  - *Option:* USB microphone interface module
 
 ### Robot Subsystem
-- [ ] Type of robot chassis / mechanism
-- [ ] Type of actuators (motors / servos)
-- [ ] Type of motor / actuator driver
+- [ ] **Type of robot mechanism / kinematics:**
+  - *Option:* 2-wheel differential drive mobile base (planar ground navigation)
+  - *Option:* 2-DOF pan-tilt articulated head (tracks user azimuth and elevation during speech)
+  - *Option:* 3-DOF articulated robotic arm (planar or spatial Cartesian manipulation)
+- [ ] **Type of actuators:**
+  - *Option:* DC micro gearmotors (with rubber wheels for mobile navigation)
+  - *Option:* Positional micro servos (50 Hz PWM angle control for head/arm actuation)
+  - *Option:* Miniature stepper motors (precise open-loop positioning)
+- [ ] **Type of motor / actuator driver:**
+  - *Option:* Dual MOSFET H-bridge driver module (bidirectional DC motor PWM control)
+  - *Option:* Direct MCU PWM signaling (ESP32 hardware timers for direct servo control)
+  - *Option:* Multi-channel I2C PWM/servo expander module
 
 ### Power & Interconnect
-- [ ] Type of power supply / battery system
-- [ ] Type of voltage regulation
-- [ ] Type of physical interconnect (serial bus / cabling)
+- [ ] **Type of power supply:**
+  - *Option:* Dual-rail tethered bench supply (separate clean logic rail and high-current actuator rail)
+  - *Option:* Mobile 2S Li-Ion battery pack with Battery Management System (BMS) protection
+- [ ] **Type of voltage regulation:**
+  - *Option:* High-efficiency DC-DC step-down switching buck converter (stepping battery down to regulated 5V)
+  - *Option:* Linear low-dropout (LDO) regulator (low electrical noise, lower efficiency)
+- [ ] **Type of physical serial interconnect (RPi 5 ↔ ESP32-C3):**
+  - *Option:* Direct 3.3V logic hardware UART (3-wire: TX, RX, GND)
+  - *Option:* USB-CDC virtual COM port (standard USB cable, provides 5V power + bidirectional data)
 
 ### Housing & Acoustics
-- [ ] Type of enclosure material / 3D printing filament
-- [ ] Type of acoustic sealing & damping material
-- [ ] Type of vibration isolation mounting
-- [ ] Mechanical fasteners & hardware
+- [ ] **Type of enclosure material:**
+  - *Option:* FDM 3D printing (rigid PLA or PETG with $\ge 2.4\text{ mm}$ wall thickness for acoustic resonance damping)
+- [ ] **Type of acoustic chamber design:**
+  - *Option:* Dual-chamber enclosure with sealed speaker back-box ($V_b \approx 70\text{--}100\text{ cm}^3$) and isolated electronics bay
+- [ ] **Type of acoustic sealing & damping material:**
+  - *Option:* Flexible elastomeric gasket (TPU or EVA foam) for airtight driver flange seal
+  - *Option:* Polyester fiber batting (polyfil) or open-cell acoustic foam for internal wave absorption
+- [ ] **Type of vibration isolation mounting:**
+  - *Option:* Silicone rubber grommet or soft O-ring boot (mechanically decouples microphone from chassis vibrations)
+- [ ] **Mechanical fasteners & hardware:**
+  - *Option:* Brass heat-set threaded inserts (M2, M2.5) melted into 3D prints with machine screws
 
