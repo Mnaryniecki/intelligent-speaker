@@ -11,6 +11,23 @@
 
 ---
 
+## 📊 Project & Thesis Overall Progress
+
+| Component / Phase | Progress | Status | Scope & Deliverables |
+| :--- | :--- | :---: | :--- |
+| **Overall Project & Thesis Lifecycle** | `████████████████████████████████░░░░░░░░` **80%** | 🟢 Ahead of Schedule | Semester Week 2 vs. Phase 4+ implementation |
+| 1. Software Architecture & Robot Kinematics | `████████████████████████████████████████` **100%** | ✅ Complete | Abstract BaseRobot, 3-DOF Arm / 2WD Base kinematics, ESP32-C3 FreeRTOS serial bridge |
+| 2. Edge Audio Stack (STT, TTS, VAD, DSP) | `████████████████████████████████████████` **100%** | ✅ Complete | faster-whisper int8, Piper ONNX (<80ms), progressive bit-compression & pacing speedup |
+| 3. 3-Tier Hybrid Query Router & MCP | `████████████████████████████████████████` **100%** | ✅ Complete | Deterministic Edge (<0.1ms) ↔ LAN Ollama (200-800ms) ↔ Cloud fallback, FastMCP tools |
+| 4. J.A.R.V.I.S. 3D Web HUD Dashboard | `████████████████████████████████████████` **100%** | ✅ Complete | Dual-layer Three.js WebGL hologram, live latency benchmarking card, MPRIS Spotify |
+| 5. Automated Benchmarking Suite | `██████████████████████████████░░░░░░░░░░` **75%** | 🟡 In Progress | 50-query dataset, automated runner & figure generator ready; RPi 5 hardware sweep pending |
+| 6. Thesis Manuscript (*Praca Inżynierska*) | `████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **20%** | 🟡 In Progress | Literature review, seminar outline approved; LaTeX drafting in `engineering_thesis/` |
+
+> ⏱️ **Academic Calendar Progress:** `████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **15% (Week 2 of 15)**  
+> 🚀 **Software & Engineering Prototype:** `██████████████████████████████████████░░` **95% Complete** (Verified by 49 automated unit tests)
+
+---
+
 ## 🔒 Academic Safeguards & Anti-Plagiarism (JSA) Policy
 
 > [!WARNING]
