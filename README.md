@@ -11,20 +11,27 @@
 
 ---
 
-## 📊 Project & Thesis Overall Progress
+---
 
-| Component / Phase | Progress | Status | Scope & Deliverables |
-| :--- | :--- | :---: | :--- |
-| **Overall Project & Thesis Lifecycle** | `████████████████████████████████░░░░░░░░` **80%** | 🟢 Ahead of Schedule | Semester Week 2 vs. Phase 4+ implementation |
-| 1. Software Architecture & Robot Kinematics | `████████████████████████████████████████` **100%** | ✅ Complete | Abstract BaseRobot, 3-DOF Arm / 2WD Base kinematics, ESP32-C3 FreeRTOS serial bridge |
-| 2. Edge Audio Stack (STT, TTS, VAD, DSP) | `████████████████████████████████████████` **100%** | ✅ Complete | faster-whisper int8, Piper ONNX (<80ms), progressive bit-compression & pacing speedup |
-| 3. 3-Tier Hybrid Query Router & MCP | `████████████████████████████████████████` **100%** | ✅ Complete | Deterministic Edge (<0.1ms) ↔ LAN Ollama (200-800ms) ↔ Cloud fallback, FastMCP tools |
-| 4. J.A.R.V.I.S. 3D Web HUD Dashboard | `████████████████████████████████████████` **100%** | ✅ Complete | Dual-layer Three.js WebGL hologram, live latency benchmarking card, MPRIS Spotify |
-| 5. Automated Benchmarking Suite | `██████████████████████████████░░░░░░░░░░` **75%** | 🟡 In Progress | 50-query dataset, automated runner & figure generator ready; RPi 5 hardware sweep pending |
-| 6. Thesis Manuscript (*Praca Inżynierska*) | `████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **20%** | 🟡 In Progress | Literature review, seminar outline approved; LaTeX drafting in `engineering_thesis/` |
+## 📊 Real-World Project & Thesis Progress (Weighted)
 
-> ⏱️ **Academic Calendar Progress:** `████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **15% (Week 2 of 15)**  
-> 🚀 **Software & Engineering Prototype:** `██████████████████████████████████████░░` **95% Complete** (Verified by 49 automated unit tests)
+> [!IMPORTANT]
+> **Realistyczna ocena zaawansowania projektu inżynierskiego:**  
+> Choć prototyp programowy (router, algorytmy audio, interfejs WebGL) został w pełni zaimplementowany w symulacji, **fizyczna warstwa sprzętowa jest na etapie początkowym** — Raspberry Pi 5 pozostaje obecnie układem „głuchoniemym” (brak fizycznego mikrofonu, głośnika, obudowy akustycznej oraz fizycznego robota z firmware ESP32).  
+> Wagi uwzględniają rzeczywisty nakład pracy, czasochłonność montażu, uruchomienia firmware'u i badań empirycznych.
+
+| Domena / Moduł | Waga | Postęp | Status | Rzeczywisty stan realizacji |
+| :--- | :---: | :--- | :---: | :--- |
+| **CAŁKOWITY POSTĘP PROJEKTU I PRACY** | **100%** | `██████████████░░░░░░░░░░░░░░░░` **35%** | 🟡 Realistyczny | Ukończony rdzeń programowy; oczekuje na budowę sprzętu i redakcję |
+| **A. Architektura programowa i router 3-tier** | 20% | `██████████████████████████████` **100%** | ✅ Ukończone | Router Edge/LAN/Cloud, FastMCP, Web HUD 3D, 49 testów jednostkowych |
+| **B. Fizyczny tor audio (Mikrofon + Głośnik)** | 15% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Nierozpoczęte | RPi 5 bez fizycznego audio; dobór modułów (USB/I2S), okablowanie, ALSA |
+| **C. Robot, Firmware ESP32 i łącze szeregowe** | 20% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Nierozpoczęte | Brak fizycznego robota; firmware FreeRTOS, konfiguracja UART/USB-CDC, zasilanie |
+| **D. Obudowa akustyczna i druk 3D** | 10% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Nierozpoczęte | Projekt CAD komory głośnika i przegrody mikrofonu, druk 3D, montaż |
+| **E. Pomiary empiryczne na platformie docelowej**| 15% | `██████░░░░░░░░░░░░░░░░░░░░░░░░` **20%** | 🟡 W toku | Zbiór 50 zapytań i skrypty gotowe; oczekuje na fizyczne RPi 5 i robota |
+| **F. Redakcja tekstu pracy dyplomowej (LaTeX)** | 20% | `████░░░░░░░░░░░░░░░░░░░░░░░░░░` **15%** | 🟡 W toku | Karta tematu APD i konspekt zatwierdzone; pisanie rozdziałów 1–6 przed nami |
+
+> ⏱️ **Pozycja w semestrze:** Tydzień 2 semestru (początek 3.) na 15 tygodni semestru zimowego.  
+> 💡 **Kluczowe wąskie gardło:** Przejście z symulacji na fizyczny węzeł sprzętowy (dobór toru audio, wgranie firmware ESP32, eliminacja sprzężeń akustycznych w obudowie).
 
 ---
 
@@ -208,7 +215,7 @@ engineering_project/
 
 > **Oficjalny plan etapów zatwierdzony na Seminarium Dyplomowym:**  
 > ⏱️ **Aktualny stan semestru (Październik 2026):** Trwa **Tydzień 2** (formalnie początek 3., 1. tydzień obejmował tylko 2 dni bez zajęć).  
-> 🚀 **Status realizacji:** Dzięki przyjętej strategii wczesnego rozprzęgania sprzętu (*Hardware Decoupling*), cała baza programowa, tor audio, interfejs WebGL oraz hybrydowy router zapytań (etapy Tydzień 1–8) zostały ukończone ze **znacznym wyprzedzeniem harmonogramu**, dając pełen komfort na pomiary wydajnościowe i redakcję tekstu.
+> ⚠️ **Status realizacji:** Warstwa programowa (router 3-tier, algorytmy audio, interfejs Three.js WebGL) została zaimplementowana w środowisku symulacyjnym. **Fizyczna warstwa sprzętowa pozostaje na etapie zerowym** — Raspberry Pi 5 jest obecnie układem „głuchoniemym” bez fizycznego toru audio, robota, firmware'u i obudowy. Realizacja zadań fizycznych w Tygodniach 3–4 stanowi kluczowy kamień milowy projektu.
 
 ### 🗓️ Tydzień 1–2: Przegląd literatury (IoT, Edge AI, HRI), przygotowanie środowiska oraz dobór modułów
 - [x] **Przegląd literatury:** Analiza stanu techniki w zakresie Edge AI, mikro-LLM, architektury HRI oraz protokołów IoT.
@@ -217,12 +224,21 @@ engineering_project/
 - [x] **Architektura telemetrii:** Wdrożenie ujednoliconego rekordu pomiarowego `QueryContext` z mikrosekundowym profilowaniem czasów (STT, routing, wnioskowanie, TTS).
 
 ### 🎙️ Tydzień 3–4: Uruchomienie i integracja toru audio oraz podłączenie modułu wykonawczego IoT
-- [x] **Integracja toru audio (Input):** Implementacja modułu STT ([`src/audio/stt.py`](file:///home/melgvor/Projects/engineering_project/src/audio/stt.py)) w oparciu o `faster-whisper` z dynamicznym Web Audio VAD i buforowaniem w pamięci RAM.
-- [x] **Integracja toru audio (Output):** Wdrożenie silnika `Piper ONNX` ([`src/audio/tts.py`](file:///home/melgvor/Projects/engineering_project/src/audio/tts.py)) z dynamiczną kompresją dynamiki, korekcją pasma mowy (3.8 kHz presence EQ) oraz płynnym suwakiem kompresji bitowej (16-bit do 5-bit) modulującym tempo generacji.
-- [x] **Moduł wykonawczy IoT (Kinematyka robota):**
-  - [x] [`src/robot/base.py`](file:///home/melgvor/Projects/engineering_project/src/robot/base.py): Abstrakcyjny interfejs `BaseRobot` i kontrakt kinematyczny.
-  - [x] [`src/robot/mock_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/mock_robot.py): Symulator kinematyki prostej i odwrotnej dla manipulatora 3-DOF i platformy mobilnej 2WD.
-  - [x] [`src/robot/serial_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/serial_robot.py): Sterownik komunikacji szeregowej UART (115200 baud) dla koprocesora FreeRTOS (ESP32-C3 SuperMini) z interpretacją logów diagnostycznych (napięcie baterii, prąd silników, kody błędów).
+- **Tor Audio (Oprogramowanie & Algorytmy):**
+  - [x] Implementacja modułu STT ([`src/audio/stt.py`](file:///home/melgvor/Projects/engineering_project/src/audio/stt.py)) w oparciu o `faster-whisper` z dynamicznym Web Audio VAD i buforowaniem w pamięci RAM.
+  - [x] Implementacja silnika `Piper ONNX` ([`src/audio/tts.py`](file:///home/melgvor/Projects/engineering_project/src/audio/tts.py)) z dynamiczną kompresją dynamiki, korekcją pasma mowy oraz płynną regulacją kompresji bitowej modulującą tempo mowy.
+- **Fizyczny Tor Audio (Mikrofon + Głośnik dla RPi 5):**
+  - [ ] Dobór i podłączenie sprzętowego przetwornika (RPi 5 nie posiada złącza audio jack 3.5mm; wybór: USB Audio Codec vs. I2S INMP441 + MAX98357A DAC/Amp + głośnik 4Ω 3W).
+  - [ ] Konfiguracja podsystemu dźwięku ALSA / PulseAudio na Raspberry Pi OS (sterowniki, mapowanie urządzeń `hw:x,y`, tłumienie echa AEC).
+- **Moduł Wykonawczy IoT (Robot, Firmware ESP32 i Łącze Szeregowe):**
+  - [x] Abstrakcja programowa: [`src/robot/base.py`](file:///home/melgvor/Projects/engineering_project/src/robot/base.py) oraz sterownik szeregowy [`src/robot/serial_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/serial_robot.py).
+  - [ ] Budowa fizycznego robota (podwozie kołowe 2WD lub ramię/pan-tilt SG90) i sekcji zasilania (pakiet Li-Ion / przetwornica step-down).
+  - [ ] Opracowanie i wgranie firmware FreeRTOS na ESP32-C3 (generowanie sygnałów PWM serwomechanizmów/silników, pomiar napięcia baterii przez 12-bit ADC).
+  - [ ] Konfiguracja i testy fizycznej magistrali komunikacyjnej (USB-CDC / UART) pomiędzy RPi 5 a ESP32-C3 pod obciążeniem.
+- **Obudowa Akustyczna i Mechanika:**
+  - [ ] Projekt CAD obudowy integrującej RPi 5, mikrofon, głośnik i ESP32.
+  - [ ] Izolacja akustyczna: fizyczna przegroda (baffle) oddzielająca mikrofon od wibracji głośnika oraz kanały wentylacyjne dla Active Coolera RPi 5.
+  - [ ] Wydruk 3D i montaż mechaniczny podzespołów.
 
 ### 🧠 Tydzień 5–6: Wdrożenie lokalnego modelu Edge AI oraz konfiguracja komunikacji z serwerem Ollama (LAN)
 - [x] **Lokalny model Edge AI:** Implementacja deterministycznego analizatora intencji gramatycznych ([`src/router/classifier.py`](file:///home/melgvor/Projects/engineering_project/src/router/classifier.py)) realizującego natychmiastowe komendy sterujące na krawędzi (<0.1 ms).
