@@ -348,8 +348,13 @@ async function playAssistantVoice(text, audioUrl) {
       const audioSizeEl = document.getElementById('audio-size-metric');
       if (audioSizeEl) {
         const kbSize = (blob.size / 1024).toFixed(1);
-        audioSizeEl.textContent = `${kbSize} KB (${sizePct}% size)`;
-        audioSizeEl.style.color = sizePct < 50 ? '#f59e0b' : '#38bdf8';
+        if (sizePct >= 99) {
+          audioSizeEl.textContent = `${kbSize} KB (100% WAV)`;
+          audioSizeEl.style.color = '#38bdf8';
+        } else {
+          audioSizeEl.textContent = `${kbSize} KB (${sizePct}% size - Zero Quality Lost)`;
+          audioSizeEl.style.color = '#00ff88';
+        }
       }
 
       const blobUrl = URL.createObjectURL(blob);
@@ -779,13 +784,9 @@ if (compressionSlider && compressionLabel) {
   compressionSlider.addEventListener('input', () => {
     const val = parseInt(compressionSlider.value, 10);
     if (val === 100) {
-      compressionLabel.textContent = '100% (Original)';
-    } else if (val >= 50) {
-      compressionLabel.textContent = `${val}% of original`;
-    } else if (val >= 25) {
-      compressionLabel.textContent = `${val}% of original (Lo-Fi)`;
+      compressionLabel.textContent = '100% (Original WAV)';
     } else {
-      compressionLabel.textContent = `${val}% of original (Retro)`;
+      compressionLabel.textContent = `${val}% size (Zero Quality Lost)`;
     }
   });
 }

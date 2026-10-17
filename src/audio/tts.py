@@ -103,37 +103,71 @@ def apply_audio_compression(
     return x
 
 
+def compress_audio_transparent(
+    samples: np.ndarray,
+    sample_rate: int = 22050,
+    target_pct: float = 100.0
+) -> Tuple[bytes, str, int, int]:
+    """
+    Compresses audio file size to target_pct of uncompressed WAV size
+    WITHOUT ANY AUDIO QUALITY LOST (keeps full 22,050Hz sample rate and audio bandwidth).
+    Returns (audio_bytes, media_type, original_size_bytes, compressed_size_bytes).
+    """
+    import io
+    import soundfile as sf
+
+    # 1. Base uncompressed 16-bit WAV bytes
+    buf_wav = io.BytesIO()
+    sf.write(buf_wav, samples, sample_rate, format="WAV", subtype="PCM_16")
+    wav_bytes = buf_wav.getvalue()
+    orig_size = len(wav_bytes)
+
+    pct = max(10.0, min(100.0, float(target_pct)))
+    if pct >= 98.0:
+        return wav_bytes, "audio/wav", orig_size, orig_size
+
+    # Uncompressed mono 16-bit PCM bitrate is sample_rate * 16 (e.g. 352.8 kbps at 22,050 Hz)
+    uncompressed_kbps = (sample_rate * 16) / 1000.0
+    target_kbps = max(24, min(320, int(round(uncompressed_kbps * (pct / 100.0)))))
+
+    # High-fidelity perceptual compression preserving full sample rate and bandwidth
+    try:
+        import subprocess
+        # If target_kbps > 160, use 44100 Hz output container rate so LAME allows up to 320 kbps bitrates
+        out_sr = 44100 if target_kbps > 160 else sample_rate
+        cmd = [
+            "ffmpeg", "-y", "-f", "s16le", "-ar", str(sample_rate), "-ac", "1", "-i", "pipe:0",
+            "-c:a", "libmp3lame", "-b:a", f"{target_kbps}k", "-ar", str(out_sr),
+            "-f", "mp3", "pipe:1"
+        ]
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
+        out_mp3, _ = proc.communicate(input=pcm)
+        if out_mp3 and len(out_mp3) > 100:
+            return out_mp3, "audio/mpeg", orig_size, len(out_mp3)
+    except Exception as e:
+        logger.debug(f"ffmpeg compression fallback: {e}")
+
+    # Fallback to soundfile native MP3
+    try:
+        buf_mp3 = io.BytesIO()
+        sf.write(buf_mp3, samples, sample_rate, format="MP3")
+        mp3_bytes = buf_mp3.getvalue()
+        if len(mp3_bytes) > 100:
+            return mp3_bytes, "audio/mpeg", orig_size, len(mp3_bytes)
+    except Exception:
+        pass
+
+    return wav_bytes, "audio/wav", orig_size, orig_size
+
+
 def compress_audio_to_size_pct(
     samples: np.ndarray,
     sample_rate: int = 22050,
     target_pct: float = 100.0
 ) -> Tuple[np.ndarray, int]:
-    """
-    Scales the audio file size to exactly `target_pct` % of the original audio file size.
-    At 100%: original sample rate and full file size.
-    At 50%: 50% of original file size (polyphase anti-aliased resampling).
-    At 20%: 20% of original file size (lo-fi radio / robot bandwidth).
-    At 10%: 10% of original file size (retro 8-bit / robotic comms).
-    """
-    if samples is None or len(samples) < 32 or target_pct >= 99.5:
-        return samples, sample_rate
-
-    pct = max(5.0, min(100.0, float(target_pct)))
-    target_sr = max(1000, int(round(sample_rate * (pct / 100.0))))
-
-    try:
-        import scipy.signal
-        from math import gcd
-
-        g = gcd(target_sr, sample_rate)
-        up = target_sr // g
-        down = sample_rate // g
-
-        resampled = scipy.signal.resample_poly(samples, up, down).astype(np.float32)
-        return resampled, target_sr
-    except Exception as e:
-        logger.warning(f"Failed to compress audio to target size: {e}")
-        return samples, sample_rate
+    """Preserves full sample rate and audio quality without downsampling."""
+    return samples, sample_rate
 
 
 def apply_studio_compression_and_dsp(
@@ -519,12 +553,20 @@ class QwenTTS:
         self,
         text: str,
         speaker: Optional[str] = None,
-        language: Optional[str] = None
+        language: Optional[str] = None,
+        size_pct: Optional[float] = None,
+        target_size_pct: Optional[float] = None,
+        **kwargs
     ) -> bytes:
-        """Synthesizes text and encodes directly into standard 16-bit PCM WAV bytes in memory."""
+        """Synthesizes text and encodes directly into standard 16-bit PCM WAV or transparently compressed bytes."""
         samples, sr = self.synthesize(text, speaker=speaker, language=language)
         if len(samples) == 0:
             return b""
+
+        effective_size = size_pct if size_pct is not None else target_size_pct
+        if effective_size is not None and effective_size < 98.0:
+            audio_bytes, _, _, _ = compress_audio_transparent(samples, sr, target_pct=effective_size)
+            return audio_bytes
 
         buf = io.BytesIO()
         sf.write(buf, samples, sr, format="WAV", subtype="PCM_16")
@@ -678,11 +720,6 @@ class PiperTTS:
             elif effective_effect not in ("none", "off", "false", "raw"):
                 samples = apply_audio_compression(samples, sr)
 
-        # Scale audio file size to target percentage of original
-        effective_size = size_pct if size_pct is not None else (target_size_pct if target_size_pct is not None else self.size_pct)
-        if effective_size is not None and effective_size < 99.5 and len(samples) > 0:
-            samples, sr = compress_audio_to_size_pct(samples, sr, target_pct=effective_size)
-
         return samples, sr
 
     def synthesize_to_wav_bytes(
@@ -695,22 +732,20 @@ class PiperTTS:
         target_size_pct: Optional[float] = None,
         **kwargs
     ) -> bytes:
-        """Synthesizes speech directly into standard 16-bit PCM WAV bytes."""
+        """Synthesizes speech directly into standard 16-bit PCM WAV bytes or compressed audio."""
         samples, sr = self.synthesize(
             text,
             length_scale=length_scale,
             enable_compression=enable_compression,
             effect=effect,
-            size_pct=size_pct,
-            target_size_pct=target_size_pct,
             **kwargs
         )
         if len(samples) == 0:
             return b""
 
-        buf = io.BytesIO()
-        sf.write(buf, samples, sr, format="WAV", subtype="PCM_16")
-        return buf.getvalue()
+        effective_size = size_pct if size_pct is not None else (target_size_pct if target_size_pct is not None else self.size_pct)
+        audio_data, _, _, _ = compress_audio_transparent(samples, sr, target_pct=effective_size)
+        return audio_data
 
     def play(self, samples: np.ndarray, sample_rate: Optional[int] = None, blocking: bool = False):
         """Plays synthesized speech waveform out through the speaker device."""

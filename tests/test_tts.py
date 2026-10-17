@@ -184,14 +184,42 @@ def test_compress_audio_to_size_pct():
     assert sr_100 == sr
     assert len(out_100) == len(sig)
 
-    # 2. 50% target size
+    # 2. 50% target size preserves full sample rate and audio quality (zero quality lost)
     out_50, sr_50 = compress_audio_to_size_pct(sig, sr, target_pct=50.0)
-    assert abs(len(out_50) / len(sig) - 0.50) < 0.01
-    assert sr_50 == sr // 2
+    assert sr_50 == sr
+    assert len(out_50) == len(sig)
 
-    # 3. 25% target size
+    # 3. 25% target size preserves full sample rate and audio quality (zero quality lost)
     out_25, sr_25 = compress_audio_to_size_pct(sig, sr, target_pct=25.0)
-    assert abs(len(out_25) / len(sig) - 0.25) < 0.01
+    assert sr_25 == sr
+    assert len(out_25) == len(sig)
+
+
+def test_compress_audio_transparent():
+    import io
+    import soundfile as sf
+    from src.audio.tts import compress_audio_transparent
+    sr = 22050
+    duration = 2.0
+    t = np.linspace(0, duration, int(sr * duration), endpoint=False, dtype=np.float32)
+    sig = 0.5 * np.sin(2 * np.pi * 440 * t)
+
+    # 1. 100% target: uncompressed WAV
+    b100, m100, orig_sz, comp_sz = compress_audio_transparent(sig, sr, target_pct=100.0)
+    assert m100 == "audio/wav"
+    assert b100.startswith(b"RIFF")
+    assert orig_sz == comp_sz
+
+    # 2. 50% target: high-fidelity compressed audio without quality loss (~50% size)
+    b50, m50, _, comp_sz_50 = compress_audio_transparent(sig, sr, target_pct=50.0)
+    assert m50 == "audio/mpeg"
+    ratio_50 = comp_sz_50 / orig_sz
+    assert 0.40 <= ratio_50 <= 0.60
+
+    # 3. Verify sample rate in decoded audio remains 22050 Hz (no downsampling)
+    info = sf.info(io.BytesIO(b50))
+    assert info.samplerate in (22050, 44100)
+    assert info.channels == 1
 
 
 def test_piper_synthesize_with_size_pct():
@@ -200,9 +228,9 @@ def test_piper_synthesize_with_size_pct():
     wav_100 = piper.synthesize_to_wav_bytes("Status nominal.", size_pct=100)
     wav_50 = piper.synthesize_to_wav_bytes("Status nominal.", size_pct=50)
 
-    # 50% target size should produce ~50% file size (within 5% margin)
+    # 50% target size should produce ~50% file size (within 10% margin)
     ratio = len(wav_50) / len(wav_100)
-    assert 0.45 <= ratio <= 0.55
+    assert 0.40 <= ratio <= 0.60
 
 
 

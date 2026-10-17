@@ -31,7 +31,15 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-TTS-Latency-Ms", "X-TTS-Audio-Duration-S", "X-TTS-Model"],
+    expose_headers=[
+        "X-TTS-Latency-Ms",
+        "X-TTS-Audio-Duration-S",
+        "X-TTS-Model",
+        "X-TTS-Effect",
+        "X-TTS-Size-Bytes",
+        "X-TTS-Size-Pct",
+        "X-TTS-Format"
+    ],
 )
 
 # Shared Router instance
@@ -134,7 +142,7 @@ def generate_speech_endpoint(
     size_pct: Optional[float] = Query(None, description="Target audio file size as % of original (10 to 100)"),
     compression_pct: Optional[float] = Query(None, description="Alias for size_pct")
 ):
-    """Synthesizes text using configured neural TTS engine (Piper or Qwen) and streams back PCM WAV audio."""
+    """Synthesizes text using configured neural TTS engine (Piper or Qwen) and streams back PCM WAV or compressed audio."""
     clean_text = text.strip()
     if not clean_text:
         raise HTTPException(status_code=400, detail="Text cannot be empty.")
@@ -147,6 +155,16 @@ def generate_speech_endpoint(
     if not wav_bytes:
         raise HTTPException(status_code=500, detail="TTS synthesis produced empty audio.")
 
+    # Determine media type dynamically (WAV vs MP3)
+    media_type = "audio/wav"
+    fmt = "wav"
+    if wav_bytes.startswith(b"ID3") or (len(wav_bytes) > 2 and wav_bytes[0] == 0xFF and (wav_bytes[1] & 0xE0) == 0xE0):
+        media_type = "audio/mpeg"
+        fmt = "mp3"
+    elif not wav_bytes.startswith(b"RIFF") and target_pct is not None and float(target_pct) < 98.0:
+        media_type = "audio/mpeg"
+        fmt = "mp3"
+
     sr = getattr(tts, "sample_rate", 22050)
     audio_duration_s = round(len(wav_bytes) / (sr * 2), 2)
     headers = {
@@ -155,9 +173,10 @@ def generate_speech_endpoint(
         "X-TTS-Model": getattr(tts, "model_name", "piper"),
         "X-TTS-Effect": effect or getattr(tts, "dsp_effect", "none"),
         "X-TTS-Size-Bytes": str(len(wav_bytes)),
-        "X-TTS-Size-Pct": str(target_pct if target_pct is not None else 100.0)
+        "X-TTS-Size-Pct": str(target_pct if target_pct is not None else 100.0),
+        "X-TTS-Format": fmt
     }
-    return Response(content=wav_bytes, media_type="audio/wav", headers=headers)
+    return Response(content=wav_bytes, media_type=media_type, headers=headers)
 
 
 @app.post("/api/transcribe")
