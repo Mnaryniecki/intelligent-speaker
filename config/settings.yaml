@@ -1,9 +1,10 @@
 # Configuration Settings for Autonomous Intelligent Speaker (HRI Core)
 
 network:
-  lan_ollama_host: "http://localhost:11434"
+  lan_ollama_host: "http://127.0.0.1:11434"
   lan_model: "qwen2.5-coder:3b"
-  lan_timeout_s: 6.0
+  lan_timeout_s: 20.0
+  lan_keep_alive: "24h"
 
 hardware:
   actuator_simulated_delay_ms: 15.0

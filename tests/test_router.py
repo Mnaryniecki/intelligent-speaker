@@ -196,3 +196,59 @@ def test_router_kinematics_tool_execution():
     res_mobile = router_mobile._execute_tool("drive", {"distance_cm": 30.0, "angle_deg": 0.0}, ctx_mobile)
     assert "turned" in res_mobile or "drove" in res_mobile
     assert mobile.mobile_pose["x"] == 30.0
+
+
+def test_tool_argument_sanitization():
+    from src.router.engine import _clean_str_arg, _clean_bool_arg, _clean_int_arg, _clean_float_arg
+
+    # Schema dictionary extraction
+    assert _clean_str_arg({"type": "string", "description": "Bohemian Rhapsody"}) == "Bohemian Rhapsody"
+    assert _clean_str_arg({"type": "string"}) == ""
+    assert _clean_str_arg("Miles Davis") == "Miles Davis"
+
+    # Boolean parsing
+    assert _clean_bool_arg({"type": "boolean", "description": "False"}) is False
+    assert _clean_bool_arg("false") is False
+    assert _clean_bool_arg("true") is True
+    assert _clean_bool_arg(True) is True
+
+    # Numeric parsing
+    assert _clean_int_arg("80%") == 80
+    assert _clean_int_arg({"value": 45}) == 45
+    assert _clean_float_arg("15.5 cm") == 15.5
+    assert _clean_float_arg({"value": 90.0}) == 90.0
+
+
+def test_tool_hallucination_gating():
+    router = HybridRouter()
+
+    # Conversational prompts must NOT enable tool specs
+    assert router._should_enable_tools("This is a test, please give me a long sentence so I can test your capabilities and how fast you generate the voice.") is False
+    assert router._should_enable_tools("What is the capital of Poland?") is False
+    assert router._should_enable_tools("Why is the sky blue?") is False
+
+    # Action prompts must enable tool specs
+    assert router._should_enable_tools("Play Bohemian Rhapsody") is True
+    assert router._should_enable_tools("Move arm to 15, 10") is True
+    assert router._should_enable_tools("Set timer for 5 minutes") is True
+
+    # Hallucination validation
+    assert router._is_tool_call_valid("play_music", {"query": "Test song"}, "give me a sentence") is False
+    assert router._is_tool_call_valid("play_music", {"query": "Queen"}, "play Queen on speaker") is True
+
+
+def test_execute_tool_with_malformed_arguments():
+    router = HybridRouter()
+    ctx = QueryContext(query_id="TEST_MALFORMED", transcription="test query")
+
+    # Malformed play_music schema dict argument must not raise AttributeError
+    res = router._execute_tool(
+        "play_music",
+        {"query": {"type": "string", "description": "Bohemian Rhapsody"}, "radio": {"type": "boolean", "description": "false"}},
+        ctx
+    )
+    assert "Bohemian Rhapsody" in res
+
+    # Malformed volume argument with formatted text
+    res_vol = router._execute_tool("set_volume", {"level": "85%"}, ctx)
+    assert "85%" in res_vol

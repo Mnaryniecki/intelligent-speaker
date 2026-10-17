@@ -113,6 +113,23 @@ class WhisperTranscriber:
             return transcription.strip()
 
         except Exception as e:
+            if "out of memory" in str(e).lower() and self.device == "cuda":
+                logger.warning("CUDA OOM in Whisper. Recovering via CPU int8 fallback...")
+                try:
+                    from faster_whisper import WhisperModel
+                    cpu_model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
+                    segments, info = cpu_model.transcribe(
+                        input_source,
+                        language=language,
+                        beam_size=1,
+                        initial_prompt=initial_prompt,
+                        vad_filter=True,
+                        vad_parameters=dict(min_silence_duration_ms=400)
+                    )
+                    transcription = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
+                    return transcription.strip()
+                except Exception as fb_err:
+                    logger.error(f"CPU STT fallback error: {fb_err}")
             logger.error(f"STT transcription error: {e}")
             return ""
 

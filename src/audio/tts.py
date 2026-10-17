@@ -137,7 +137,7 @@ class QwenTTS:
         language: Optional[str] = None,
         ref_audio: Optional[str] = None,
         ref_text: Optional[str] = None,
-        max_new_tokens: int = 120,
+        max_new_tokens: int = 1024,
         output_path: Optional[str] = None,
         pause_duration_s: float = 0.45
     ) -> Tuple[np.ndarray, int]:
@@ -147,7 +147,7 @@ class QwenTTS:
         - Built-in speaker profile (zero reference audio overhead)
         - Native PyTorch SDPA FlashAttention
         - Parallel batched sentence synthesis
-        - Dynamic token budgeting proportional to text length
+        - Full EOS-terminated token generation (no premature word truncation)
         Returns:
             Tuple of (audio_samples_ndarray_float32, sample_rate)
         """
@@ -165,9 +165,10 @@ class QwenTTS:
         if not sentences:
             sentences = [clean_text]
 
-        # Dynamic token budget scaling based on text length: ~1.15 tokens per char
+        # Generous token budget scaling: Qwen3-TTS halts automatically upon predicting the EOS token (2150).
+        # We ensure dynamic_tokens is generous enough to never cut off the final words of any sentence.
         longest_clause = max(len(s) for s in sentences)
-        dynamic_tokens = max(20, min(max_new_tokens, int(longest_clause * 1.15) + 12))
+        dynamic_tokens = max(256, min(max_new_tokens, max(512, int(longest_clause * 4.0))))
 
         with torch.inference_mode():
             # Mode A: Fastest Built-in CustomVoice (Parallel sentence batching)
@@ -175,7 +176,7 @@ class QwenTTS:
                 formatted_sentences = []
                 for s in sentences:
                     clause = s if s.endswith((".", "!", "?", ";", ":")) else s + "."
-                    formatted_sentences.append(re.sub(r",\s*", ", ... ", clause))
+                    formatted_sentences.append(clause)
 
                 wavs, sr = self.model.generate_custom_voice(
                     text=formatted_sentences,
@@ -184,13 +185,12 @@ class QwenTTS:
                     max_new_tokens=dynamic_tokens
                 )
 
-                if len(wavs) > 1:
-                    chunks = []
-                    pause_samples = np.zeros(int(pause_duration_s * sr), dtype=np.float32)
-                    lead_silence = np.zeros(int(0.06 * sr), dtype=np.float32)
-                    tail_silence = np.zeros(int(0.12 * sr), dtype=np.float32)
+                lead_silence = np.zeros(int(0.06 * sr), dtype=np.float32)
+                tail_silence = np.zeros(int(0.30 * sr), dtype=np.float32)
 
-                    chunks.append(lead_silence)
+                if len(wavs) > 1:
+                    chunks = [lead_silence]
+                    pause_samples = np.zeros(int(pause_duration_s * sr), dtype=np.float32)
                     for idx, w in enumerate(wavs):
                         samples_arr = np.asarray(w, dtype=np.float32)
                         chunks.append(samples_arr)
@@ -200,22 +200,22 @@ class QwenTTS:
                     samples = np.concatenate(chunks)
                 else:
                     samples = np.asarray(wavs[0], dtype=np.float32)
-                    pad = np.zeros(int(0.06 * sr), dtype=np.float32)
-                    samples = np.concatenate([pad, samples, pad])
+                    samples = np.concatenate([lead_silence, samples, tail_silence])
 
             # Mode B: Zero-Shot Voice Cloning (with pre-cached clone prompt)
             else:
                 prompt = self.get_voice_clone_prompt(ref_audio, ref_text) if (ref_audio and ref_text) else None
-                formatted_text = re.sub(r",\s*", ", ... ", clean_text)
                 wavs, sr = self.model.generate_voice_clone(
-                    text=formatted_text,
+                    text=clean_text,
                     language=target_lang.capitalize(),
                     voice_clone_prompt=prompt,
                     ref_audio=ref_audio if not prompt else None,
                     ref_text=ref_text if not prompt else None,
                     max_new_tokens=dynamic_tokens
                 )
-                samples = np.asarray(wavs[0], dtype=np.float32)
+                lead_silence = np.zeros(int(0.06 * sr), dtype=np.float32)
+                tail_silence = np.zeros(int(0.30 * sr), dtype=np.float32)
+                samples = np.concatenate([lead_silence, np.asarray(wavs[0], dtype=np.float32), tail_silence])
 
         dur = len(samples) / sr
         logger.info(f"Synthesized {dur:.2f}s of speech in {time.time()-t0:.2f}s (sr={sr}) for '{clean_text[:40]}...'")
