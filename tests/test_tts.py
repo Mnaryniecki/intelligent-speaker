@@ -173,3 +173,37 @@ def test_apply_audio_dsp_effects_radio_and_robot():
     assert np.array_equal(raw_out, sig)
 
 
+def test_compress_audio_to_size_pct():
+    from src.audio.tts import compress_audio_to_size_pct
+    sr = 22050
+    t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+    sig = 0.5 * np.sin(2 * np.pi * 300 * t)
+
+    # 1. 100% (uncompressed)
+    out_100, sr_100 = compress_audio_to_size_pct(sig, sr, target_pct=100.0)
+    assert sr_100 == sr
+    assert len(out_100) == len(sig)
+
+    # 2. 50% target size
+    out_50, sr_50 = compress_audio_to_size_pct(sig, sr, target_pct=50.0)
+    assert abs(len(out_50) / len(sig) - 0.50) < 0.01
+    assert sr_50 == sr // 2
+
+    # 3. 25% target size
+    out_25, sr_25 = compress_audio_to_size_pct(sig, sr, target_pct=25.0)
+    assert abs(len(out_25) / len(sig) - 0.25) < 0.01
+
+
+def test_piper_synthesize_with_size_pct():
+    from src.audio.tts import PiperTTS
+    piper = PiperTTS()
+    wav_100 = piper.synthesize_to_wav_bytes("Status nominal.", size_pct=100)
+    wav_50 = piper.synthesize_to_wav_bytes("Status nominal.", size_pct=50)
+
+    # 50% target size should produce ~50% file size (within 5% margin)
+    ratio = len(wav_50) / len(wav_100)
+    assert 0.45 <= ratio <= 0.55
+
+
+
+

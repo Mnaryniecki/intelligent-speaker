@@ -314,8 +314,18 @@ async function playAssistantVoice(text, audioUrl) {
       systemState = 'processing';
       systemStateLabel.textContent = 'SYNTHESIZING NEURAL VOICE...';
 
+      // Append compression strength percentage to audioUrl
+      const compSlider = document.getElementById('audio-compression-slider');
+      const sizePct = compSlider ? compSlider.value : 100;
+      let finalAudioUrl = audioUrl;
+      if (finalAudioUrl.includes('?')) {
+        finalAudioUrl += `&size_pct=${sizePct}`;
+      } else {
+        finalAudioUrl += `?size_pct=${sizePct}`;
+      }
+
       const fetchStart = performance.now();
-      const resp = await fetch(audioUrl);
+      const resp = await fetch(finalAudioUrl);
       if (!resp.ok) {
         throw new Error(`TTS HTTP error ${resp.status}`);
       }
@@ -333,6 +343,15 @@ async function playAssistantVoice(text, audioUrl) {
       }
 
       const blob = await resp.blob();
+
+      // Update Audio Payload size metric in HUD
+      const audioSizeEl = document.getElementById('audio-size-metric');
+      if (audioSizeEl) {
+        const kbSize = (blob.size / 1024).toFixed(1);
+        audioSizeEl.textContent = `${kbSize} KB (${sizePct}% size)`;
+        audioSizeEl.style.color = sizePct < 50 ? '#f59e0b' : '#38bdf8';
+      }
+
       const blobUrl = URL.createObjectURL(blob);
 
       const audio = new Audio();
@@ -752,3 +771,22 @@ async function fetchState() {
 
 fetchState();
 setInterval(fetchState, 3000);
+
+// Audio Compression Strength Slider Listener
+const compressionSlider = document.getElementById('audio-compression-slider');
+const compressionLabel = document.getElementById('compression-val-label');
+if (compressionSlider && compressionLabel) {
+  compressionSlider.addEventListener('input', () => {
+    const val = parseInt(compressionSlider.value, 10);
+    if (val === 100) {
+      compressionLabel.textContent = '100% (Original)';
+    } else if (val >= 50) {
+      compressionLabel.textContent = `${val}% of original`;
+    } else if (val >= 25) {
+      compressionLabel.textContent = `${val}% of original (Lo-Fi)`;
+    } else {
+      compressionLabel.textContent = `${val}% of original (Retro)`;
+    }
+  });
+}
+

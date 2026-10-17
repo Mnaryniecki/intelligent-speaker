@@ -119,6 +119,10 @@
             <span>Voice Synthesis (TTS):</span>
             <span id="lat-tts" style="color: #38bdf8;">-- ms</span>
           </div>
+          <div class="lat-row">
+            <span>Audio Payload:</span>
+            <span id="audio-size-metric" style="color: #38bdf8;">-- KB (100%)</span>
+          </div>
         </div>
       </div>
     </aside>
@@ -142,11 +146,16 @@
           </button>
         </div>
       </div>
-      <div style="display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 8px;">
-        <label style="display: flex; align-items: center; gap: 6px; font-size: 0.72rem; color: #94a3b8; user-select: none; cursor: pointer;">
-          <input type="checkbox" id="auto-silence-checkbox" style="cursor: pointer; accent-color: #06b6d4;">
-          <span>Auto-stop on silence (Push-to-Talk is active by default)</span>
+      <div class="audio-controls-row">
+        <label class="hud-checkbox-label">
+          <input type="checkbox" id="auto-silence-checkbox">
+          <span>Auto-stop on silence</span>
         </label>
+        <div class="compression-slider-wrap">
+          <span class="slider-title">COMPRESSION:</span>
+          <input type="range" id="audio-compression-slider" min="10" max="100" value="100" step="5" title="Compression Strength (% of original audio file size)">
+          <span id="compression-val-label" class="slider-val">100% (Original)</span>
+        </div>
       </div>
     </footer>
 

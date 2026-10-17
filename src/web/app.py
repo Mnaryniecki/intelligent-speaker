@@ -130,16 +130,19 @@ async def process_user_audio(file: UploadFile = File(...)) -> Dict[str, Any]:
 def generate_speech_endpoint(
     text: str = Query(..., description="Text to synthesize with neural TTS"),
     speaker: Optional[str] = Query(None, description="Optional neural speaker identity"),
-    effect: Optional[str] = Query(None, description="Optional DSP effect ('radio', 'robot', 'studio', 'none')")
+    effect: Optional[str] = Query(None, description="Optional DSP effect ('radio', 'robot', 'studio', 'none')"),
+    size_pct: Optional[float] = Query(None, description="Target audio file size as % of original (10 to 100)"),
+    compression_pct: Optional[float] = Query(None, description="Alias for size_pct")
 ):
     """Synthesizes text using configured neural TTS engine (Piper or Qwen) and streams back PCM WAV audio."""
     clean_text = text.strip()
     if not clean_text:
         raise HTTPException(status_code=400, detail="Text cannot be empty.")
 
+    target_pct = size_pct if size_pct is not None else compression_pct
     t0 = time.perf_counter()
     tts = get_tts_engine()
-    wav_bytes = tts.synthesize_to_wav_bytes(clean_text, speaker=speaker, effect=effect)
+    wav_bytes = tts.synthesize_to_wav_bytes(clean_text, speaker=speaker, effect=effect, size_pct=target_pct)
     tts_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     if not wav_bytes:
         raise HTTPException(status_code=500, detail="TTS synthesis produced empty audio.")
@@ -150,7 +153,9 @@ def generate_speech_endpoint(
         "X-TTS-Latency-Ms": str(tts_latency_ms),
         "X-TTS-Audio-Duration-S": str(audio_duration_s),
         "X-TTS-Model": getattr(tts, "model_name", "piper"),
-        "X-TTS-Effect": effect or getattr(tts, "dsp_effect", "radio")
+        "X-TTS-Effect": effect or getattr(tts, "dsp_effect", "none"),
+        "X-TTS-Size-Bytes": str(len(wav_bytes)),
+        "X-TTS-Size-Pct": str(target_pct if target_pct is not None else 100.0)
     }
     return Response(content=wav_bytes, media_type="audio/wav", headers=headers)
 

@@ -103,6 +103,39 @@ def apply_audio_compression(
     return x
 
 
+def compress_audio_to_size_pct(
+    samples: np.ndarray,
+    sample_rate: int = 22050,
+    target_pct: float = 100.0
+) -> Tuple[np.ndarray, int]:
+    """
+    Scales the audio file size to exactly `target_pct` % of the original audio file size.
+    At 100%: original sample rate and full file size.
+    At 50%: 50% of original file size (polyphase anti-aliased resampling).
+    At 20%: 20% of original file size (lo-fi radio / robot bandwidth).
+    At 10%: 10% of original file size (retro 8-bit / robotic comms).
+    """
+    if samples is None or len(samples) < 32 or target_pct >= 99.5:
+        return samples, sample_rate
+
+    pct = max(5.0, min(100.0, float(target_pct)))
+    target_sr = max(1000, int(round(sample_rate * (pct / 100.0))))
+
+    try:
+        import scipy.signal
+        from math import gcd
+
+        g = gcd(target_sr, sample_rate)
+        up = target_sr // g
+        down = sample_rate // g
+
+        resampled = scipy.signal.resample_poly(samples, up, down).astype(np.float32)
+        return resampled, target_sr
+    except Exception as e:
+        logger.warning(f"Failed to compress audio to target size: {e}")
+        return samples, sample_rate
+
+
 def apply_studio_compression_and_dsp(
     samples: np.ndarray,
     sample_rate: int = 22050,
@@ -563,6 +596,7 @@ class PiperTTS:
         self.dsp_effect = str(dsp_effect or audio_cfg.get("dsp_effect", "")).lower().strip()
         configured_comp = enable_compression if enable_compression is not None else audio_cfg.get("enable_compression", True)
         self.enable_compression = bool(configured_comp)
+        self.size_pct = float(audio_cfg.get("audio_size_pct", 100.0))
 
     @property
     def voice(self):
@@ -611,6 +645,8 @@ class PiperTTS:
         length_scale: Optional[float] = None,
         enable_compression: Optional[bool] = None,
         effect: Optional[str] = None,
+        size_pct: Optional[float] = None,
+        target_size_pct: Optional[float] = None,
         **kwargs
     ) -> Tuple[np.ndarray, int]:
         """Synthesizes text and returns float32 numpy array of audio samples and sample rate."""
@@ -642,6 +678,11 @@ class PiperTTS:
             elif effective_effect not in ("none", "off", "false", "raw"):
                 samples = apply_audio_compression(samples, sr)
 
+        # Scale audio file size to target percentage of original
+        effective_size = size_pct if size_pct is not None else (target_size_pct if target_size_pct is not None else self.size_pct)
+        if effective_size is not None and effective_size < 99.5 and len(samples) > 0:
+            samples, sr = compress_audio_to_size_pct(samples, sr, target_pct=effective_size)
+
         return samples, sr
 
     def synthesize_to_wav_bytes(
@@ -650,6 +691,8 @@ class PiperTTS:
         length_scale: Optional[float] = None,
         enable_compression: Optional[bool] = None,
         effect: Optional[str] = None,
+        size_pct: Optional[float] = None,
+        target_size_pct: Optional[float] = None,
         **kwargs
     ) -> bytes:
         """Synthesizes speech directly into standard 16-bit PCM WAV bytes."""
@@ -658,6 +701,8 @@ class PiperTTS:
             length_scale=length_scale,
             enable_compression=enable_compression,
             effect=effect,
+            size_pct=size_pct,
+            target_size_pct=target_size_pct,
             **kwargs
         )
         if len(samples) == 0:
