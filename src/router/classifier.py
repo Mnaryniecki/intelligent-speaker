@@ -53,6 +53,14 @@ class DeterministicClassifier:
             r"^(?:resume(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|unpause)$",
             re.IGNORECASE
         )
+        self.media_play_pattern = re.compile(
+            r"^(?:play|put\s+on|start|listen\s+to|stream)\s+(?:the\s+)?(?:music|song|track|artist\s+)?(.+)$",
+            re.IGNORECASE
+        )
+        self.volume_pattern = re.compile(
+            r"(?:set\s+)?volume\s+(?:to\s+)?(\d+)\s*%?",
+            re.IGNORECASE
+        )
 
         # 3. Smart Speaker Clock, Date & Timers Patterns
         self.time_pattern = re.compile(
@@ -106,6 +114,26 @@ class DeterministicClassifier:
                 tier="EDGE",
                 confidence=1.0,
                 params={}
+            )
+
+        play_match = self.media_play_pattern.match(clean_text)
+        if play_match:
+            raw_target = play_match.group(1).strip()
+            if not any(w in raw_target.lower() for w in ("servo", "arm", "cartesian", "circle", "drive")):
+                return IntentMatch(
+                    intent="MEDIA_PLAY",
+                    tier="EDGE",
+                    confidence=0.98,
+                    params={"query": raw_target}
+                )
+
+        vol_match = self.volume_pattern.search(clean_text)
+        if vol_match:
+            return IntentMatch(
+                intent="SET_VOLUME",
+                tier="EDGE",
+                confidence=1.0,
+                params={"level": int(vol_match.group(1))}
             )
 
         # 2. Emergency Stop (Highest Priority for hardware safety)

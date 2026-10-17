@@ -6,6 +6,9 @@ dynamic algorithmic radio generation, and phonetic translation for stylized arti
 
 import os
 import re
+import shutil
+import subprocess
+import time
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Tuple
 
@@ -15,6 +18,15 @@ try:
     HAS_SPOTIPY = True
 except ImportError:
     HAS_SPOTIPY = False
+
+
+def _get_mpris_env() -> Dict[str, str]:
+    """Ensures DBUS_SESSION_BUS_ADDRESS is populated so playerctl can communicate with desktop apps."""
+    env = os.environ.copy()
+    if "DBUS_SESSION_BUS_ADDRESS" not in env:
+        uid = os.getuid() if hasattr(os, "getuid") else 1000
+        env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path=/run/user/{uid}/bus"
+    return env
 
 
 # Phonetic mapping dictionary for stylized leetspeak and non-standard artist names
@@ -87,7 +99,8 @@ class SpotifyService:
     """
     Manages Spotify playback, device routing to raspotify/librespot,
     algorithmic radio generation, and artist/track queries.
-    Operates in Mock Mode if Spotify credentials or spotipy are unavailable.
+    Supports native Linux MPRIS (playerctl) for direct desktop app control,
+    Spotify Web API for networked devices, or Mock Mode if offline.
     """
 
     def __init__(
@@ -95,9 +108,11 @@ class SpotifyService:
         client_id: Optional[str] = None,
         client_secret: Optional[str] = None,
         redirect_uri: Optional[str] = None,
-        target_device_name: str = "raspotify"
+        target_device_name: str = "raspotify",
+        use_mpris: bool = True
     ):
         self.target_device_name = target_device_name
+        self.use_mpris = use_mpris
         self.is_authenticated = False
         self.sp: Optional[Any] = None
         self.device_id: Optional[str] = None
@@ -108,6 +123,12 @@ class SpotifyService:
         self.current_artist = "None"
         self.is_radio_mode = False
         self.volume = 70
+
+        self._mpris_available = False
+        if self.use_mpris:
+            self._mpris_available = self._check_mpris_available()
+            if self._mpris_available:
+                self._sync_mpris_state()
 
         # Try to load credentials from parameters, env, or config/secrets.yaml
         c_id = client_id or os.getenv("SPOTIPY_CLIENT_ID")
@@ -145,6 +166,70 @@ class SpotifyService:
                 self.is_authenticated = False
                 self.sp = None
 
+    def _run_mpris(self, *args) -> Optional[subprocess.CompletedProcess]:
+        """Dispatches commands directly to local Spotify desktop client via MPRIS playerctl."""
+        if not self.use_mpris or not shutil.which("playerctl"):
+            return None
+        try:
+            return subprocess.run(
+                ["playerctl", "-p", "spotify", *args],
+                env=_get_mpris_env(),
+                capture_output=True,
+                text=True,
+                timeout=3.0
+            )
+        except Exception:
+            return None
+
+    def _check_mpris_available(self) -> bool:
+        """Probes whether Spotify desktop app is active and responsive to MPRIS playerctl."""
+        if not self.use_mpris or not shutil.which("playerctl"):
+            return False
+        try:
+            res = subprocess.run(
+                ["playerctl", "-p", "spotify", "status"],
+                env=_get_mpris_env(),
+                capture_output=True,
+                text=True,
+                timeout=0.4
+            )
+            return res.returncode == 0
+        except Exception:
+            return False
+
+    def _is_mpris_available(self) -> bool:
+        """Returns cached MPRIS availability status (sub-microsecond lookup)."""
+        return getattr(self, "_mpris_available", False)
+
+    def _sync_mpris_state(self):
+        """Syncs active playback, artist, track, and volume from Spotify desktop app."""
+        try:
+            res_st = self._run_mpris("status")
+            if res_st and res_st.returncode == 0:
+                st = res_st.stdout.strip().lower()
+                if "playing" in st:
+                    self.status = "PLAYING"
+                elif "paused" in st:
+                    self.status = "PAUSED"
+                else:
+                    self.status = "STOPPED"
+
+            res_meta = self._run_mpris("metadata", "--format", "{{artist}};;{{title}}")
+            if res_meta and res_meta.returncode == 0 and ";;" in res_meta.stdout:
+                parts = res_meta.stdout.strip().split(";;", 1)
+                self.current_artist = parts[0] or "Unknown"
+                self.current_track = parts[1] or "Unknown"
+
+            res_vol = self._run_mpris("volume")
+            if res_vol and res_vol.returncode == 0 and res_vol.stdout.strip():
+                try:
+                    vol_float = float(res_vol.stdout.strip())
+                    self.volume = max(0, min(100, int(round(vol_float * 100))))
+                except ValueError:
+                    pass
+        except Exception:
+            pass
+
     def _find_target_device(self) -> Optional[str]:
         """Locates active or raspotify device on local network."""
         if not self.is_authenticated or not self.sp:
@@ -171,8 +256,36 @@ class SpotifyService:
         """
         Main entry point for voice playback queries.
         Handles phonetic mapping, radio detection, and playback dispatch.
+        Prioritizes native Linux MPRIS desktop playerctl control, falling back to Web API or Mock.
         """
         clean_target, is_radio = parse_music_query(raw_query)
+
+        if self._is_mpris_available():
+            search_query = f"{clean_target} radio" if is_radio else clean_target
+            self._run_mpris("open", f"spotify:search:{search_query}")
+            time.sleep(0.2)
+            self._run_mpris("play")
+            self.status = "PLAYING"
+            self.is_radio_mode = is_radio
+            time.sleep(0.15)
+            self._sync_mpris_state()
+            if not self.current_track or self.current_track == "None":
+                self.current_track = f"{clean_target} Radio" if is_radio else clean_target
+                self.current_artist = clean_target
+
+            msg = (
+                f"Playing '{self.current_track}' by {self.current_artist} on Spotify."
+                if not is_radio
+                else f"Started algorithmic radio for '{self.current_artist}' on Spotify."
+            )
+            return {
+                "success": True,
+                "mode": "mpris",
+                "track": self.current_track,
+                "artist": self.current_artist,
+                "is_radio": is_radio,
+                "message": msg
+            }
 
         if is_radio:
             return self.start_radio(clean_target)
@@ -278,52 +391,83 @@ class SpotifyService:
     def pause(self) -> Dict[str, Any]:
         """Pause active playback."""
         self.status = "PAUSED"
+        if self._is_mpris_available():
+            self._run_mpris("pause")
+            msg = f"Paused playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Paused playback."
+            return {"success": True, "status": self.status, "mode": "mpris", "message": msg}
+
         if self.is_authenticated and self.sp:
             try:
                 self.sp.pause_playback(device_id=self.device_id)
             except Exception:
                 pass
         msg = f"Paused playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Paused playback."
-        return {"success": True, "status": self.status, "message": msg}
+        return {"success": True, "status": self.status, "mode": "spotify" if self.is_authenticated else "mock", "message": msg}
 
     def resume(self) -> Dict[str, Any]:
         """Resume active playback."""
         self.status = "PLAYING"
+        if self._is_mpris_available():
+            self._run_mpris("play")
+            msg = f"Resumed playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Resumed playback."
+            return {"success": True, "status": self.status, "mode": "mpris", "message": msg}
+
         if self.is_authenticated and self.sp:
             try:
                 self.sp.start_playback(device_id=self.device_id)
             except Exception:
                 pass
         msg = f"Resumed playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Resumed playback."
-        return {"success": True, "status": self.status, "message": msg}
+        return {"success": True, "status": self.status, "mode": "spotify" if self.is_authenticated else "mock", "message": msg}
 
     def stop(self) -> Dict[str, Any]:
         """Stop active playback."""
         self.status = "STOPPED"
+        if self._is_mpris_available():
+            self._run_mpris("stop")
+            return {"success": True, "status": self.status, "mode": "mpris", "message": "Spotify playback stopped."}
+
         if self.is_authenticated and self.sp:
             try:
                 self.sp.pause_playback(device_id=self.device_id)
             except Exception:
                 pass
-        return {"success": True, "status": self.status, "message": "Spotify playback stopped."}
+        return {"success": True, "status": self.status, "mode": "spotify" if self.is_authenticated else "mock", "message": "Spotify playback stopped."}
 
     def set_volume(self, level: int) -> Dict[str, Any]:
         """Adjust playback volume percentage."""
         self.volume = max(0, min(100, int(level)))
+        if self._is_mpris_available():
+            vol_normalized = round(self.volume / 100.0, 2)
+            self._run_mpris("volume", str(vol_normalized))
+            return {"success": True, "volume": self.volume, "mode": "mpris", "message": f"Volume set to {self.volume}%."}
+
         if self.is_authenticated and self.sp:
             try:
                 self.sp.volume(self.volume, device_id=self.device_id)
             except Exception:
                 pass
-        return {"success": True, "volume": self.volume, "message": f"Volume set to {self.volume}%."}
+        return {"success": True, "volume": self.volume, "mode": "spotify" if self.is_authenticated else "mock", "message": f"Volume set to {self.volume}%."}
 
     def get_status(self) -> Dict[str, Any]:
         """Retrieve playback telemetry."""
+        if self._is_mpris_available():
+            self._sync_mpris_state()
+            return {
+                "status": self.status,
+                "current_track": self.current_track,
+                "current_artist": self.current_artist,
+                "is_radio": self.is_radio_mode,
+                "volume": self.volume,
+                "is_spotify_connected": True,
+                "mode": "mpris"
+            }
         return {
             "status": self.status,
             "current_track": self.current_track,
             "current_artist": self.current_artist,
             "is_radio": self.is_radio_mode,
             "volume": self.volume,
-            "is_spotify_connected": self.is_authenticated
+            "is_spotify_connected": self.is_authenticated,
+            "mode": "spotify" if self.is_authenticated else "mock"
         }

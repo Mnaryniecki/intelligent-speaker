@@ -9,6 +9,7 @@ Validates:
 
 import pytest
 from src.services.media import MediaService
+from src.services.spotify_service import SpotifyService
 from src.services.calendar import CalendarService
 from src.services.timer import TimerService
 from src.services import SpeakerServices
@@ -99,8 +100,9 @@ def test_timer_service():
 def test_router_smart_speaker_tier1(tmp_path):
     """Ensure smart speaker queries are handled on Tier 1 Edge with sub-millisecond latency."""
     storage_file = tmp_path / "cal.json"
+    mock_spotify = SpotifyService(use_mpris=False)
     services = SpeakerServices(
-        media=MediaService(),
+        media=MediaService(spotify=mock_spotify),
         calendar=CalendarService(storage_path=storage_file),
         timer=TimerService()
     )

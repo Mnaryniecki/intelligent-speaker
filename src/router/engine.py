@@ -450,6 +450,18 @@ class HybridRouter:
             ctx.response_text = res.get("message", "Audio playback stopped.")
             ctx.execution_success = True
 
+        elif match.intent == "MEDIA_PLAY":
+            raw_q = match.params.get("query", "")
+            res = self.services.media.play(raw_q)
+            ctx.response_text = res.get("message", f"Playing {raw_q}.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "SET_VOLUME":
+            lvl = match.params.get("level", 70)
+            res = self.services.media.set_volume(lvl)
+            ctx.response_text = res.get("message", f"Volume set to {lvl}%.")
+            ctx.execution_success = res.get("success", False)
+
         elif match.intent == "GET_TIME":
             ctx.response_text = f"The time is {self.services.timer.get_current_time()}."
             ctx.execution_success = True
@@ -641,20 +653,33 @@ class HybridRouter:
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)
-                cleaned = re.sub(r"```\s*", "", cleaned)
+                cleaned = re.sub(r"```\s*", "", cleaned).strip()
 
-                # Line-by-line JSON
-                for line in cleaned.split("\n"):
-                    line = line.strip()
-                    if line.startswith("{") and line.endswith("}"):
-                        try:
-                            obj = json.loads(line)
-                            if "name" in obj:
-                                parsed_actions.append((obj["name"], obj.get("arguments", {})))
-                        except Exception:
-                            pass
+                # 2a. Try parsing the whole cleaned block as JSON object or array
+                try:
+                    whole_obj = json.loads(cleaned)
+                    if isinstance(whole_obj, dict) and "name" in whole_obj:
+                        parsed_actions.append((whole_obj["name"], whole_obj.get("arguments", {})))
+                    elif isinstance(whole_obj, list):
+                        for item in whole_obj:
+                            if isinstance(item, dict) and "name" in item:
+                                parsed_actions.append((item["name"], item.get("arguments", {})))
+                except Exception:
+                    pass
 
-                # If still empty, check JSON array
+                # 2b. Line-by-line JSON
+                if not parsed_actions:
+                    for line in cleaned.split("\n"):
+                        line = line.strip()
+                        if line.startswith("{") and line.endswith("}"):
+                            try:
+                                obj = json.loads(line)
+                                if "name" in obj:
+                                    parsed_actions.append((obj["name"], obj.get("arguments", {})))
+                            except Exception:
+                                pass
+
+                # 2c. If still empty, check JSON array
                 if not parsed_actions:
                     arr_match = re.search(r"\[\s*\{.*\}\s*\]", cleaned, re.DOTALL)
                     if arr_match:
@@ -667,7 +692,7 @@ class HybridRouter:
                         except Exception:
                             pass
 
-                # If still empty, regex match single objects
+                # 2d. If still empty, regex match single objects
                 if not parsed_actions:
                     for m in re.finditer(r"\{[^{}]*\}", cleaned):
                         try:

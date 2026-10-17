@@ -474,10 +474,10 @@ async function startRecording() {
     systemState = 'listening';
 
     micBtn.classList.add('listening');
-    systemStateLabel.textContent = 'LISTENING... (Click mic to send)';
-    responseText.textContent = "Listening to your voice... Speak now, then click the mic button (or pause) to send.";
+    systemStateLabel.textContent = 'LISTENING... (Click mic to finish & send)';
+    responseText.textContent = "Listening... Speak naturally, then click the mic button again when finished.";
 
-    // Voice Activity Detection (VAD) via Web Audio API
+    // Voice Activity Detection (VAD) via Web Audio API (Optional Auto-Send)
     let speechDetected = false;
     let silenceStartTime = null;
     let vadAudioCtx = null;
@@ -507,19 +507,22 @@ async function startRecording() {
         for (let i = 0; i < vadData.length; i++) sum += vadData[i];
         const micLevel = sum / (vadData.length * 255.0);
 
+        const autoSilenceCheckbox = document.getElementById('auto-silence-checkbox');
+        const autoSilenceActive = autoSilenceCheckbox ? autoSilenceCheckbox.checked : false;
+
         if (micLevel > 0.03) {
           // User is actively speaking
           speechDetected = true;
           silenceStartTime = null;
-          systemStateLabel.textContent = 'LISTENING... (Voice detected)';
+          systemStateLabel.textContent = 'LISTENING... (Voice detected - click mic to send)';
         } else {
-          // Silence or pause
-          if (speechDetected) {
+          // Silence or natural pause
+          if (autoSilenceActive && speechDetected) {
             if (silenceStartTime === null) {
               silenceStartTime = Date.now();
-            } else if (Date.now() - silenceStartTime > 1800) {
-              // 1.8s of silence after speech -> auto-stop and send
-              console.log("Natural silence detected for 1.8s after speech. Submitting.");
+            } else if (Date.now() - silenceStartTime > 3000) {
+              // 3.0s of sustained silence after speech when auto-stop is enabled
+              console.log("Natural silence detected for 3.0s after speech. Submitting.");
               clearInterval(vadInterval);
               stopRecording();
             }
@@ -530,14 +533,14 @@ async function startRecording() {
       console.warn("VAD analyser warning:", vadErr);
     }
 
-    // Generous safety ceiling (35s) so speech is never cut off prematurely
+    // Safety ceiling (60s) so speech is never cut off prematurely
     clearTimeout(autoStopRecordingTimer);
     autoStopRecordingTimer = setTimeout(() => {
       if (isRecording) {
-        console.log("Max recording duration reached (35s).");
+        console.log("Max recording duration reached (60s). Submitting.");
         stopRecording();
       }
-    }, 35000);
+    }, 60000);
 
   } catch (err) {
     console.error("Microphone access error:", err);

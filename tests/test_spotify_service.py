@@ -53,8 +53,11 @@ def test_parse_music_query():
     assert is_radio4 is False
 
 
+from unittest.mock import patch, MagicMock
+import subprocess
+
 def test_spotify_service_mock_playback():
-    sp_service = SpotifyService()
+    sp_service = SpotifyService(use_mpris=False)
     assert sp_service.status == "STOPPED"
 
     # Test direct playback with phonetic normalization
@@ -90,7 +93,8 @@ def test_spotify_service_mock_playback():
 
 
 def test_media_service_spotify_integration():
-    media = MediaService(initial_volume=65)
+    mock_spotify = SpotifyService(use_mpris=False)
+    media = MediaService(initial_volume=65, spotify=mock_spotify)
     assert media.volume == 65
 
     # Play stylized artist radio through MediaService
@@ -103,3 +107,61 @@ def test_media_service_spotify_integration():
     # Pause through MediaService
     media.pause()
     assert media.status == "PAUSED"
+
+
+def test_spotify_service_mpris_dispatch():
+    """Validates MPRIS playerctl command generation and metadata synchronization."""
+    with patch("shutil.which", return_value="/usr/bin/playerctl"), \
+         patch("subprocess.run") as mock_subproc:
+
+        # Configure mock responses for status, metadata, and volume
+        def mock_run(cmd, **kwargs):
+            res = MagicMock()
+            res.returncode = 0
+            if "status" in cmd:
+                res.stdout = "Playing\n"
+            elif "metadata" in cmd:
+                res.stdout = "Daft Punk;;Get Lucky\n"
+            elif "volume" in cmd and len(cmd) == 4:
+                res.stdout = "0.75\n"
+            else:
+                res.stdout = ""
+            return res
+
+        mock_subproc.side_effect = mock_run
+
+        sp = SpotifyService(use_mpris=True)
+        assert sp._is_mpris_available() is True
+
+        # Test play via MPRIS
+        res_play = sp.play("play 6arelyhuman radio")
+        assert res_play["success"] is True
+        assert res_play["mode"] == "mpris"
+        assert res_play["is_radio"] is True
+        assert res_play["artist"] == "Daft Punk"
+        assert res_play["track"] == "Get Lucky"
+
+        # Test pause
+        res_pause = sp.pause()
+        assert res_pause["success"] is True
+        assert res_pause["mode"] == "mpris"
+        assert res_pause["status"] == "PAUSED"
+
+        # Test resume
+        res_resume = sp.resume()
+        assert res_resume["success"] is True
+        assert res_resume["mode"] == "mpris"
+        assert res_resume["status"] == "PLAYING"
+
+        # Test volume
+        res_vol = sp.set_volume(80)
+        assert res_vol["success"] is True
+        assert res_vol["mode"] == "mpris"
+        assert res_vol["volume"] == 80
+
+        # Test stop
+        res_stop = sp.stop()
+        assert res_stop["success"] is True
+        assert res_stop["mode"] == "mpris"
+        assert res_stop["status"] == "STOPPED"
+

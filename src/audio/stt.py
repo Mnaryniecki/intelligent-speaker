@@ -49,6 +49,9 @@ class WhisperTranscriber:
             device = "cpu"
             compute_type = "int8"
 
+        self.default_language = audio_cfg.get("whisper_language", "en") if 'audio_cfg' in locals() else "en"
+        self.default_beam_size = int(audio_cfg.get("whisper_beam_size", 5)) if 'audio_cfg' in locals() else 5
+
         self.model_size = model_size
         self.device = device or "cpu"
         self.compute_type = compute_type or "int8"
@@ -72,17 +75,24 @@ class WhisperTranscriber:
     def transcribe(
         self,
         audio_input: Union[str, Path, bytes, BinaryIO],
-        language: Optional[str] = "en",
+        language: Optional[str] = None,
         initial_prompt: Optional[str] = (
-            "J.A.R.V.I.S., test, ping, play music, pause, resume, stop, "
-            "set timer, check calendar, status, diagnostics, move servo, 6arelyhuman, d3r, kets4eki"
-        )
+            "Jarvis, Spotify, music, song, artist, playlist, track, play, pause, resume, stop, "
+            "volume, robot, arm, degrees, servo, Cartesian, coordinates, move, centimeters, drive, "
+            "timer, calendar, diagnostics, status, test, 6arelyhuman, d3r, kets4eki."
+        ),
+        beam_size: Optional[int] = None,
+        vad_filter: bool = False
     ) -> str:
         """
         Transcribes audio from a file path or raw bytes to text.
         Supports WebM, WAV, OGG, MP3 containers through PyAV.
+        Uses beam_size=5 and disables vad_filter clipping to guarantee accurate transcription.
         """
         tmp_file_path = None
+        target_lang = language or getattr(self, "default_language", "en")
+        target_beam = beam_size or getattr(self, "default_beam_size", 5)
+
         try:
             if isinstance(audio_input, (bytes, bytearray)):
                 # Write in-memory bytes to temporary file for PyAV stream parsing
@@ -102,11 +112,12 @@ class WhisperTranscriber:
 
             segments, info = self.model.transcribe(
                 input_source,
-                language=language,
-                beam_size=1,
+                language=target_lang,
+                beam_size=target_beam,
                 initial_prompt=initial_prompt,
-                vad_filter=True,
-                vad_parameters=dict(min_silence_duration_ms=400)
+                vad_filter=vad_filter,
+                temperature=0.0,
+                condition_on_previous_text=False
             )
 
             transcription = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
@@ -120,11 +131,12 @@ class WhisperTranscriber:
                     cpu_model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
                     segments, info = cpu_model.transcribe(
                         input_source,
-                        language=language,
-                        beam_size=1,
+                        language=target_lang,
+                        beam_size=target_beam,
                         initial_prompt=initial_prompt,
-                        vad_filter=True,
-                        vad_parameters=dict(min_silence_duration_ms=400)
+                        vad_filter=vad_filter,
+                        temperature=0.0,
+                        condition_on_previous_text=False
                     )
                     transcription = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
                     return transcription.strip()
