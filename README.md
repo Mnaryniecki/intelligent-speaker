@@ -19,8 +19,8 @@
 
 | Domain / Subsystem | Weight | Progress | Status | Real-World Implementation State |
 | :--- | :---: | :--- | :---: | :--- |
-| **OVERALL PROJECT & THESIS PROGRESS** | **100%** | `██████████████░░░░░░░░░░░░░░░░` **35%** | 🟡 Realistic | Software core complete; awaiting physical hardware build, bench tests, and thesis drafting |
-| **A. Software Architecture & 3-Tier Router** | 20% | `██████████████████████████████` **100%** | ✅ Complete | Edge/LAN/Cloud router, FastMCP, 3D Web HUD, 49 passing unit tests |
+| **OVERALL PROJECT & THESIS PROGRESS** | **100%** | `██████████░░░░░░░░░░░░░░░░░░░░` **25%** | 🟡 Realistic | Software simulated core implemented; hardware integration, physical assembly, and thesis pending |
+| **A. Software Architecture & Hybrid Router** | 20% | `████████████████████████░░░░░░` **75%** | 🟡 In Progress | Router, FastMCP, Web HUD implemented; end-to-end integration pending final physical hardware |
 | **B. Physical Audio Pipeline (Mic + Speaker Driver)** | 15% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | RPi 5 has no onboard DAC/ADC; component selection (I2S vs USB), wiring, ALSA tuning |
 | **C. Robot Hardware, ESP32 Firmware & Serial Link** | 20% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | No physical robot; FreeRTOS firmware, UART/USB-CDC configuration, power regulation |
 | **D. Acoustic Enclosure & 3D Printing** | 10% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | CAD modeling of sealed speaker back-box & mic isolation baffle, 3D printing, assembly |
@@ -347,3 +347,31 @@ Run the entire automated test suite:
 .venv/bin/pytest tests/ -v
 ```
 All 49 unit and integration tests execute headlessly without requiring external hardware or physical microphones.
+
+---
+
+## 📋 Hardware Parts TODO List
+
+*Checklist of required component roles to be selected, procured, and integrated:*
+
+### Audio Subsystem
+- [ ] Bare speaker driver (transducer)
+- [ ] Audio amplifier / DAC driver module
+- [ ] Microphone module / transducer
+
+### Robot Platform
+- [ ] Mechanical robot chassis / bracket frame
+- [ ] Actuators (motors or servos)
+- [ ] Motor / actuator driver board
+
+### Power & Interconnect
+- [ ] Power supply / battery pack
+- [ ] Voltage regulator / DC-DC step-down converter
+- [ ] Physical wiring & serial interconnect cable (RPi 5 ↔ ESP32-C3)
+
+### Housing & Acoustics
+- [ ] 3D printing filament for enclosure
+- [ ] Acoustic damping material
+- [ ] Vibration isolation gaskets / grommets
+- [ ] Mechanical fasteners & threaded brass inserts
+
