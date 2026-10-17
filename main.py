@@ -46,7 +46,7 @@ def main():
     parser.add_argument("--gui", action="store_true", help="Launch native 2D desktop Tkinter visualization window")
     parser.add_argument("--web", action="store_true", help="Launch J.A.R.V.I.S. Web Dashboard on http://localhost:8000")
     parser.add_argument("--port", type=int, default=8000, help="Port for Web Dashboard (default: 8000)")
-    parser.add_argument("--speak", action="store_true", help="Speak assistant responses out loud using Qwen3-TTS neural voice")
+    parser.add_argument("--speak", action="store_true", help="Speak assistant responses out loud using neural voice (Piper / Qwen)")
     args = parser.parse_args()
 
     # Launch Web Dashboard if flag is passed
@@ -100,9 +100,9 @@ def main():
 
             if args.speak and ctx.response_text:
                 try:
-                    from src.audio.tts import get_qwen_tts
-                    tts = get_qwen_tts()
-                    print("🔊 Synthesizing speech with Qwen3-TTS...")
+                    from src.audio.tts import get_tts_engine
+                    tts = get_tts_engine()
+                    print(f"🔊 Synthesizing speech with {getattr(tts, 'model_name', 'TTS')}...")
                     samples, sr = tts.synthesize(ctx.response_text)
                     tts.play(samples, sr, blocking=False)
                 except Exception as tts_err:

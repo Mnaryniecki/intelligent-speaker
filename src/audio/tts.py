@@ -355,6 +355,19 @@ class PiperTTS:
             self.voice.synthesize_wav(clean, wav_file)
         return buf.getvalue()
 
+    def play(self, samples: np.ndarray, sample_rate: Optional[int] = None, blocking: bool = False):
+        """Plays synthesized speech waveform out through the speaker device."""
+        if len(samples) == 0:
+            return
+        sr = sample_rate or self.sample_rate
+        try:
+            import sounddevice as sd
+            sd.play(samples, samplerate=sr)
+            if blocking:
+                sd.wait()
+        except Exception as e:
+            logger.warning(f"Failed to play via sounddevice: {e}")
+
 
 # Global Singleton Instances
 _piper_instance: Optional[PiperTTS] = None
