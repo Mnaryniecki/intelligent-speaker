@@ -4,12 +4,14 @@ Exposes REST APIs for browser interaction, query processing, telemetry streams,
 and serves the futuristic J.A.R.V.I.S. dual-layer 3D point-cloud orb dashboard.
 """
 
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Dict, Any, Optional
 from fastapi import FastAPI, HTTPException, UploadFile, File, Query
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, Response
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from ..router.engine import HybridRouter
@@ -21,6 +23,15 @@ app = FastAPI(
     title="Autonomous Intelligent Speaker - Web Companion",
     description="Multi-modal browser interface for HRI, 3-tier routing benchmarks, and Spotify playback.",
     version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-TTS-Latency-Ms", "X-TTS-Audio-Duration-S", "X-TTS-Model"],
 )
 
 # Shared Router instance
@@ -125,12 +136,20 @@ def generate_speech_endpoint(
     if not clean_text:
         raise HTTPException(status_code=400, detail="Text cannot be empty.")
 
+    t0 = time.perf_counter()
     tts = get_qwen_tts()
     wav_bytes = tts.synthesize_to_wav_bytes(clean_text, speaker=speaker)
+    tts_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     if not wav_bytes:
         raise HTTPException(status_code=500, detail="TTS synthesis produced empty audio.")
 
-    return Response(content=wav_bytes, media_type="audio/wav")
+    audio_duration_s = round(len(wav_bytes) / (24000 * 2), 2)
+    headers = {
+        "X-TTS-Latency-Ms": str(tts_latency_ms),
+        "X-TTS-Audio-Duration-S": str(audio_duration_s),
+        "X-TTS-Model": getattr(tts, "model_name", "qwen3-tts")
+    }
+    return Response(content=wav_bytes, media_type="audio/wav", headers=headers)
 
 
 @app.post("/api/transcribe")

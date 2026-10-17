@@ -295,7 +295,7 @@ function speakResponse(text) {
 
 let currentTtsAudio = null;
 
-function playAssistantVoice(text, audioUrl) {
+async function playAssistantVoice(text, audioUrl) {
   if (!text) return;
 
   // 1. If backend Qwen-TTS audio_url is provided, stream neural audio
@@ -309,16 +309,36 @@ function playAssistantVoice(text, audioUrl) {
     }
 
     try {
-      const audio = new Audio();
-      audio.crossOrigin = 'anonymous';
-      audio.src = audioUrl;
-      currentTtsAudio = audio;
-
-      // Crucial: Set state to processing while loading/generating audio
-      // Do NOT set isSpeaking = true yet!
+      // Set state to processing while loading/generating audio
       isSpeaking = false;
       systemState = 'processing';
       systemStateLabel.textContent = 'SYNTHESIZING NEURAL VOICE...';
+
+      const fetchStart = performance.now();
+      const resp = await fetch(audioUrl);
+      if (!resp.ok) {
+        throw new Error(`TTS HTTP error ${resp.status}`);
+      }
+
+      const clientElapsedMs = Math.round(performance.now() - fetchStart);
+      const serverTtsMs = resp.headers.get('X-TTS-Latency-Ms');
+      const finalTtsMs = serverTtsMs ? parseFloat(serverTtsMs) : clientElapsedMs;
+      const ttsSeconds = (finalTtsMs / 1000).toFixed(2);
+
+      // Update HUD benchmark display with real generation time
+      const latTtsEl = document.getElementById('lat-tts');
+      if (latTtsEl) {
+        latTtsEl.textContent = `${finalTtsMs.toFixed(1)} ms (${ttsSeconds}s)`;
+        latTtsEl.style.color = '#00ff88';
+      }
+
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+
+      const audio = new Audio();
+      audio.crossOrigin = 'anonymous';
+      audio.src = blobUrl;
+      currentTtsAudio = audio;
 
       // Attach audio analyzer for physical amplitude reactivity
       ensureTtsAudioContext(audio);
@@ -327,7 +347,7 @@ function playAssistantVoice(text, audioUrl) {
       audio.addEventListener('playing', () => {
         isSpeaking = true;
         systemState = 'speaking';
-        systemStateLabel.textContent = 'J.A.R.V.I.S. SPEAKING (Qwen3-TTS)...';
+        systemStateLabel.textContent = `J.A.R.V.I.S. SPEAKING (TTS ${ttsSeconds}s)...`;
       });
 
       audio.addEventListener('timeupdate', () => {
@@ -371,6 +391,11 @@ function playAssistantVoice(text, audioUrl) {
   }
 
   // 2. Fallback to client browser SpeechSynthesis
+  const latTtsEl = document.getElementById('lat-tts');
+  if (latTtsEl) {
+    latTtsEl.textContent = '0.0 ms (Browser Native)';
+    latTtsEl.style.color = '#38bdf8';
+  }
   speakResponse(text);
 }
 
@@ -623,6 +648,11 @@ function handleQueryResult(data) {
   document.getElementById('lat-total').textContent = `${data.total_latency_ms} ms`;
   document.getElementById('lat-routing').textContent = `${data.routing_latency_ms} ms`;
   document.getElementById('lat-inference').textContent = `${data.inference_latency_ms} ms`;
+  const latTts = document.getElementById('lat-tts');
+  if (latTts) {
+    latTts.textContent = 'SYNTHESIZING...';
+    latTts.style.color = '#ffb300';
+  }
 
   // Color code tier badge
   if (tier === 'EDGE') {

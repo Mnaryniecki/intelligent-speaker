@@ -129,4 +129,5 @@ def test_get_tts_endpoint(client, monkeypatch):
     response = client.get("/api/tts?text=All+systems+operational")
     assert response.status_code == 200
     assert response.headers["content-type"] == "audio/wav"
+    assert "x-tts-latency-ms" in response.headers
     assert response.content.startswith(b"RIFF")
