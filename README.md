@@ -187,27 +187,50 @@ engineering_project/
 
 ---
 
-## 📅 Thesis Milestone Status
+## 📅 High-Velocity Thesis Milestone Tracker
 
-- [x] **Phase 1: Software Architecture & Decoupled Hardware Foundation** (Complete)
-  - Unified `QueryContext` telemetry envelope.
-  - Abstract hardware drivers and mock simulation parity.
-- [x] **Phase 2: Edge Audio & Neural Voice Pipeline** (Complete)
-  - `faster-whisper` int8 local speech-to-text.
-  - `Piper ONNX` ultra-fast edge voice synthesis with progressive bit-compression.
-  - Dynamic Web Audio VAD with natural silence detection.
-- [x] **Phase 3: 3-Tier Hybrid Query Arbitration** (Complete)
-  - Deterministic Edge routing (<0.1ms).
-  - LAN GPU offloading (Ollama / Qwen2.5-Coder).
-  - Cloud fallback connector.
-- [x] **Phase 4: Web Companion HUD & Actuation Dashboard** (Complete)
-  - Three.js WebGL dual-layer point-cloud orb.
-  - Interactive audio compression slider with real-time payload tracking.
-  - Native MPRIS Spotify integration.
-- [ ] **Phase 5: Empirical Benchmarking & Chapter Drafting** (In Progress)
-  - Automated 50-query dataset benchmark execution across all 3 tiers.
-  - Generating publication-ready thesis latency and resource charts (`benchmarks/plot_results.py`).
-  - Drafting thesis chapters in `/home/melgvor/Projects/engineering_thesis`.
+### 🚀 Phase 1: Software Architecture & Decoupled Hardware Foundation (Days 1–5)
+- [x] **Project Scaffolding:** Modular Python architecture with virtualenv, dependencies, and configuration management.
+- [x] **Hardware Abstraction Layer:** Complete decoupling of physical hardware from software logic:
+  - [x] [`src/robot/base.py`](file:///home/melgvor/Projects/engineering_project/src/robot/base.py): Abstract `BaseRobot` interface and kinematics contract.
+  - [x] [`src/robot/mock_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/mock_robot.py): Hardware-free simulator with forward/inverse kinematics for 3-DOF Arm and 2WD Mobile platform.
+  - [x] [`src/robot/serial_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/serial_robot.py): ESP32-C3 FreeRTOS serial UART bridge and telemetry parser.
+- [x] **Unified Telemetry Envelope:** Standardized `QueryContext` tracking microsecond timing breakdowns across STT, routing, inference, and TTS.
+
+### 🧠 Phase 2: Edge Audio & Neural Voice Processing Pipeline (Days 6–12)
+- [x] **Edge Speech-to-Text (STT):** Local `faster-whisper` (`base.en` with int8 quantization) supporting in-memory audio chunk streaming.
+- [x] **Dynamic Web Audio VAD:** Cross-browser voice activity detection with real-time audio level monitoring and natural pause detection.
+- [x] **Ultra-Fast Edge Neural TTS:** Integrated `Piper ONNX` (<80ms edge latency) with British Alan (`en_GB-alan-low`) & Ryan medium models.
+- [x] **Studio Audio Compression & Presence EQ:** Dynamic range compressor, 80 Hz rumble filter, and 3.8 kHz presence boost.
+- [x] **Progressive Bit-Compression Slider (10% to 100%):** Continuous bit-depth quantization (16-bit to 5-bit), dynamic vocal saturation, and generation speed/pacing modulation with zero muffled bandwidth cutoff.
+- [x] **Headless Audio Test Suite:** Comprehensive unit tests (`tests/test_stt.py`, `tests/test_tts.py`) verifying transcription and synthesis without external hardware.
+
+### 🔀 Phase 3: The 3-Tier Hybrid Adaptive Query Router (Days 13–20)
+- [x] **Tier 1 (Edge Node):** Deterministic intent extraction for instant actuator and diagnostic commands (<0.1 ms latency).
+- [x] **Tier 2 (LAN PC / Ollama):** Offload conversational queries and reasoning to LAN GPU (`qwen2.5-coder:14b` / `llama3.2`) over HTTP.
+- [x] **Tier 3 (Cloud Fallback):** Remote API connector for complex open-domain world knowledge.
+- [x] **Graceful Fallback Logic:** Dynamic routing failover if LAN is unreachable, with audible status notification and zero pipeline freeze.
+- [x] **FastMCP Tool Integration:** Model Context Protocol tool server exposing robot kinematics, Spotify, calendar, and timer services.
+
+### 🌐 Phase 4: Web Companion Dashboard & Actuation HUD (Days 21–25)
+- [x] **Dual-Layer Three.js Hologram:** Outer point-cloud sphere rippling exclusively to outgoing speech FFT; inner core rotating with cognitive state speeds.
+- [x] **Real-Time 3-Tier Latency Benchmark Card:** Live metrics displaying Decision Latency, Execution Latency, TTS Synthesis Latency, and Audio Payload size.
+- [x] **Interactive Robot Telemetry & Kinematics Display:** Live joint angles (J0–J3), battery percentage, motor current, and Cartesian coordinates.
+- [x] **Native MPRIS Spotify Player:** Track titles, artists, playback toggle, and dynamic volume controls integrated via Linux D-Bus.
+- [x] **Anti-Cache Production Middleware:** HTTP headers ensuring instant browser UI synchronicity without stale caching.
+
+### 📊 Phase 5: Automated Benchmarking Suite & Thesis Writing (Days 26+)
+- [x] **50-Query Evaluation Dataset:** Standardized prompt distribution covering deterministic actuation, diagnostics, reasoning, and world queries (`benchmarks/test_dataset.json`).
+- [x] **Automated Benchmark Runner:** Headless evaluation harness profiling TTFT, decision time, and total latency across all tiers (`benchmarks/run_benchmarks.py`).
+- [x] **Thesis Figure Generator:** Automated plotting script producing publication-ready vector charts and latency boxplots (`benchmarks/plot_results.py`).
+- [ ] **Empirical Data Collection on Target Hardware:** Run full 50-query benchmark pass directly on Raspberry Pi 5 to record thermal and CPU/RAM profiles.
+- [ ] **Manuscript Drafting (in `/home/melgvor/Projects/engineering_thesis`):**
+  - [ ] Chapter 1: Introduction, Scope & APD Thesis Objectives
+  - [ ] Chapter 2: State of the Art & Edge AI Literature (Whisper, VITS/Piper, FreeRTOS HRI)
+  - [ ] Chapter 3: 3-Tier System Architecture & Routing Topology
+  - [ ] Chapter 4: Hardware & Software Implementation (RPi 5, ESP32-C3, Web Companion)
+  - [ ] Chapter 5: Empirical Benchmarks, Latency Profiles & Resource Footprint
+  - [ ] Chapter 6: Conclusions, Limitations & Future Work
 
 ---
 
