@@ -35,6 +35,77 @@
 
 ---
 
+## 🔬 Hardware Research & Component Bill of Materials (BOM)
+
+> [!NOTE]
+> **Ground-Up Hardware Design Principle:**  
+> To fulfill the academic and practical requirements of an Electronic and Computer Engineering thesis, the physical node is constructed from **discrete embedded components and raw transducers** rather than pre-assembled consumer peripherals (no packaged USB sound cards or Bluetooth speakers).  
+> **Fixed Anchor Platforms:**  
+> - **Primary Edge Processor:** Raspberry Pi 5 (8GB) — Broadcom BCM2712, RP1 I/O Controller (No onboard analog DAC/ADC, no 3.5mm jack).  
+> - **Real-Time Actuator Coprocessor:** ESP32-C3 SuperMini — RISC-V 160MHz, native USB-CDC, 12-bit ADC, LEDC hardware PWM.  
+> All other physical components below are currently undergoing architectural trade-off research for later procurement.
+
+### 1. Acoustic Output: Bare Speaker Drivers (Raw Transducers)
+*The system uses an unboxed bare dynamic transducer mounted directly into a custom 3D-printed acoustic enclosure.*
+
+| Component Candidate | Specs (Impedance / Power / Size) | Resonant Freq ($F_s$) & Bandwidth | Acoustic & Enclosure Trade-offs | Evaluation Status |
+| :--- | :--- | :--- | :--- | :---: |
+| **Candidate A: 40mm Full-Range Dynamic Cone** *(e.g. PUI Audio / Visaton / generic)* | 4Ω, 3W RMS (5W Peak), $\varnothing 40\text{ mm}$, Depth $\sim 20\text{ mm}$ | $F_s \approx 280\text{ Hz}$, $250\text{ Hz} - 10\text{ kHz}$, Sensitivity $\sim 84\text{ dB/W/m}$ | **Optimal for speech synthesis.** Very compact footprint; requires a sealed back-box cavity of $V_b \approx 70\text{--}90\text{ cm}^3$ to prevent acoustic dipole short-circuit. | 🟡 Candidate |
+| **Candidate B: 50mm Full-Range Dynamic Cone** | 4Ω, 5W RMS, $\varnothing 50\text{ mm}$, Depth $\sim 25\text{ mm}$ | $F_s \approx 180\text{ Hz}$, $150\text{ Hz} - 12\text{ kHz}$, Sensitivity $\sim 86\text{ dB/W/m}$ | Deeper vocal resonance and warmer timbre (Jarvis/Piper TTS); requires a larger enclosure ($V_b \ge 120\text{ cm}^3$) and higher driver current. | 🟡 Candidate |
+| **Candidate C: 28mm Miniature Mylar Driver** | 8Ω, 2W, $\varnothing 28\text{ mm}$, Depth $\sim 11\text{ mm}$ | $F_s \approx 450\text{ Hz}$, $400\text{ Hz} - 8\text{ kHz}$, Sensitivity $\sim 80\text{ dB/W/m}$ | Ultra-compact and low power; vocal reproduction is thin and lacks lower-mid clarity. | 🟡 Candidate |
+| **Candidate D: Surface Exciter Transducer** *(e.g. Dayton Audio DAEX25)* | 4Ω, 5W, $\varnothing 25\text{ mm}$ voice coil | Depends entirely on substrate stiffness | Bonds directly to the 3D-printed enclosure wall, turning the shell itself into the acoustic radiator. Eliminates speaker grille cutout, but high risk of direct vibration transfer to microphone. | 🟡 Candidate |
+
+### 2. Audio Amplifier & DAC Stages (RPi 5 Driving Stage)
+*Since the RPi 5 lacks an analog DAC/headphone jack, digital audio must be converted and amplified.*
+
+| Topology / IC Candidate | Architecture & Interface | Power & Efficiency | Pros & Cons | Evaluation Status |
+| :--- | :--- | :--- | :--- | :---: |
+| **1. MAX98357A (Integrated I2S DAC + Amp)** | Mono Class-D, Direct I2S Digital Input (BCLK, LRCLK, DIN) | Up to 3.2W into 4Ω @ 5V, >92% efficiency | **Direct digital-to-speaker path.** Zero analog audio traces on PCB/wiring; hardware pin-selectable gain (3dB to 15dB); directly driven by Pi 5 RP1 I2S bus. | 🟡 Candidate |
+| **2. PCM5102A + PAM8302A / PAM8403** | Discrete 32-bit I2S Stereo DAC $\rightarrow$ Analog Line-Out $\rightarrow$ Class-D Mono/Stereo Amp | 2.5W–3W into 4Ω @ 5V | Clean DAC specifications; allows manual analog volume potentiometer insertion; higher component count and sensitive to EMI on analog interconnects. | 🟡 Candidate |
+| **3. Discrete Transistor / Op-Amp Stage (Class-AB)** | DAC $\rightarrow$ BJT/MOSFET push-pull stage | 1W–2W, ~50–60% efficiency | Maximum pedagogical/discrete electronics depth for thesis, but high heat dissipation inside small 3D-printed enclosure and requires dual supply rails. | 🟡 Candidate |
+
+### 3. Acoustic Input: Bare Microphone Transducers (Audio Capture)
+
+| Transducer Candidate | Technology & Interface | Sensitivity & SNR | Acoustic Integration & Wiring | Evaluation Status |
+| :--- | :--- | :--- | :--- | :---: |
+| **1. INMP441 MEMS Breakout** | Bottom-port digital MEMS with on-chip 24-bit I2S ADC | $-26\text{ dBFS}$, $\text{SNR} = 61\text{ dBA}$, flat $60\text{ Hz} - 15\text{ kHz}$ | **Direct I2S bus sharing.** Shares BCLK (GPIO 18) and LRCLK (GPIO 19) with MAX98357A; Data out connects to RPi 5 GPIO 20 (DIN). Requires silicone isolation boot over acoustic port. | 🟡 Candidate |
+| **2. SPH0645LM4H / ICS-43434 MEMS** | Top-port digital MEMS, precision I2S output | $-26\text{ dBFS}$, $\text{SNR} = 65\text{ dBA}$, high RF immunity | Top-port allows simpler mounting on top faceplate; native 3.3V logic; high dynamic range for room-level voice detection. | 🟡 Candidate |
+| **3. Electret Capsule (C9767) + MAX9814 Preamp** | Analog electret capsule with Automatic Gain Control (AGC) $\rightarrow$ External ADC (ADS1115 / ESP32) | Variable gain (40dB / 50dB / 60dB) | Hardware AGC evens out quiet/loud voices, but analog wiring between mic and ADC is susceptible to PWM motor noise and Pi 5 switching supply ripple. | 🟡 Candidate |
+
+### 4. Robot Mechanism & Actuator Options (ESP32-C3 Controlled)
+
+| Mechanism Architecture | Physical Components & Motors | Motor / Servo Driver IC | Degrees of Freedom & Kinematics | Evaluation Status |
+| :--- | :--- | :--- | :--- | :---: |
+| **Architecture A: 2WD Differential Mobile Base** | 2x N20 micro metal gearmotors (6V, 200 RPM) or TT motors + rubber wheels + caster ball | **DRV8833** or **TB6612FNG** dual MOSFET H-bridge (1.2A/ch, low $R_{DS(on)}$) | 2-DOF planar navigation (differential drive kinematics implemented in `src/robot/mock_robot.py` and `serial_robot.py`). | 🟡 Candidate |
+| **Architecture B: 2-DOF Pan-Tilt Articulated Head** | 2x TowerPro SG90 (nylon) or MG90S (metal gear) micro servos + pan-tilt bracket | Direct ESP32-C3 LEDC hardware PWM (50Hz timer, 14-bit resolution) | Azimuth ($\pm 90^\circ$) and Elevation ($-30^\circ$ to $+60^\circ$) tracking. Animates robot gaze toward user during speech synthesis. | 🟡 Candidate |
+| **Architecture C: 3-DOF Planar Articulated Arm** | 3x SG90/MG90S servos + laser-cut/3D-printed 2-link arm + end-effector clamp | Direct ESP32-C3 PWM or PCA9685 I2C 16-channel servo driver | Inverse Kinematics ($x, y$ Cartesian positioning) matching `arm_robot.yaml` workspace profile. | 🟡 Candidate |
+
+### 5. Interconnect & Serial Communication Options (RPi 5 ↔ ESP32-C3)
+
+| Interconnect Method | Physical Wiring | Linux Endpoint / Configuration | Latency & Reliability | Evaluation Status |
+| :--- | :--- | :--- | :--- | :---: |
+| **Option 1: Direct Hardware UART (GPIO)** | 3 wires: RPi 5 GPIO 14 (TX) $\rightarrow$ ESP32 RX; RPi 5 GPIO 15 (RX) $\leftarrow$ ESP32 TX; Common GND | `/dev/serial0` (115200 baud). Requires `enable_uart=1` in `/boot/firmware/config.txt`. | Pure embedded serial connection; 3.3V logic matched; zero USB stack overhead. | 🟡 Candidate |
+| **Option 2: Native USB-CDC (Virtual COM Port)** | Standard USB-C to USB-A / USB-C data cable | `/dev/ttyACM0` or `/dev/ttyUSB0`. Auto-aliased via udev rule (`/etc/udev/rules.d/99-robot.rules`). | Powers ESP32 directly from Pi 5 5V rail; robust galvanic isolation; simplified flashing via `esptool.py`. | 🟡 Candidate |
+
+### 6. Power Distribution & Power Management Unit (PMU)
+
+| Topology Candidate | Input Source & Batteries | Voltage Regulation & Rails | Telemetry & Safety | Evaluation Status |
+| :--- | :--- | :--- | :--- | :---: |
+| **Option A: Tethered Bench Supply (Split Rail)** | 5V 5A USB-C PD (Raspberry Pi 5) + secondary 5V/6V 2A rail for motors/servos | Isolated ground tie; prevents actuator voltage sag from causing RPi 5 brownout reset | Simplest for lab benchmarking; non-mobile. | 🟡 Candidate |
+| **Option B: Mobile 2S Li-Ion Battery Pack** | 2x 18650 Li-Ion cells in series (7.4V nominal, 8.4V max) + 2S 10A BMS board | High-efficiency DC-DC step-down buck converter (e.g. MP1584EN or XL4015) stepping down to 5.1V for RPi 5 and 5.0V for actuators | 10kΩ/10kΩ resistor divider feeding ESP32-C3 ADC (GPIO 0) for real-time telemetry streaming (`Bat=X.XV (%)`). | 🟡 Candidate |
+
+### 7. Acoustic Housing Materials & Mechanical Fasteners
+
+| Category | Component / Material | Specification & Role in Acoustics |
+| :--- | :--- | :--- |
+| **Chassis Shell** | PLA or PETG (FDM 3D Printing) | Minimum wall thickness $\ge 2.4\text{ mm}$ (4 perimeters, 25% gyroid infill) to suppress cabinet wall resonance. |
+| **Acoustic Gasket** | 1.0mm EVA foam or 3D-printed TPU 95A ring | Clamped between the bare speaker driver basket and the baffle to ensure airtight seal for the back-box. |
+| **Acoustic Damping** | Polyester batting / polyfil or open-cell acoustic foam | ~1.0 gram loosely packed inside the $80\text{ cm}^3$ speaker back-box to absorb rear reflected waves. |
+| **Vibration Isolator** | Silicone O-ring or soft polyurethane boot | Mounts between the MEMS mic PCB and enclosure to mechanically decouple the mic from chassis vibrations. |
+| **Fasteners** | Brass heat-set threaded inserts (M2.5, M2) + socket cap screws | Embedded with soldering iron into 3D prints for secure mounting of RPi 5, ESP32, and speaker flange. |
+
+---
+
 ## 🔒 Academic Safeguards & Anti-Plagiarism (JSA) Policy
 
 > [!WARNING]
