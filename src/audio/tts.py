@@ -126,7 +126,18 @@ def compress_audio_transparent(
     if pct >= 98.0:
         return wav_bytes, "audio/wav", orig_size, orig_size
 
-    # Uncompressed mono 16-bit PCM bitrate is sample_rate * 16 (e.g. 352.8 kbps at 22,050 Hz)
+    # 1. Progressive audible bit compression & vocal dynamic density (continuous gradient)
+    t = (pct - 10.0) / 90.0  # 1.0 at 100%, 0.0 at 10%
+    bits = 5.0 + 11.0 * (t ** 0.85)
+    levels = 2.0 ** bits
+    x = np.clip(samples, -1.0, 1.0)
+    quantized = np.round((x + 1.0) * 0.5 * (levels - 1.0)) / (levels - 1.0) * 2.0 - 1.0
+
+    # Progressive soft saturation & vocal compression density
+    drive = 1.0 + 0.6 * (1.0 - t)
+    shaped = np.tanh(quantized * drive) / np.tanh(drive)
+
+    # 2. File size scaling: proportional bitrate
     uncompressed_kbps = (sample_rate * 16) / 1000.0
     target_kbps = max(24, min(320, int(round(uncompressed_kbps * (pct / 100.0)))))
 
@@ -141,7 +152,7 @@ def compress_audio_transparent(
             "-f", "mp3", "pipe:1"
         ]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
+        pcm = (np.clip(shaped, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
         out_mp3, _ = proc.communicate(input=pcm)
         if out_mp3 and len(out_mp3) > 100:
             return out_mp3, "audio/mpeg", orig_size, len(out_mp3)
