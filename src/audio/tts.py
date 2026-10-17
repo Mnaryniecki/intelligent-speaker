@@ -59,6 +59,50 @@ PIPER_VOICE_ALIASES: Dict[str, str] = {
 }
 
 
+def apply_audio_compression(
+    samples: np.ndarray,
+    sample_rate: int = 22050,
+    threshold_db: float = -15.0,
+    ratio: float = 2.5,
+    release_ms: float = 60.0,
+    makeup_gain_db: float = 2.0,
+) -> np.ndarray:
+    """
+    Standard dynamic range compressor:
+    Evens out speech volume, gently raises quiet syllables, and manages peaks cleanly
+    without applying any EQ coloration, bandpass filters, or distortion.
+    """
+    if samples is None or len(samples) < 32:
+        return samples
+
+    x = np.asarray(samples, dtype=np.float32)
+
+    try:
+        import scipy.signal
+
+        tau_rel = max(0.01, release_ms / 1000.0)
+        alpha_rel = np.exp(-1.0 / (sample_rate * tau_rel))
+        env = scipy.signal.lfilter([1.0 - alpha_rel], [1.0, -alpha_rel], np.abs(x))
+
+        env_db = 20.0 * np.log10(np.maximum(env, 1e-6))
+        gain_reduction_db = np.zeros_like(env_db)
+        over_mask = env_db > threshold_db
+        gain_reduction_db[over_mask] = (threshold_db - env_db[over_mask]) * (1.0 - 1.0 / ratio)
+
+        comp_gain = 10.0 ** (gain_reduction_db / 20.0)
+        x = x * comp_gain
+
+        if makeup_gain_db != 0.0:
+            x = x * (10.0 ** (makeup_gain_db / 20.0))
+
+        x = np.clip(x, -0.95, 0.95).astype(np.float32)
+
+    except Exception as comp_err:
+        logger.warning(f"Audio compression error: {comp_err}")
+
+    return x
+
+
 def apply_studio_compression_and_dsp(
     samples: np.ndarray,
     sample_rate: int = 22050,
@@ -512,11 +556,11 @@ class PiperTTS:
         self.sample_rate = 22050
         self._voice = None
 
-        # Pacing & DSP configuration
+        # Pacing & Dynamic Compression configuration
         configured_scale = length_scale if length_scale is not None else audio_cfg.get("piper_length_scale", 0.90)
         self.length_scale = float(configured_scale)
 
-        self.dsp_effect = str(dsp_effect or audio_cfg.get("dsp_effect", "radio")).lower().strip()
+        self.dsp_effect = str(dsp_effect or audio_cfg.get("dsp_effect", "")).lower().strip()
         configured_comp = enable_compression if enable_compression is not None else audio_cfg.get("enable_compression", True)
         self.enable_compression = bool(configured_comp)
 
@@ -591,9 +635,12 @@ class PiperTTS:
         samples, sr = sf.read(buf, dtype="float32")
 
         effective_comp = enable_compression if enable_compression is not None else self.enable_compression
-        effective_effect = str(effect or self.dsp_effect).lower().strip()
-        if effective_comp and effective_effect not in ("none", "off", "false", "raw") and len(samples) > 0:
-            samples = apply_audio_dsp_effects(samples, sr, effect=effective_effect)
+        effective_effect = str(effect or self.dsp_effect or "").lower().strip()
+        if effective_comp and len(samples) > 0:
+            if effective_effect in ("radio", "robot", "vintage_radio", "studio"):
+                samples = apply_audio_dsp_effects(samples, sr, effect=effective_effect)
+            elif effective_effect not in ("none", "off", "false", "raw"):
+                samples = apply_audio_compression(samples, sr)
 
         return samples, sr
 

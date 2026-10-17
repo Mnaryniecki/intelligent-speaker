@@ -25,13 +25,7 @@ audio:
   #   "models/piper/en/en_GB/cori/high/en_GB-cori-high.onnx"       (British female / Friday style)
   # Quick voice aliases supported: "ryan", "bryce", "alan", or "cori"
   piper_length_scale: 0.90 # Pacing scale: 0.88-0.92 is crisp and snappy; 1.0 is default
-  dsp_effect: "radio"     # Voice DSP style:
-                          #   "radio"         -> Modern tactical / helmet comms radio (160Hz HPF, 7.2kHz LPF, 3.2kHz presence, punchy 4.5:1 AGC compression, warm preamp)
-                          #   "robot"         -> Futuristic AI robot (clear comms bandwidth + metallic cavity comb resonance + 4:1 compression)
-                          #   "vintage_radio" -> Old 1940s AM walkie-talkie (320-3600Hz bandpass, 2.1kHz horn peak, 8:1 squashed AGC, transistor grit)
-                          #   "studio"        -> Clean modern broadcast studio (80Hz HPF, 3.8kHz presence shelf, 3.2:1 compression)
-                          #   "none"          -> Raw uncompressed TTS output
-  enable_compression: true # Set to true to activate DSP audio processing
+  enable_compression: true # Clean dynamic vocal compression (evens speech volume, no heavy FX)
   tts_model: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
   tts_speaker: "ryan"
   tts_language: "english"

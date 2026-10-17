@@ -119,7 +119,7 @@ def test_piper_voice_aliases_and_pacing():
     assert "ryan" in ryan_tts.model_name.lower()
     assert ryan_tts.length_scale == 0.90
     assert ryan_tts.enable_compression is True
-    assert ryan_tts.dsp_effect == "radio"
+    assert ryan_tts.dsp_effect == ""
 
     bryce_tts = PiperTTS(model_path="bryce")
     assert "bryce" in bryce_tts.model_name.lower()
@@ -129,6 +129,24 @@ def test_piper_voice_aliases_and_pacing():
     assert alan_tts.length_scale == 1.1
     assert alan_tts.enable_compression is False
     assert alan_tts.dsp_effect == "none"
+
+
+def test_apply_audio_compression():
+    from src.audio.tts import apply_audio_compression
+
+    # 1. Edge cases
+    assert len(apply_audio_compression(np.zeros(0, dtype=np.float32))) == 0
+
+    # 2. Normal speech signal
+    sr = 22050
+    t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+    sig = 0.5 * np.sin(2 * np.pi * 300 * t) + 0.1 * np.sin(2 * np.pi * 2000 * t)
+    comp = apply_audio_compression(sig, sample_rate=sr)
+
+    assert len(comp) == sr
+    assert comp.dtype == np.float32
+    assert np.max(np.abs(comp)) <= 0.95
+
 
 
 def test_apply_audio_dsp_effects_radio_and_robot():
