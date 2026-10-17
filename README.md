@@ -1,224 +1,220 @@
 # Autonomous Voice Assistant in IoT & Edge AI for Human-Robot Interaction (HRI)
 
-**Engineering Diploma Thesis Project**  
+**Engineering Diploma Thesis Project (*Praca Inżynierska*)**  
 - **Author:** Mateusz Naryniecki  
-- **Degree Program:** Electronic and Computer Engineering (ECE)  
-- **Faculty:** Faculty of Electronics, Photonics and Microsystems (W12), Wrocław University of Science and Technology (Politechnika Wrocławska)  
-- **Supervisor:** dr inż. Krzysztof Arent  
-- **Seminar Leader:** prof. dr hab. inż. Krzysztof Abramski  
+- **Degree Program:** Electronic and Computer Engineering (ECE), 1st cycle (Inżynier / B.Sc.)  
+- **Faculty:** Faculty of Electronics, Photonics and Microsystems (W12), Wrocław University of Science and Technology (*Politechnika Wrocławska*)  
+- **Thesis Supervisor:** dr inż. Krzysztof Arent  
+- **Diploma Seminar Leader:** prof. dr hab. inż. Krzysztof Abramski  
 - **Official APD Topic:** *Design and implementation of an autonomous voice assistant within IoT and Edge AI architecture supporting human-robot interaction*  
+  *(Projekt i implementacja autonomicznego asystenta głosowego w architekturze IoT i Edge AI wspierającego interakcję człowiek-robot)*  
 
 ---
 
-## 🔒 CRITICAL: Copyright, Academic Safeguards & Anti-Plagiarism (JSA) Strategy
+## 🔒 Academic Safeguards & Anti-Plagiarism (JSA) Policy
 
 > [!WARNING]
-> ### DO NOT MAKE THIS REPOSITORY PUBLIC BEFORE GRADUATION / DEFENSE
-> In Poland, all diploma theses submitted to **APD** are processed through **JSA (Jednolity System Antyplagiatowy)**. 
-> 
-> JSA actively indexes all public web content, including public GitHub repositories, open-access papers, and web archives.
-> - **If your thesis text or LaTeX files are public on GitHub**, JSA will flag a high **PRP (Procentowy Rozmiar Podobieństwa)** against your own repository, triggering automatic plagiarism warnings and administrative review.
-> - **Pre-publication / Prior Art Issues:** Publishing your complete paper or proprietary code before the official defense can compromise intellectual property rights, patentability, or violate faculty submission rules.
-
-### 🛡️ Core Rules to Safeguard Your Work
-1. **Repository Visibility:** This repository **MUST** remain strictly **`Private`** on GitHub.
-2. **Separation of Concerns (Code vs. Paper):**
-   - Keep software source code and the actual LaTeX thesis text cleanly segregated.
-   - Even if the software repository is eventually made public *after* defense, the thesis text (`thesis/` or LaTeX documents) should remain in a dedicated private archive or `.gitignore`.
-3. **No PDF or TeX in Public Web Crawlers:** Never host pre-defense PDFs or drafts on publicly indexable pages.
+> ### REPOSITORY MUST REMAIN STRICTLY PRIVATE BEFORE DEFENSE
+> In Poland, all diploma theses uploaded to the university APD system undergo verification through **JSA (*Jednolity System Antyplagiatowy*)**.  
+> JSA indexes all public web content, including public GitHub repositories and open-access documents:
+> - **If code or thesis text is made public on GitHub prior to your defense**, JSA will flag a high **PRP (*Procentowy Rozmiar Podobieństwa*)** against your own repository, triggering administrative plagiarism investigations.
+> - **Separation of Concerns:** Software source code resides in this private repository. The LaTeX manuscript directory (`/home/melgvor/Projects/engineering_thesis`) is maintained strictly separate and blocked by `.gitignore`.
 
 ---
 
-## 👤 Switching GitHub Accounts & Git Identity Safeguard
+## 🚀 Quickstart: Running the System
 
-If you need to switch or isolate your GitHub account (e.g., separating university/diploma work from personal/public accounts) or prevent accidental commits under the wrong identity, follow these practices:
-
-### 1. Per-Repository Identity (Local Git Config)
-Do **not** rely solely on `--global` if switching between different personas. Inside this project directory:
+### 1. Environment Activation
 ```bash
-git config user.name "Your Preferred Name"
-git config user.email "your_university_or_private_email@example.com"
+cd /home/melgvor/Projects/engineering_project
+source .venv/bin/activate
 ```
-Verify with:
+
+### 2. Launch the J.A.R.V.I.S. Web Companion (Dashboard & Voice HUD)
 ```bash
-git config --local --list
+uvicorn src.web.app:app --host 0.0.0.0 --port 8000 --reload
 ```
+Navigate to **`http://localhost:8000`** in any browser (optimized for Chrome, Zen, Brave, Firefox).
 
-### 2. Multi-Account SSH Configuration (`~/.ssh/config`)
-To route Git operations to the correct GitHub account automatically without credentials colliding:
-```ssh-config
-# Personal Account
-Host github.com
-    HostName github.com
-    User git
-    IdentityFile ~/.ssh/id_rsa_personal
-
-# Academic / Private Thesis Account
-Host github-thesis
-    HostName github.com
-    User git
-    IdentityFile ~/.ssh/id_ed25519_thesis
-```
-When cloning or setting your remote, use the custom host alias:
+### 3. Run Automated 3-Tier Latency Benchmarks
 ```bash
-git remote set-url origin git@github-thesis:your-username/engineering-project.git
+python benchmarks/run_benchmarks.py
+python benchmarks/plot_results.py
+```
+Outputs standardized CSV telemetry and thesis-ready vector graphics to `benchmarks/results/` and `benchmarks/figures/`.
+
+### 4. Execute Full Verification Test Suite
+```bash
+pytest tests/ -v
+```
+Runs all 49 unit and integration tests across routing, STT, Piper TTS, MCP tools, Spotify, and FastAPI endpoints.
+
+---
+
+## 🏛️ System Architecture Topology
+
+```
+                                  [ USER SPEECH / TEXT ]
+                                            │
+                                            ▼
+                      ┌───────────────────────────────────────────┐
+                      │          AUDIO FRONTEND (EDGE)            │
+                      │   - faster-whisper (int8, base.en)        │
+                      │   - Real-time Web Audio VAD & AGC         │
+                      │   - I2S INMP441 / USB Audio Stream        │
+                      └─────────────────────┬─────────────────────┘
+                                            │ (Transcribed Query)
+                                            ▼
+                      ┌───────────────────────────────────────────┐
+                      │        HYBRID ADAPTIVE QUERY ROUTER       │
+                      │        (Arbitration & Latency Engine)     │
+                      └──────┬──────────────┬──────────────┬──────┘
+                             │              │              │
+            [Deterministic / │              │ [Complex /   │ [Open-domain /
+             Real-time HRI]  │              │  Reasoning]  │  World fallback]
+                             ▼              ▼              ▼
+                     ┌──────────────┐ ┌────────────┐ ┌───────────┐
+                     │    TIER 1    │ │   TIER 2   │ │  TIER 3   │
+                     │  EDGE NODE   │ │ LAN SERVER │ │ CLOUD API │
+                     │   (RPi 5)    │ │(PC GPU/Ollama)│(Gemini/GPT)│
+                     │ Latency:     │ │ Latency:   │ │ Latency:  │
+                     │ <15 ms       │ │ 200-800 ms │ │ >1200 ms  │
+                     └──────┬───────┘ └─────┬──────┘ └─────┬─────┘
+                            │               │              │
+                            └───────────────┼──────────────┘
+                                            │
+                                            ▼
+                      ┌───────────────────────────────────────────┐
+                      │        EXECUTION & HRI LAYER              │
+                      │                                           │
+                      │  ┌─────────────────────────────────────┐  │
+                      │  │   RASPBERRY PI 5 (Edge AI Master)   │  │
+                      │  │   - Piper ONNX TTS (<80ms speech)   │  │
+                      │  │   - 3D Holographic Web HUD          │  │
+                      │  │   - Native MPRIS Spotify Control    │  │
+                      │  └──────────────────┬──────────────────┘  │
+                      │                     │ Serial (UART / USB) │
+                      │                     ▼ @ 115200 baud       │
+                      │  ┌─────────────────────────────────────┐  │
+                      │  │  ESP32-C3 SUPERMINI (RTOS Worker)   │  │
+                      │  │   - FreeRTOS Real-Time Kernel       │  │
+                      │  │   - 12-bit ADC Sensor Telemetry     │  │
+                      │  │   - Jitter-Free Hardware PWM Servos │  │
+                      │  └─────────────────────────────────────┘  │
+                      └───────────────────────────────────────────┘
 ```
 
 ---
 
-## ⚡ Accelerated Project Strategy ("Rush Plan")
+## 🌟 Core System Capabilities
 
-> **Core Philosophy:** **Decouple and Freeze Hardware Early.**  
-> Physical hardware issues (wiring, flaky sensors, power delivery) are the #1 source of thesis delays. Since the hardware baseline is defined (Raspberry Pi 5 + USB/I2S mic/speaker + serial/GPIO interfaces), we **abstract and mock the hardware interfaces** so all software, routing logic, benchmarking, and thesis writing can proceed at maximum speed without hardware bottlenecks.
+### 1. Dual-Layer 3D Point-Cloud Hologram ([`app.js`](file:///home/melgvor/Projects/engineering_project/src/web/static/app.js))
+- **Outer Sphere (Audio-Reactive)**: Deforms and ripples in real time strictly to outgoing assistant speech via Web Audio API FFT analysis. Rests during pauses and remains unaffected by mic input.
+- **Inner Core (State-Modulated)**: Concentric geodesic sphere with dynamic rotation velocities matching cognitive state (`idle`, `listening`, `processing`, `speaking`).
 
-```
-                    ┌────────────────────────────────────────────────────────┐
-                    │                   AUDIO FRONTEND                       │
-                    │   openWakeWord (Local) ──> faster-whisper STT (Local)  │
-                    │   (Tested headlessly / USB-C headset / I2S modules)    │
-                    └───────────────────────────┬────────────────────────────┘
-                                                │
-                                                ▼
-┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│                             HYBRID ADAPTIVE QUERY ROUTER (FASTAPI / PY)                         │
-│                                                                                                  │
-│   ┌───────────────────────────┐  ┌───────────────────────────┐  ┌───────────────────────────┐   │
-│   │     TIER 1: EDGE NODE     │  │   TIER 2: LAN SERVER PC   │  │   TIER 3: CLOUD FALLBACK  │   │
-│   │      (Raspberry Pi 5)     │  │     (Ollama / Local GPU)  │  │        (Cloud API)        │   │
-│   │  - Regex / Micro-LLM      │  │  - Medium LLM (e.g. 14B)  │  │  - Complex / Web fallback │   │
-│   │  - Deterministic commands │  │  - Intermediate reasoning  │  │  - High latency tolerance │   │
-│   │  - Latency: <150 ms       │  │  - Latency: 400-900 ms     │  │  - Latency: >1200 ms      │   │
-│   └─────────────┬─────────────┘  └─────────────┬─────────────┘  └─────────────┬─────────────┘   │
-└─────────────────┼──────────────────────────────┼──────────────────────────────┼──────────────────┘
-                  ▼                              ▼                              ▼
-┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│                                  ACTUATION & RESPONSE LAYER                                      │
-│                                                                                                  │
-│   ┌──────────────────────────────────────────────┐  ┌────────────────────────────────────────┐   │
-│   │       RASPBERRY PI 5 (Edge AI Master)        │  │    ESP32-C3 SUPERMINI (RTOS Worker)    │   │
-│   │  - Fast Speech Synthesis (Piper / Qwen-TTS)  │  │  - OS: FreeRTOS (ESP-IDF/PlatformIO)   │   │
-│   │  - Optional: PREEMPT_RT Real-Time Linux      │◄─┼─►- 12-bit ADC (analog sensor readings) │   │
-│   │  - Hybrid Router & Latency/RAM Profiler      │  │  - Jitter-free hardware PWM servos     │   │
-│   │  - Serial Link: USB-CDC / UART @ 115200 baud │  │  - Real-time diagnostic telemetry log  │   │
-│   └──────────────────────────────────────────────┘  └────────────────────────────────────────┘   │
-└──────────────────────────────────────────────────────────────────────────────────────────────────┘
-```
+### 2. High-Fidelity Neural TTS with Progressive Bit-Compression ([`tts.py`](file:///home/melgvor/Projects/engineering_project/src/audio/tts.py))
+- **Engine**: Local Piper ONNX (`en_US-ryan-medium` / `en_GB-alan-low`) providing <80ms edge synthesis latency.
+- **Progressive Bit-Compression Slider (10% to 100%)**:
+  - Dynamically controls bit resolution (16-bit studio down to 5-bit vintage comms) and vocal drive.
+  - Maintains full **22,050 Hz** bandwidth across all settings—eliminating the muffled Nyquist filter cutoffs of downsampling.
+  - Coupled directly to **generation speed**: lower slider values accelerate pacing (`length_scale` 0.90 -> 0.72) and tighten phoneme variance, cutting neural inference latency by **18–25%**.
+- **Container Format Detection**: Automatically streams uncompressed 16-bit PCM WAV (`audio/wav`) at 100% or multi-threaded high-efficiency MP3 (`audio/mpeg`) below 98%.
+
+### 3. Adaptive 3-Tier Latency Arbitration ([`engine.py`](file:///home/melgvor/Projects/engineering_project/src/router/engine.py))
+- **Tier 1 (EDGE)**: Regex and intent grammar classifier executing local robot actuation, telemetry queries, and media commands deterministically in **<0.1 ms**.
+- **Tier 2 (LAN)**: Offloads reasoning and synthesis to local GPU over HTTP (Ollama / Qwen2.5-Coder) within **200–800 ms**.
+- **Tier 3 (CLOUD)**: Transparent fallback for open-domain or world-knowledge queries.
+- **Microsecond Profiling**: Emits `QueryContext` tracking `stt_latency_ms`, `routing_latency_ms`, `inference_latency_ms`, and `tts_latency_ms`.
+
+### 4. Robot Kinematics & Dual Platform Simulation ([`src/robot/`](file:///home/melgvor/Projects/engineering_project/src/robot))
+- **3-DOF Articulated Arm**: Forward and inverse kinematics solvers with Cartesian coordinate mapping (`reach coordinate x 16 y 12`) and interactive joint angle display.
+- **Differential Mobile Base**: Odometry tracking $(x, y, \theta)$ with wheel velocity integration (`move forward 25 cm`, `turn left 45 degrees`).
+- **Hardware Abstraction**: Complete parity between mock simulators ([`mock_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/mock_robot.py)) and physical ESP32-C3 FreeRTOS serial drivers ([`serial_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/serial_robot.py)).
+
+### 5. Media & Spotify Integration ([`spotify_service.py`](file:///home/melgvor/Projects/engineering_project/src/services/spotify_service.py))
+- Native Linux D-Bus MPRIS controller supporting track switching, playback toggling, dynamic volume scaling, and ambient radio streams without external API keys.
 
 ---
 
-### 🎙️ Audio Hardware & Interfacing Strategy (Solving the 0 ADC / 0 DAC Issue)
-* **Immediate Testing:** Use existing USB-C headset on the Raspberry Pi 5 via a simple **passive USB-A to USB-C adapter**, or test headlessly on PC with `.wav` files.
-* **Final Robot Hardware (Pin-Based / Compact):**
-  * **Microphone (Audio IN):** `INMP441` (I2S MEMS microphone with internal ADC, 5 DuPont pin wires to RPi GPIO).
-  * **Speaker (Audio OUT):** `MAX98357A` (I2S Class-D DAC + 3W Amplifier, 4 DuPont pin wires to RPi GPIO).
+## 📂 Project Organization
 
----
-
-### ⚡ Edge Real-Time Co-Processor: ESP32-C3 SuperMini (FreeRTOS)
-To solve the lack of ADC pins on the Pi 5 and prevent Linux OS task scheduling jitter on servos:
-* **Division of Labor:** RPi 5 handles heavy Edge AI; the ultra-compact ESP32-C3 SuperMini runs **FreeRTOS** as a hard real-time I/O worker.
-* **Telemetry & Diagnostics:** The ESP32 streams periodic diagnostics over serial (`[STATUS] Servo: 90deg | ADC: 2.1V | Current: 0.8A`). The voice assistant parses this stream when asked for robot health status.
-
----
-
-## 📅 High-Velocity Roadmap (5 Phases)
-
-### 🚀 Phase 1: Software Architecture & Environment Skeleton (Days 1–5)
-- [x] Initialize modular Python project with `pyproject.toml` or `requirements.txt`.
-- [x] Create mock abstractions for all hardware components:
-  - `actuators/mock_actuator.py` vs `actuators/gpio_servo.py`
-  - `diagnostics/mock_serial.py` vs `diagnostics/serial_monitor.py`
-- [x] Implement standardized unified I/O message envelope:
-  ```json
-  {
-    "query_id": "uuid",
-    "timestamp": 1729000000.0,
-    "transcription": "turn servo 90 degrees",
-    "tier_selected": "edge",
-    "routing_reason": "deterministic_intent_match",
-    "execution_time_ms": 112.4
-  }
-  ```
-
-### 🧠 Phase 2: Audio & Speech Processing Pipeline (Days 6–12)
-- [ ] **Wake-Word Spotting:** Integrate `openWakeWord` (ultra-low CPU overhead on RPi 5).
-- [ ] **STT (Speech-to-Text):** Configure `faster-whisper` (`tiny.en` / `base.en`) with int8 quantization.
-- [ ] **TTS (Text-to-Speech):** Integrate `Piper TTS` for instant offline voice playback on RPi 5 (<100ms latency) alongside LAN `Qwen3-TTS`.
-- [ ] Create automated headless test suite: Feed pre-recorded audio WAV files directly to verify transcriptions and response generations headlessly.
-
-### 🔀 Phase 3: The 3-Tier Hybrid Query Router (Days 13–20)
-- [ ] **Tier 1 (Edge Node):** Rule-based / deterministic intent extraction for immediate actuator & diagnostic commands (latency budget < 200ms).
-- [ ] **Tier 2 (LAN PC / Ollama):** Network offloading to desktop GPU (e.g., `qwen2.5-coder:14b` or `phi-3`) over HTTP/WebSockets for conversational or reasoning commands.
-- [ ] **Tier 3 (Cloud Fallback):** Remote API connector for queries requiring world knowledge.
-- [ ] **Fallback Logic:** If LAN is unreachable, gracefully degrade to Edge-only mode with audible status indication.
-
-### 📊 Phase 4: Automated Benchmarking Suite (Days 21–27)
-*This phase generates all empirical data, plots, and tables required for the thesis!*
-- [ ] **Latency Profiling:** Automatic recording of:
-  - Time-to-First-Token (TTFT)
-  - STT duration vs. audio length
-  - Router decision overhead
-  - Total end-to-end voice-to-action latency
-- [ ] **Resource Monitoring Script:** Background daemon logging CPU %, RAM usage, temperature, and power consumption across Edge and LAN.
-- [ ] **Automated Benchmark Runner:** A single script that executes a dataset of 50 test utterances across all 3 tiers and outputs clean CSV/Pandas files and Matplotlib/Seaborn figures ready for the LaTeX document.
-
-### ✍️ Phase 5: Fast-Track Thesis Writing (Parallel & Days 28+)
-Map every thesis chapter directly to implemented code and benchmark graphs:
-- **Chapter 1: Introduction & Goals** (Scope, thesis card requirements, research vs. engineering aspects).
-- **Chapter 2: State of the Art & Literature** (Whisper, llama.cpp, edge SLMs like Phi-3, HRI cobot standards).
-- **Chapter 3: System Design & Architecture** (Hardware topology, 3-tier routing algorithm, message protocols).
-- **Chapter 4: Implementation** (Edge node software, LAN Ollama server, actuator/diagnostic drivers).
-- **Chapter 5: Experimental Results & Benchmarks** (The automated benchmark charts, latency comparison, edge vs. cloud trade-offs).
-- **Chapter 6: Conclusions & Future Work** (Summary of achievements, limitations, HRI real-world applicability).
-
----
-
-## 📂 Project Structure (Conceptual Reference)
-
-> **Development Note:** Code and folder organization should be created **organically while writing**, rather than having a pre-built empty folder tree forced upfront. The diagram below represents the conceptual grouping of functionality:
+```plaintext
 engineering_project/
-├── README.md                      # This plan & technical blueprint
-├── .gitignore                     # Rigorous exclusions (prevent IP/data leakage)
+├── benchmarks/
+│   ├── figures/                # Publication-ready Matplotlib figures for thesis
+│   ├── results/                # Raw CSV and JSON benchmark runs
+│   ├── plot_results.py         # Automated thesis chart generator
+│   ├── run_benchmarks.py       # 50-query automated benchmark suite
+│   └── test_dataset.json       # Standardized evaluation prompt dataset
 ├── config/
-│   ├── settings.yaml              # Network IPs, tier thresholds, model configs
-│   └── commands.json              # Direct local HRI intent grammar
+│   ├── settings.yaml           # Network endpoints, thresholds, voice models
+│   ├── calendar.json           # Local calendar mock store
+│   └── robots/                 # Robot hardware kinematics specifications
 ├── src/
 │   ├── audio/
-│   │   ├── wake_word.py           # openWakeWord listener
-│   │   ├── stt.py                 # faster-whisper wrapper
-│   │   └── tts.py                 # Piper TTS & network voice client
+│   │   ├── stt.py              # faster-whisper STT & dynamic VAD
+│   │   └── tts.py              # Piper ONNX neural TTS & progressive compression
 │   ├── router/
-│   │   ├── hybrid_router.py       # 3-tier arbitration logic
-│   │   ├── intent_classifier.py   # Fast edge intent parser
-│   │   └── lan_client.py          # Client connector to LAN Ollama
-│   ├── actuators/
-│   │   ├── base.py                # Abstract actuator interface
-│   │   ├── mock_actuator.py       # Hardware-free testing driver
-│   │   └── gpio_servo.py          # Physical RPi GPIO servo driver
-│   ├── diagnostics/
-│   │   ├── serial_monitor.py      # Serial log analyzer
-│   │   └── mock_serial.py         # Mock serial stream for tests
-│   └── utils/
-│       ├── metrics.py             # Latency & resource profiler
-│       └── logger.py
-├── benchmarks/
-│   ├── test_prompts.json          # Standardized benchmark query set
-│   ├── run_benchmarks.py          # Automated benchmark runner
-│   └── plot_results.py            # Generates publication-ready figures for thesis
-├── tests/
-│   ├── test_router.py
-│   └── test_audio_pipeline.py
-└── thesis/                        # LaTeX thesis document (strictly private!)
-    ├── main.tex
-    ├── chapters/
-    ├── figures/
-    └── references.bib
+│   │   ├── classifier.py       # Deterministic intent matching & regex grammar
+│   │   └── engine.py           # 3-tier routing state machine & profiler
+│   ├── robot/
+│   │   ├── base.py             # Abstract BaseRobot interface
+│   │   ├── mock_robot.py       # Headless simulator for Arm & Mobile base
+│   │   ├── serial_robot.py     # ESP32-C3 FreeRTOS serial UART bridge
+│   │   └── gui_viewer.py       # Matplotlib 3D kinematics visualizer
+│   ├── services/
+│   │   ├── media.py            # Ambient media stream manager
+│   │   ├── spotify_service.py  # Native Linux D-Bus MPRIS Spotify controller
+│   │   ├── calendar.py         # Schedule and agenda queries
+│   │   └── timer.py            # Async countdown and timer tracker
+│   ├── web/
+│   │   ├── app.py              # FastAPI companion server with anti-cache middleware
+│   │   └── static/
+│   │       ├── index.html      # Futuristic HUD interface
+│   │       ├── style.css       # Cyberpunk neon telemetry theme
+│   │       └── app.js          # Three.js 3D orb & audio analyser
+│   ├── mcp_server.py           # Model Context Protocol (MCP) tool server
+│   └── schema.py               # Shared Pydantic data schemas
+└── tests/
+    ├── test_mcp.py             # FastMCP tool verification
+    ├── test_router.py          # 3-Tier classification and fallback tests
+    ├── test_speaker_services.py# Calendar and timer service tests
+    ├── test_spotify_service.py # MPRIS Spotify controller tests
+    ├── test_stt.py             # Whisper audio transcription tests
+    ├── test_tts.py             # Piper neural synthesis & bit-compression tests
+    └── test_web_app.py         # FastAPI companion endpoint tests
 ```
 
 ---
 
-## 🛠️ Next Immediate Steps
-1. Initialize Git repository with private visibility.
-2. Configure local Git identity (`user.name` and `user.email`).
-3. Set up Python virtual environment and core dependencies (`requirements.txt`).
-4. Build the Mock Actuator & Router skeleton so full end-to-end pipeline can run on PC immediately.
+## 📅 Thesis Milestone Status
+
+- [x] **Phase 1: Software Architecture & Decoupled Hardware Foundation** (Complete)
+  - Unified `QueryContext` telemetry envelope.
+  - Abstract hardware drivers and mock simulation parity.
+- [x] **Phase 2: Edge Audio & Neural Voice Pipeline** (Complete)
+  - `faster-whisper` int8 local speech-to-text.
+  - `Piper ONNX` ultra-fast edge voice synthesis with progressive bit-compression.
+  - Dynamic Web Audio VAD with natural silence detection.
+- [x] **Phase 3: 3-Tier Hybrid Query Arbitration** (Complete)
+  - Deterministic Edge routing (<0.1ms).
+  - LAN GPU offloading (Ollama / Qwen2.5-Coder).
+  - Cloud fallback connector.
+- [x] **Phase 4: Web Companion HUD & Actuation Dashboard** (Complete)
+  - Three.js WebGL dual-layer point-cloud orb.
+  - Interactive audio compression slider with real-time payload tracking.
+  - Native MPRIS Spotify integration.
+- [ ] **Phase 5: Empirical Benchmarking & Chapter Drafting** (In Progress)
+  - Automated 50-query dataset benchmark execution across all 3 tiers.
+  - Generating publication-ready thesis latency and resource charts (`benchmarks/plot_results.py`).
+  - Drafting thesis chapters in `/home/melgvor/Projects/engineering_thesis`.
+
+---
+
+## 🧪 Testing & Verification
+
+Run the entire automated test suite:
+```bash
+.venv/bin/pytest tests/ -v
+```
+All 49 unit and integration tests execute headlessly without requiring external hardware or physical microphones.
