@@ -129,7 +129,8 @@ async def process_user_audio(file: UploadFile = File(...)) -> Dict[str, Any]:
 @app.get("/api/tts")
 def generate_speech_endpoint(
     text: str = Query(..., description="Text to synthesize with neural TTS"),
-    speaker: Optional[str] = Query(None, description="Optional neural speaker identity")
+    speaker: Optional[str] = Query(None, description="Optional neural speaker identity"),
+    effect: Optional[str] = Query(None, description="Optional DSP effect ('radio', 'robot', 'studio', 'none')")
 ):
     """Synthesizes text using configured neural TTS engine (Piper or Qwen) and streams back PCM WAV audio."""
     clean_text = text.strip()
@@ -138,7 +139,7 @@ def generate_speech_endpoint(
 
     t0 = time.perf_counter()
     tts = get_tts_engine()
-    wav_bytes = tts.synthesize_to_wav_bytes(clean_text, speaker=speaker)
+    wav_bytes = tts.synthesize_to_wav_bytes(clean_text, speaker=speaker, effect=effect)
     tts_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     if not wav_bytes:
         raise HTTPException(status_code=500, detail="TTS synthesis produced empty audio.")
@@ -148,7 +149,8 @@ def generate_speech_endpoint(
     headers = {
         "X-TTS-Latency-Ms": str(tts_latency_ms),
         "X-TTS-Audio-Duration-S": str(audio_duration_s),
-        "X-TTS-Model": getattr(tts, "model_name", "piper")
+        "X-TTS-Model": getattr(tts, "model_name", "piper"),
+        "X-TTS-Effect": effect or getattr(tts, "dsp_effect", "radio")
     }
     return Response(content=wav_bytes, media_type="audio/wav", headers=headers)
 

@@ -24,8 +24,13 @@ audio:
   #   "models/piper/en/en_GB/alan/medium/en_GB-alan-medium.onnx"   (Low-pitch British narrator)
   #   "models/piper/en/en_GB/cori/high/en_GB-cori-high.onnx"       (British female / Friday style)
   # Quick voice aliases supported: "ryan", "bryce", "alan", or "cori"
-  piper_length_scale: 0.88 # Pacing scale: 0.88 is ~14% faster & snappier (no bored drawl); 1.0 is default
-  enable_compression: true # Studio dynamic compression (80Hz HPF + 3.8kHz presence shelf + 3.2:1 compressor)
+  piper_length_scale: 0.90 # Pacing scale: 0.88-0.92 is crisp and snappy; 1.0 is default
+  dsp_effect: "radio"     # Voice DSP style:
+                          #   "radio" -> Vintage radio/walkie-talkie (320-3600Hz bandpass, 2.1kHz horn peak, 8:1 AGC compression, transistor grit)
+                          #   "robot" -> Retro robot transponder (radio bandpass + metallic comb delay resonance + carrier modulation)
+                          #   "studio"-> Clean modern broadcast (80Hz HPF, 3.8kHz presence shelf, 3.2:1 compression)
+                          #   "none"  -> Raw uncompressed TTS output
+  enable_compression: true # Set to true to activate DSP audio processing
   tts_model: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
   tts_speaker: "ryan"
   tts_language: "english"

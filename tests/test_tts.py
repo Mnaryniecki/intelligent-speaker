@@ -117,14 +117,41 @@ def test_piper_voice_aliases_and_pacing():
     # Test alias resolution
     ryan_tts = PiperTTS(model_path="ryan")
     assert "ryan" in ryan_tts.model_name.lower()
-    assert ryan_tts.length_scale == 0.88
+    assert ryan_tts.length_scale == 0.90
     assert ryan_tts.enable_compression is True
+    assert ryan_tts.dsp_effect == "radio"
 
     bryce_tts = PiperTTS(model_path="bryce")
     assert "bryce" in bryce_tts.model_name.lower()
 
-    alan_tts = PiperTTS(model_path="alan", length_scale=1.1, enable_compression=False)
+    alan_tts = PiperTTS(model_path="alan", length_scale=1.1, enable_compression=False, dsp_effect="none")
     assert "alan" in alan_tts.model_name.lower()
     assert alan_tts.length_scale == 1.1
     assert alan_tts.enable_compression is False
+    assert alan_tts.dsp_effect == "none"
+
+
+def test_apply_audio_dsp_effects_radio_and_robot():
+    from src.audio.tts import apply_audio_dsp_effects
+
+    sr = 22050
+    t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+    sig = 0.5 * np.sin(2 * np.pi * 300 * t) + 0.1 * np.sin(2 * np.pi * 1500 * t)
+
+    # 1. Vintage Radio DSP
+    radio_out = apply_audio_dsp_effects(sig, sample_rate=sr, effect="radio")
+    assert len(radio_out) == sr
+    assert radio_out.dtype == np.float32
+    assert np.max(np.abs(radio_out)) <= 0.98
+
+    # 2. Retro Robot DSP
+    robot_out = apply_audio_dsp_effects(sig, sample_rate=sr, effect="robot")
+    assert len(robot_out) == sr
+    assert robot_out.dtype == np.float32
+    assert np.max(np.abs(robot_out)) <= 0.98
+
+    # 3. None / Raw bypass
+    raw_out = apply_audio_dsp_effects(sig, sample_rate=sr, effect="none")
+    assert np.array_equal(raw_out, sig)
+
 

@@ -128,6 +128,99 @@ def apply_studio_compression_and_dsp(
     return x
 
 
+def apply_audio_dsp_effects(
+    samples: np.ndarray,
+    sample_rate: int = 22050,
+    effect: str = "radio",
+    **kwargs
+) -> np.ndarray:
+    """
+    Applies audio DSP coloration, bandpass filtering, and dynamic compression:
+    - 'radio': Vintage AM radio / military transceiver / walkie-talkie effect.
+               Aggressive 320Hz-3600Hz bandpass filter, 2.1kHz speaker horn resonance (+6dB),
+               squashed 8:1 AGC dynamic compression, and transistor overdrive saturation.
+    - 'robot': Retro sci-fi robot transponder effect.
+               All 'radio' processing plus metallic acoustic comb delay resonance (~220Hz)
+               and subtle 125Hz electronic carrier ring modulation.
+    - 'studio': Clean modern broadcast presence (80Hz HPF, 3.8kHz presence shelf, 3.2:1 compression).
+    - 'none': Raw untouched TTS audio.
+    """
+    if samples is None or len(samples) < 32:
+        return samples
+
+    mode = str(effect or "radio").lower().strip()
+    if mode in ("none", "off", "false", "raw"):
+        return samples
+
+    if mode in ("studio", "broadcast", "clean"):
+        return apply_studio_compression_and_dsp(samples, sample_rate=sample_rate, **kwargs)
+
+    x = np.asarray(samples, dtype=np.float32)
+
+    try:
+        import scipy.signal
+
+        # 1. Bandpass filter: 320 Hz to 3600 Hz (vintage AM transceiver bandwidth)
+        if sample_rate > 7200:
+            b_hp, a_hp = scipy.signal.butter(3, 320.0, btype="highpass", fs=sample_rate)
+            x = scipy.signal.lfilter(b_hp, a_hp, x)
+            b_lp, a_lp = scipy.signal.butter(3, 3600.0, btype="lowpass", fs=sample_rate)
+            x = scipy.signal.lfilter(b_lp, a_lp, x)
+
+        # 2. Resonant Horn / Transistor Speaker peak at 2.1 kHz (+6 dB, Q=1.6)
+        if sample_rate > 4200:
+            f0 = 2100.0
+            gain_db = 6.0
+            Q = 1.6
+            w0 = 2.0 * np.pi * f0 / sample_rate
+            alpha = np.sin(w0) / (2.0 * Q)
+            A = 10.0 ** (gain_db / 40.0)
+            b0 = 1.0 + alpha * A
+            b1 = -2.0 * np.cos(w0)
+            b2 = 1.0 - alpha * A
+            a0 = 1.0 + alpha / A
+            a1 = -2.0 * np.cos(w0)
+            a2 = 1.0 - alpha / A
+            x = scipy.signal.lfilter(np.array([b0, b1, b2]) / a0, np.array([a0, a1, a2]) / a0, x)
+
+        # 3. Squashing Radio Dynamic Compression: 8:1 ratio, -22dB threshold, fast 25ms release
+        tau_rel = 0.025
+        alpha_rel = np.exp(-1.0 / (sample_rate * tau_rel))
+        env = scipy.signal.lfilter([1.0 - alpha_rel], [1.0, -alpha_rel], np.abs(x))
+        env_db = 20.0 * np.log10(np.maximum(env, 1e-6))
+        threshold_db = -22.0
+        ratio = 8.0
+        gain_red = np.zeros_like(env_db)
+        mask = env_db > threshold_db
+        gain_red[mask] = (threshold_db - env_db[mask]) * (1.0 - 1.0 / ratio)
+        comp_gain = 10.0 ** (gain_red / 20.0)
+        x = x * comp_gain
+
+        # 4. Transistor saturation / overdrive (harmonics)
+        drive = 2.2
+        x = np.tanh(x * drive)
+
+        # 5. Metallic comb filter resonance and carrier modulation for robot mode
+        if "robot" in mode:
+            delay_s = 0.0045 # ~222 Hz metallic acoustic resonance
+            d_samples = max(1, int(sample_rate * delay_s))
+            comb = np.zeros_like(x)
+            comb[d_samples:] = x[:-d_samples] * 0.35
+            t = np.arange(len(x)) / sample_rate
+            carrier = 0.12 * np.sin(2.0 * np.pi * 125.0 * t)
+            x = (x * 0.75 + comb) + (x * carrier)
+
+        # Normalize safely to 0.95 peak ceiling
+        peak = np.max(np.abs(x))
+        if peak > 0:
+            x = (x / peak) * 0.95
+
+    except Exception as dsp_err:
+        logger.warning(f"Audio DSP effect processing error: {dsp_err}")
+
+    return x.astype(np.float32)
+
+
 class QwenTTS:
     """Wraps Qwen3TTSModel for autonomous voice assistant response speech."""
 
@@ -345,6 +438,7 @@ class PiperTTS:
         use_cuda: bool = False,
         length_scale: Optional[float] = None,
         enable_compression: Optional[bool] = None,
+        dsp_effect: Optional[str] = None,
     ):
         root_dir = Path(__file__).resolve().parent.parent.parent
         cfg_file = root_dir / "config" / "settings.yaml"
@@ -377,10 +471,11 @@ class PiperTTS:
         self.sample_rate = 22050
         self._voice = None
 
-        # Pacing & Broadcast Studio DSP configuration
-        configured_scale = length_scale if length_scale is not None else audio_cfg.get("piper_length_scale", 0.88)
+        # Pacing & DSP configuration
+        configured_scale = length_scale if length_scale is not None else audio_cfg.get("piper_length_scale", 0.90)
         self.length_scale = float(configured_scale)
 
+        self.dsp_effect = str(dsp_effect or audio_cfg.get("dsp_effect", "radio")).lower().strip()
         configured_comp = enable_compression if enable_compression is not None else audio_cfg.get("enable_compression", True)
         self.enable_compression = bool(configured_comp)
 
@@ -430,6 +525,7 @@ class PiperTTS:
         text: str,
         length_scale: Optional[float] = None,
         enable_compression: Optional[bool] = None,
+        effect: Optional[str] = None,
         **kwargs
     ) -> Tuple[np.ndarray, int]:
         """Synthesizes text and returns float32 numpy array of audio samples and sample rate."""
@@ -454,8 +550,9 @@ class PiperTTS:
         samples, sr = sf.read(buf, dtype="float32")
 
         effective_comp = enable_compression if enable_compression is not None else self.enable_compression
-        if effective_comp and len(samples) > 0:
-            samples = apply_studio_compression_and_dsp(samples, sr)
+        effective_effect = str(effect or self.dsp_effect).lower().strip()
+        if effective_comp and effective_effect not in ("none", "off", "false", "raw") and len(samples) > 0:
+            samples = apply_audio_dsp_effects(samples, sr, effect=effective_effect)
 
         return samples, sr
 
@@ -464,6 +561,7 @@ class PiperTTS:
         text: str,
         length_scale: Optional[float] = None,
         enable_compression: Optional[bool] = None,
+        effect: Optional[str] = None,
         **kwargs
     ) -> bytes:
         """Synthesizes speech directly into standard 16-bit PCM WAV bytes."""
@@ -471,6 +569,7 @@ class PiperTTS:
             text,
             length_scale=length_scale,
             enable_compression=enable_compression,
+            effect=effect,
             **kwargs
         )
         if len(samples) == 0:
