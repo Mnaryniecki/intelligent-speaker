@@ -187,50 +187,53 @@ engineering_project/
 
 ---
 
-## 📅 High-Velocity Thesis Milestone Tracker
+## 📅 Harmonogram Realizacji Pracy Inżynierskiej (Oficjalny 10-Tygodniowy)
 
-### 🚀 Phase 1: Software Architecture & Decoupled Hardware Foundation (Days 1–5)
-- [x] **Project Scaffolding:** Modular Python architecture with virtualenv, dependencies, and configuration management.
-- [x] **Hardware Abstraction Layer:** Complete decoupling of physical hardware from software logic:
-  - [x] [`src/robot/base.py`](file:///home/melgvor/Projects/engineering_project/src/robot/base.py): Abstract `BaseRobot` interface and kinematics contract.
-  - [x] [`src/robot/mock_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/mock_robot.py): Hardware-free simulator with forward/inverse kinematics for 3-DOF Arm and 2WD Mobile platform.
-  - [x] [`src/robot/serial_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/serial_robot.py): ESP32-C3 FreeRTOS serial UART bridge and telemetry parser.
-- [x] **Unified Telemetry Envelope:** Standardized `QueryContext` tracking microsecond timing breakdowns across STT, routing, inference, and TTS.
+> **Oficjalny plan etapów zatwierdzony na Seminarium Dyplomowym:**
 
-### 🧠 Phase 2: Edge Audio & Neural Voice Processing Pipeline (Days 6–12)
-- [x] **Edge Speech-to-Text (STT):** Local `faster-whisper` (`base.en` with int8 quantization) supporting in-memory audio chunk streaming.
-- [x] **Dynamic Web Audio VAD:** Cross-browser voice activity detection with real-time audio level monitoring and natural pause detection.
-- [x] **Ultra-Fast Edge Neural TTS:** Integrated `Piper ONNX` (<80ms edge latency) with British Alan (`en_GB-alan-low`) & Ryan medium models.
-- [x] **Studio Audio Compression & Presence EQ:** Dynamic range compressor, 80 Hz rumble filter, and 3.8 kHz presence boost.
-- [x] **Progressive Bit-Compression Slider (10% to 100%):** Continuous bit-depth quantization (16-bit to 5-bit), dynamic vocal saturation, and generation speed/pacing modulation with zero muffled bandwidth cutoff.
-- [x] **Headless Audio Test Suite:** Comprehensive unit tests (`tests/test_stt.py`, `tests/test_tts.py`) verifying transcription and synthesis without external hardware.
+### 🗓️ Tydzień 1–2: Przegląd literatury (IoT, Edge AI, HRI), przygotowanie środowiska oraz dobór modułów
+- [x] **Przegląd literatury:** Analiza stanu techniki w zakresie Edge AI, mikro-LLM, architektury HRI oraz protokołów IoT.
+- [x] **Przygotowanie środowiska:** Konfiguracja systemu operacyjnego (Linux / Raspberry Pi OS 64-bit), środowiska Python 3.11/3.12, wirtualnego środowiska (`.venv`) oraz konfiguracji ([`config/settings.yaml`](file:///home/melgvor/Projects/engineering_project/config/settings.yaml)).
+- [x] **Dobór i ewaluacja modułów:** Wybór i integracja modułów audio (`openWakeWord`, `faster-whisper` int8, `Piper ONNX` / `Qwen-TTS`).
+- [x] **Architektura telemetrii:** Wdrożenie ujednoliconego rekordu pomiarowego `QueryContext` z mikrosekundowym profilowaniem czasów (STT, routing, wnioskowanie, TTS).
 
-### 🔀 Phase 3: The 3-Tier Hybrid Adaptive Query Router (Days 13–20)
-- [x] **Tier 1 (Edge Node):** Deterministic intent extraction for instant actuator and diagnostic commands (<0.1 ms latency).
-- [x] **Tier 2 (LAN PC / Ollama):** Offload conversational queries and reasoning to LAN GPU (`qwen2.5-coder:14b` / `llama3.2`) over HTTP.
-- [x] **Tier 3 (Cloud Fallback):** Remote API connector for complex open-domain world knowledge.
-- [x] **Graceful Fallback Logic:** Dynamic routing failover if LAN is unreachable, with audible status notification and zero pipeline freeze.
-- [x] **FastMCP Tool Integration:** Model Context Protocol tool server exposing robot kinematics, Spotify, calendar, and timer services.
+### 🎙️ Tydzień 3–4: Uruchomienie i integracja toru audio oraz podłączenie modułu wykonawczego IoT
+- [x] **Integracja toru audio (Input):** Implementacja modułu STT ([`src/audio/stt.py`](file:///home/melgvor/Projects/engineering_project/src/audio/stt.py)) w oparciu o `faster-whisper` z dynamicznym Web Audio VAD i buforowaniem w pamięci RAM.
+- [x] **Integracja toru audio (Output):** Wdrożenie silnika `Piper ONNX` ([`src/audio/tts.py`](file:///home/melgvor/Projects/engineering_project/src/audio/tts.py)) z dynamiczną kompresją dynamiki, korekcją pasma mowy (3.8 kHz presence EQ) oraz płynnym suwakiem kompresji bitowej (16-bit do 5-bit) modulującym tempo generacji.
+- [x] **Moduł wykonawczy IoT (Kinematyka robota):**
+  - [x] [`src/robot/base.py`](file:///home/melgvor/Projects/engineering_project/src/robot/base.py): Abstrakcyjny interfejs `BaseRobot` i kontrakt kinematyczny.
+  - [x] [`src/robot/mock_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/mock_robot.py): Symulator kinematyki prostej i odwrotnej dla manipulatora 3-DOF i platformy mobilnej 2WD.
+  - [x] [`src/robot/serial_robot.py`](file:///home/melgvor/Projects/engineering_project/src/robot/serial_robot.py): Sterownik komunikacji szeregowej UART (115200 baud) dla koprocesora FreeRTOS (ESP32-C3 SuperMini) z interpretacją logów diagnostycznych (napięcie baterii, prąd silników, kody błędów).
 
-### 🌐 Phase 4: Web Companion Dashboard & Actuation HUD (Days 21–25)
-- [x] **Dual-Layer Three.js Hologram:** Outer point-cloud sphere rippling exclusively to outgoing speech FFT; inner core rotating with cognitive state speeds.
-- [x] **Real-Time 3-Tier Latency Benchmark Card:** Live metrics displaying Decision Latency, Execution Latency, TTS Synthesis Latency, and Audio Payload size.
-- [x] **Interactive Robot Telemetry & Kinematics Display:** Live joint angles (J0–J3), battery percentage, motor current, and Cartesian coordinates.
-- [x] **Native MPRIS Spotify Player:** Track titles, artists, playback toggle, and dynamic volume controls integrated via Linux D-Bus.
-- [x] **Anti-Cache Production Middleware:** HTTP headers ensuring instant browser UI synchronicity without stale caching.
+### 🧠 Tydzień 5–6: Wdrożenie lokalnego modelu Edge AI oraz konfiguracja komunikacji z serwerem Ollama (LAN)
+- [x] **Lokalny model Edge AI:** Implementacja deterministycznego analizatora intencji gramatycznych ([`src/router/classifier.py`](file:///home/melgvor/Projects/engineering_project/src/router/classifier.py)) realizującego natychmiastowe komendy sterujące na krawędzi (<0.1 ms).
+- [x] **Integracja z serwerem LAN Ollama:** Klient HTTP asynchronicznie odpytujący serwer desktopowy LAN GPU (np. `qwen2.5-coder:14b` / `llama3.2`) dla zapytań wymagających wnioskowania i syntezy wiedzy (200–800 ms).
+- [x] **Zewnętrzny interfejs narzędziowy (MCP):** Serwer Model Context Protocol ([`src/mcp_server.py`](file:///home/melgvor/Projects/engineering_project/src/mcp_server.py)) udostępniający narzędzia sterowania robotem, Spotify, kalendarzem i timerami.
 
-### 📊 Phase 5: Automated Benchmarking Suite & Thesis Writing (Days 26+)
-- [x] **50-Query Evaluation Dataset:** Standardized prompt distribution covering deterministic actuation, diagnostics, reasoning, and world queries (`benchmarks/test_dataset.json`).
-- [x] **Automated Benchmark Runner:** Headless evaluation harness profiling TTFT, decision time, and total latency across all tiers (`benchmarks/run_benchmarks.py`).
-- [x] **Thesis Figure Generator:** Automated plotting script producing publication-ready vector charts and latency boxplots (`benchmarks/plot_results.py`).
-- [ ] **Empirical Data Collection on Target Hardware:** Run full 50-query benchmark pass directly on Raspberry Pi 5 to record thermal and CPU/RAM profiles.
-- [ ] **Manuscript Drafting (in `/home/melgvor/Projects/engineering_thesis`):**
-  - [ ] Chapter 1: Introduction, Scope & APD Thesis Objectives
-  - [ ] Chapter 2: State of the Art & Edge AI Literature (Whisper, VITS/Piper, FreeRTOS HRI)
-  - [ ] Chapter 3: 3-Tier System Architecture & Routing Topology
-  - [ ] Chapter 4: Hardware & Software Implementation (RPi 5, ESP32-C3, Web Companion)
-  - [ ] Chapter 5: Empirical Benchmarks, Latency Profiles & Resource Footprint
-  - [ ] Chapter 6: Conclusions, Limitations & Future Work
+### 🔀 Tydzień 7–8: Implementacja logiki routera zapytań (Edge ↔ LAN ↔ Cloud) oraz interfejsu HRI
+- [x] **3-Poziomowy Hybrydowy Router Zapytań:** Silnik arbitrażu ([`src/router/engine.py`](file:///home/melgvor/Projects/engineering_project/src/router/engine.py)) dynamicznie przydzielający zapytania do węzła EDGE, serwera LAN lub zewnętrznego API w chmurze (Cloud fallback) z automatycznym mechanizmem failover.
+- [x] **Sterowanie IoT/HRI i interpretacja logów:** Bezpośrednia kontrola ramienia robotycznego (`reach coordinate x 16 y 12`), nawigacja kołowa oraz diagnostyka stanu technicznego węzła IoT.
+- [x] **Web Companion Dashboard (Interfejs HRI):**
+  - [x] Wizualizacja 3D WebGL (Three.js): podwójna sfera punktowa (hologram J.A.R.V.I.S.) reagująca w czasie rzeczywistym na widmo audio asystenta.
+  - [x] Karta benchmarkowa w czasie rzeczywistym (czas routingu, czas wnioskowania, latencja TTS, rozmiar payloadu).
+  - [x] Natywna integracja ze Spotify przez magistralę D-Bus MPRIS ([`src/services/spotify_service.py`](file:///home/melgvor/Projects/engineering_project/src/services/spotify_service.py)).
+
+### 📊 Tydzień 9: Pomiary wydajnościowe (opóźnienie, zużycie RAM/CPU, trafność komend) w scenariuszu IoT/HRI
+- [x] **Zbiór testowy 50 zapytań:** Zbalansowany zestaw ewaluacyjny ([`benchmarks/test_dataset.json`](file:///home/melgvor/Projects/engineering_project/benchmarks/test_dataset.json)) pokrywający komendy deterministyczne, diagnostyczne, wnioskowanie złożone i wiedzę ogólną.
+- [x] **Zautomatyzowany runner pomiarowy:** Skrypt testowy ([`benchmarks/run_benchmarks.py`](file:///home/melgvor/Projects/engineering_project/benchmarks/run_benchmarks.py)) rejestrujący czasy TTFT, latencję decyzyjną oraz czas całkowity dla każdego poziomu (Edge vs LAN vs Cloud).
+- [x] **Generator wykresów publikacyjnych:** Skrypt ([`benchmarks/plot_results.py`](file:///home/melgvor/Projects/engineering_project/benchmarks/plot_results.py)) tworzący wektorowe wykresy pudełkowe (boxplots) i rozkłady czasowe do pracy dyplomowej.
+- [x] **Pakiet testów jednostkowych i integracyjnych:** 49 testów weryfikujących poprawność architektury ([`pytest tests/`](file:///home/melgvor/Projects/engineering_project/tests)).
+- [ ] **Seria pomiarowa na fizycznym RPi 5:** Wykonanie pełnego przejścia pomiarowego na platformie docelowej z profilem termicznym i zużyciem pamięci RAM/CPU.
+
+### ✍️ Tydzień 10: Opracowanie wniosków, dyskusja wyników w systemach IoT i robotyce oraz redakcja pracy
+- [ ] **Analiza wyników badań:** Ocena kompromisów jakościowych i opóźnień (Edge vs LAN vs Cloud) w zastosowaniach Human-Robot Interaction.
+- [ ] **Redakcja pracy inżynierskiej (w `/home/melgvor/Projects/engineering_thesis`):**
+  - [ ] Rozdział 1: Wstęp, cel i zakres pracy dyplomowej.
+  - [ ] Rozdział 2: Stan wiedzy i przegląd rozwiązań (Edge AI, Whisper, Piper ONNX, FreeRTOS w HRI).
+  - [ ] Rozdział 3: Projekt architektury systemu (topologia 3-poziomowa, protokoły komunikacyjne IoT).
+  - [ ] Rozdział 4: Implementacja sprzętowa i programowa (RPi 5, ESP32-C3, tor audio, interfejs webowy).
+  - [ ] Rozdział 5: Pomiary wydajnościowe i analiza wyników (opóźnienia, profil zasobowy, trafność komend).
+  - [ ] Rozdział 6: Podsumowanie, wnioski końcowe i kierunki dalszego rozwoju.
 
 ---
 
