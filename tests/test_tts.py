@@ -67,7 +67,7 @@ def test_piper_tts_initialization():
     from src.audio.tts import PiperTTS, get_piper_tts, get_tts_engine
     piper = PiperTTS()
     assert piper.sample_rate == 22050
-    assert "ryan" in piper.model_name.lower()
+    assert any(name in piper.model_name.lower() for name in ("alan", "ryan"))
 
 
 def test_piper_tts_synthesize_to_wav_bytes():

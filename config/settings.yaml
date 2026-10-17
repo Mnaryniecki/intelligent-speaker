@@ -18,7 +18,7 @@ audio:
   device: "cuda"          # "cpu" on Raspberry Pi 5
   sample_rate: 16000
   tts_engine: "piper"     # "piper" (ultra-fast, 70ms desktop, 150ms Pi 5) or "qwen" (voice cloning)
-  piper_model: "models/piper/en/en_US/ryan/medium/en_US-ryan-medium.onnx"
+  piper_model: "models/piper/en/en_GB/alan/medium/en_GB-alan-medium.onnx" # British gentleman (Jarvis style)
   tts_model: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
   tts_speaker: "ryan"
   tts_language: "english"
