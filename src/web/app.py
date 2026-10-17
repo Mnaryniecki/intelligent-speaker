@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from ..router.engine import HybridRouter
 from ..robot import load_robot
 from ..audio.stt import get_whisper_transcriber
-from ..audio.tts import get_qwen_tts
+from ..audio.tts import get_qwen_tts, get_tts_engine
 
 app = FastAPI(
     title="Autonomous Intelligent Speaker - Web Companion",
@@ -128,26 +128,27 @@ async def process_user_audio(file: UploadFile = File(...)) -> Dict[str, Any]:
 
 @app.get("/api/tts")
 def generate_speech_endpoint(
-    text: str = Query(..., description="Text to synthesize with Qwen3-TTS"),
+    text: str = Query(..., description="Text to synthesize with neural TTS"),
     speaker: Optional[str] = Query(None, description="Optional neural speaker identity")
 ):
-    """Synthesizes text using Qwen3-TTS and streams back 24kHz PCM WAV audio."""
+    """Synthesizes text using configured neural TTS engine (Piper or Qwen) and streams back PCM WAV audio."""
     clean_text = text.strip()
     if not clean_text:
         raise HTTPException(status_code=400, detail="Text cannot be empty.")
 
     t0 = time.perf_counter()
-    tts = get_qwen_tts()
+    tts = get_tts_engine()
     wav_bytes = tts.synthesize_to_wav_bytes(clean_text, speaker=speaker)
     tts_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     if not wav_bytes:
         raise HTTPException(status_code=500, detail="TTS synthesis produced empty audio.")
 
-    audio_duration_s = round(len(wav_bytes) / (24000 * 2), 2)
+    sr = getattr(tts, "sample_rate", 22050)
+    audio_duration_s = round(len(wav_bytes) / (sr * 2), 2)
     headers = {
         "X-TTS-Latency-Ms": str(tts_latency_ms),
         "X-TTS-Audio-Duration-S": str(audio_duration_s),
-        "X-TTS-Model": getattr(tts, "model_name", "qwen3-tts")
+        "X-TTS-Model": getattr(tts, "model_name", "piper")
     }
     return Response(content=wav_bytes, media_type="audio/wav", headers=headers)
 

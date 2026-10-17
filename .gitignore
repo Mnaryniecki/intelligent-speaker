@@ -96,6 +96,7 @@ diagnostics_dump/
 serial_capture.bin
 *.sqlite3
 *.db
+models/
 
 # ========================================================
 # 💻 OS & IDE ARTIFACTS

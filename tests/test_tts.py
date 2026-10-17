@@ -61,3 +61,32 @@ def test_mock_synthesize_to_wav_bytes(monkeypatch):
         assert wf.getnchannels() == 1
         assert wf.getframerate() == 24000
         assert wf.getsampwidth() == 2  # 16-bit PCM
+
+
+def test_piper_tts_initialization():
+    from src.audio.tts import PiperTTS, get_piper_tts, get_tts_engine
+    piper = PiperTTS()
+    assert piper.sample_rate == 22050
+    assert "ryan" in piper.model_name.lower()
+
+
+def test_piper_tts_synthesize_to_wav_bytes():
+    from src.audio.tts import PiperTTS
+    piper = PiperTTS()
+    wav_bytes = piper.synthesize_to_wav_bytes("System online.")
+    assert len(wav_bytes) > 44
+
+    buf = io.BytesIO(wav_bytes)
+    with wave.open(buf, "rb") as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getframerate() == 22050
+        assert wf.getsampwidth() == 2
+
+
+def test_get_tts_engine_selection():
+    from src.audio.tts import get_tts_engine, PiperTTS, QwenTTS
+    piper_eng = get_tts_engine("piper")
+    assert isinstance(piper_eng, PiperTTS)
+
+    qwen_eng = get_tts_engine("qwen")
+    assert isinstance(qwen_eng, QwenTTS)
