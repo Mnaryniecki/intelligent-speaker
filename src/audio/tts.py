@@ -51,6 +51,83 @@ def clean_text_for_speech(text: str) -> str:
     return text
 
 
+PIPER_VOICE_ALIASES: Dict[str, str] = {
+    "ryan": "models/piper/en/en_US/ryan/medium/en_US-ryan-medium.onnx",
+    "bryce": "models/piper/en/en_US/bryce/medium/en_US-bryce-medium.onnx",
+    "alan": "models/piper/en/en_GB/alan/medium/en_GB-alan-medium.onnx",
+    "cori": "models/piper/en/en_GB/cori/high/en_GB-cori-high.onnx",
+}
+
+
+def apply_studio_compression_and_dsp(
+    samples: np.ndarray,
+    sample_rate: int = 22050,
+    hpf_cutoff_hz: float = 80.0,
+    presence_freq_hz: float = 3800.0,
+    presence_boost_db: float = 2.5,
+    threshold_db: float = -16.0,
+    ratio: float = 3.2,
+    release_ms: float = 45.0,
+    makeup_gain_db: float = 2.8,
+) -> np.ndarray:
+    """
+    Applies broadcast studio vocal processing for crisp, professional AI delivery:
+    1. High-Pass Filter (HPF): 2nd-order Butterworth filter at 80 Hz to eliminate low-frequency rumble and proximity boom.
+    2. Presence Shelf Filter: High-shelf boost (+2.5 dB at 3.8 kHz) for articulate consonants and modern digital sheen.
+    3. Dynamic Range Compression: Fast 1-pole envelope follower with 3.2:1 ratio to bring up quiet syllables.
+    4. Makeup Gain & Soft Limiting: Brings vocal density up without digital clipping.
+    """
+    if samples is None or len(samples) < 32:
+        return samples
+
+    x = np.asarray(samples, dtype=np.float32)
+
+    try:
+        import scipy.signal
+
+        # 1. High-Pass filter
+        if hpf_cutoff_hz > 0 and sample_rate > (2 * hpf_cutoff_hz):
+            b_hp, a_hp = scipy.signal.butter(2, hpf_cutoff_hz, btype="highpass", fs=sample_rate)
+            x = scipy.signal.lfilter(b_hp, a_hp, x)
+
+        # 2. Presence High-Shelf EQ
+        if presence_boost_db != 0.0 and sample_rate > (2 * presence_freq_hz):
+            A = 10.0 ** (presence_boost_db / 40.0)
+            w0 = 2.0 * np.pi * presence_freq_hz / sample_rate
+            alpha = np.sin(w0) / 2.0 * np.sqrt((A + 1.0 / A) * (1.0 / 0.707 - 1.0) + 2.0)
+            cos_w0 = np.cos(w0)
+            b0 = A * ((A + 1.0) + (A - 1.0) * cos_w0 + 2.0 * np.sqrt(A) * alpha)
+            b1 = -2.0 * A * ((A - 1.0) + (A + 1.0) * cos_w0)
+            b2 = A * ((A + 1.0) + (A - 1.0) * cos_w0 - 2.0 * np.sqrt(A) * alpha)
+            a0 = (A + 1.0) - (A - 1.0) * cos_w0 + 2.0 * np.sqrt(A) * alpha
+            a1 = 2.0 * ((A - 1.0) - (A + 1.0) * cos_w0)
+            a2 = (A + 1.0) - (A - 1.0) * cos_w0 - 2.0 * np.sqrt(A) * alpha
+            x = scipy.signal.lfilter(np.array([b0, b1, b2]) / a0, np.array([a0, a1, a2]) / a0, x)
+
+        # 3. Dynamic Range Compressor
+        tau_rel = max(0.005, release_ms / 1000.0)
+        alpha_rel = np.exp(-1.0 / (sample_rate * tau_rel))
+        env = scipy.signal.lfilter([1.0 - alpha_rel], [1.0, -alpha_rel], np.abs(x))
+        env_db = 20.0 * np.log10(np.maximum(env, 1e-6))
+        gain_reduction_db = np.zeros_like(env_db)
+        over_mask = env_db > threshold_db
+        gain_reduction_db[over_mask] = (threshold_db - env_db[over_mask]) * (1.0 - 1.0 / ratio)
+        comp_gain = 10.0 ** (gain_reduction_db / 20.0)
+        x = x * comp_gain
+
+        # 4. Makeup Gain and Soft Limiting
+        if makeup_gain_db != 0.0:
+            makeup = 10.0 ** (makeup_gain_db / 20.0)
+            x = x * makeup
+
+        x = np.clip(x, -0.98, 0.98).astype(np.float32)
+
+    except Exception as dsp_err:
+        logger.warning(f"Audio DSP compression error (falling back to raw): {dsp_err}")
+
+    return x
+
+
 class QwenTTS:
     """Wraps Qwen3TTSModel for autonomous voice assistant response speech."""
 
@@ -265,7 +342,9 @@ class PiperTTS:
         self,
         model_path: Optional[Union[str, Path]] = None,
         config_path: Optional[Union[str, Path]] = None,
-        use_cuda: bool = False
+        use_cuda: bool = False,
+        length_scale: Optional[float] = None,
+        enable_compression: Optional[bool] = None,
     ):
         root_dir = Path(__file__).resolve().parent.parent.parent
         cfg_file = root_dir / "config" / "settings.yaml"
@@ -279,9 +358,13 @@ class PiperTTS:
                 logger.warning(f"Failed to read settings.yaml for Piper: {e}")
 
         default_model = root_dir / "models" / "piper" / "en" / "en_US" / "ryan" / "medium" / "en_US-ryan-medium.onnx"
-        configured_model = model_path or audio_cfg.get("piper_model")
-        if configured_model:
-            target_path = Path(configured_model)
+        raw_choice = str(model_path or audio_cfg.get("piper_model", "")).strip()
+
+        alias_key = raw_choice.lower()
+        if alias_key in PIPER_VOICE_ALIASES:
+            target_path = root_dir / PIPER_VOICE_ALIASES[alias_key]
+        elif raw_choice:
+            target_path = Path(raw_choice)
             if not target_path.is_absolute():
                 target_path = root_dir / target_path
         else:
@@ -294,6 +377,13 @@ class PiperTTS:
         self.sample_rate = 22050
         self._voice = None
 
+        # Pacing & Broadcast Studio DSP configuration
+        configured_scale = length_scale if length_scale is not None else audio_cfg.get("piper_length_scale", 0.88)
+        self.length_scale = float(configured_scale)
+
+        configured_comp = enable_compression if enable_compression is not None else audio_cfg.get("enable_compression", True)
+        self.enable_compression = bool(configured_comp)
+
     @property
     def voice(self):
         """Lazy loads the PiperVoice ONNX model."""
@@ -303,14 +393,19 @@ class PiperTTS:
                 try:
                     from huggingface_hub import hf_hub_download
                     self.model_path.parent.mkdir(parents=True, exist_ok=True)
+                    hf_filename = "en/en_US/ryan/medium/en_US-ryan-medium.onnx"
+                    for alias_path in PIPER_VOICE_ALIASES.values():
+                        if self.model_path.name in alias_path:
+                            hf_filename = alias_path.replace("models/piper/", "")
+                            break
                     hf_hub_download(
                         repo_id="rhasspy/piper-voices",
-                        filename="en/en_US/ryan/medium/en_US-ryan-medium.onnx",
+                        filename=hf_filename,
                         local_dir=str(Path(__file__).resolve().parent.parent.parent / "models" / "piper")
                     )
                     hf_hub_download(
                         repo_id="rhasspy/piper-voices",
-                        filename="en/en_US/ryan/medium/en_US-ryan-medium.onnx.json",
+                        filename=f"{hf_filename}.json",
                         local_dir=str(Path(__file__).resolve().parent.parent.parent / "models" / "piper")
                     )
                 except Exception as dl_err:
@@ -330,29 +425,59 @@ class PiperTTS:
     def clean_text_for_speech(self, text: str) -> str:
         return clean_text_for_speech(text)
 
-    def synthesize(self, text: str, **kwargs) -> Tuple[np.ndarray, int]:
+    def synthesize(
+        self,
+        text: str,
+        length_scale: Optional[float] = None,
+        enable_compression: Optional[bool] = None,
+        **kwargs
+    ) -> Tuple[np.ndarray, int]:
         """Synthesizes text and returns float32 numpy array of audio samples and sample rate."""
         clean = clean_text_for_speech(text)
         if not clean:
             return np.zeros(0, dtype=np.float32), self.sample_rate
 
-        wav_bytes = self.synthesize_to_wav_bytes(clean)
-        if not wav_bytes:
-            return np.zeros(0, dtype=np.float32), self.sample_rate
-
-        samples, sr = sf.read(io.BytesIO(wav_bytes), dtype="float32")
-        return samples, sr
-
-    def synthesize_to_wav_bytes(self, text: str, **kwargs) -> bytes:
-        """Synthesizes speech directly into standard 16-bit PCM WAV bytes."""
-        clean = clean_text_for_speech(text)
-        if not clean:
-            return b""
-
         import wave
+        syn_cfg = None
+        effective_scale = length_scale if length_scale is not None else self.length_scale
+        try:
+            from piper.config import SynthesisConfig
+            syn_cfg = SynthesisConfig(length_scale=effective_scale)
+        except Exception as e:
+            logger.debug(f"SynthesisConfig not available: {e}")
+
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wav_file:
-            self.voice.synthesize_wav(clean, wav_file)
+            self.voice.synthesize_wav(clean, wav_file, syn_config=syn_cfg)
+
+        buf.seek(0)
+        samples, sr = sf.read(buf, dtype="float32")
+
+        effective_comp = enable_compression if enable_compression is not None else self.enable_compression
+        if effective_comp and len(samples) > 0:
+            samples = apply_studio_compression_and_dsp(samples, sr)
+
+        return samples, sr
+
+    def synthesize_to_wav_bytes(
+        self,
+        text: str,
+        length_scale: Optional[float] = None,
+        enable_compression: Optional[bool] = None,
+        **kwargs
+    ) -> bytes:
+        """Synthesizes speech directly into standard 16-bit PCM WAV bytes."""
+        samples, sr = self.synthesize(
+            text,
+            length_scale=length_scale,
+            enable_compression=enable_compression,
+            **kwargs
+        )
+        if len(samples) == 0:
+            return b""
+
+        buf = io.BytesIO()
+        sf.write(buf, samples, sr, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
     def play(self, samples: np.ndarray, sample_rate: Optional[int] = None, blocking: bool = False):
@@ -374,10 +499,10 @@ _piper_instance: Optional[PiperTTS] = None
 _qwen_instance: Optional[QwenTTS] = None
 
 
-def get_piper_tts() -> PiperTTS:
+def get_piper_tts(reload: bool = False) -> PiperTTS:
     """Returns singleton PiperTTS engine."""
     global _piper_instance
-    if _piper_instance is None:
+    if _piper_instance is None or reload:
         _piper_instance = PiperTTS()
     return _piper_instance
 

@@ -18,8 +18,16 @@ audio:
   device: "cuda"          # "cpu" on Raspberry Pi 5
   sample_rate: 16000
   tts_engine: "piper"     # "piper" (ultra-fast, 70ms desktop, 150ms Pi 5) or "qwen" (voice cloning)
-  piper_model: "models/piper/en/en_GB/alan/medium/en_GB-alan-medium.onnx" # British gentleman (Jarvis style)
+  piper_model: "models/piper/en/en_US/ryan/medium/en_US-ryan-medium.onnx" # Crisp, energetic professional AI voice (Jarvis style)
+  # Alternate local voice models:
+  #   "models/piper/en/en_US/bryce/medium/en_US-bryce-medium.onnx" (Warm studio announcer)
+  #   "models/piper/en/en_GB/alan/medium/en_GB-alan-medium.onnx"   (Low-pitch British narrator)
+  #   "models/piper/en/en_GB/cori/high/en_GB-cori-high.onnx"       (British female / Friday style)
+  # Quick voice aliases supported: "ryan", "bryce", "alan", or "cori"
+  piper_length_scale: 0.88 # Pacing scale: 0.88 is ~14% faster & snappier (no bored drawl); 1.0 is default
+  enable_compression: true # Studio dynamic compression (80Hz HPF + 3.8kHz presence shelf + 3.2:1 compressor)
   tts_model: "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
   tts_speaker: "ryan"
   tts_language: "english"
   tts_device: "cuda"
+

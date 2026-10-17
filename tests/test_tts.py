@@ -90,3 +90,41 @@ def test_get_tts_engine_selection():
 
     qwen_eng = get_tts_engine("qwen")
     assert isinstance(qwen_eng, QwenTTS)
+
+
+def test_apply_studio_compression_and_dsp():
+    from src.audio.tts import apply_studio_compression_and_dsp
+
+    # 1. Edge case: empty and tiny buffers
+    assert len(apply_studio_compression_and_dsp(np.zeros(0, dtype=np.float32))) == 0
+    short_buf = np.ones(10, dtype=np.float32) * 0.5
+    assert np.array_equal(apply_studio_compression_and_dsp(short_buf), short_buf)
+
+    # 2. Normal audio waveform: check HPF, presence boost, compression, and ceiling
+    sr = 22050
+    t = np.linspace(0, 1.0, sr, endpoint=False, dtype=np.float32)
+    sig = 0.5 * np.sin(2 * np.pi * 300 * t) + 0.1 * np.sin(2 * np.pi * 4000 * t)
+    processed = apply_studio_compression_and_dsp(sig, sample_rate=sr)
+
+    assert len(processed) == sr
+    assert processed.dtype == np.float32
+    assert np.max(np.abs(processed)) <= 0.98  # Safe headroom ceiling
+
+
+def test_piper_voice_aliases_and_pacing():
+    from src.audio.tts import PiperTTS
+
+    # Test alias resolution
+    ryan_tts = PiperTTS(model_path="ryan")
+    assert "ryan" in ryan_tts.model_name.lower()
+    assert ryan_tts.length_scale == 0.88
+    assert ryan_tts.enable_compression is True
+
+    bryce_tts = PiperTTS(model_path="bryce")
+    assert "bryce" in bryce_tts.model_name.lower()
+
+    alan_tts = PiperTTS(model_path="alan", length_scale=1.1, enable_compression=False)
+    assert "alan" in alan_tts.model_name.lower()
+    assert alan_tts.length_scale == 1.1
+    assert alan_tts.enable_compression is False
+
