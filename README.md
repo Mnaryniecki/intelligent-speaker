@@ -19,13 +19,13 @@
 
 | Domain / Subsystem | Weight | Progress | Status | Real-World Implementation State |
 | :--- | :---: | :--- | :---: | :--- |
-| **OVERALL PROJECT & THESIS PROGRESS** | **100%** | `██████████░░░░░░░░░░░░░░░░░░░░` **25%** | 🟡 Realistic | Software simulated core implemented; hardware integration, physical assembly, and thesis pending |
+| **OVERALL PROJECT & THESIS PROGRESS** | **100%** | `████████░░░░░░░░░░░░░░░░░░░░░░` **20%** | 🟡 Realistic | Software simulated core implemented; literature review, hardware build, and thesis drafting pending |
 | **A. Software Architecture & Hybrid Router** | 20% | `████████████████████████░░░░░░` **75%** | 🟡 In Progress | Router, FastMCP, Web HUD implemented; end-to-end integration pending final physical hardware |
 | **B. Physical Audio Pipeline (Mic + Speaker Driver)** | 15% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | RPi 5 has no onboard DAC/ADC; component selection (I2S vs USB), wiring, ALSA tuning |
 | **C. Robot Hardware, ESP32 Firmware & Serial Link** | 20% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | No physical robot; FreeRTOS firmware, UART/USB-CDC configuration, power regulation |
 | **D. Acoustic Enclosure & 3D Printing** | 10% | `░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **0%** | 🔴 Unstarted | CAD modeling of sealed speaker back-box & mic isolation baffle, 3D printing, assembly |
 | **E. Empirical Benchmarking on Target Platform** | 15% | `██████░░░░░░░░░░░░░░░░░░░░░░░░` **20%** | 🟡 In Progress | 50-query dataset and runner scripts ready; awaiting physical RPi 5 and robot |
-| **F. Thesis Manuscript Drafting (LaTeX)** | 20% | `████░░░░░░░░░░░░░░░░░░░░░░░░░░` **15%** | 🟡 In Progress | Topic card and outline approved; drafting chapters 1–6 in progress |
+| **F. Thesis Manuscript Drafting (LaTeX)** | 20% | `██░░░░░░░░░░░░░░░░░░░░░░░░░░░░` **5%** | 🟡 In Progress | Topic card and outline approved; literature review and thesis chapters unstarted |
 
 > ⏱️ **Academic Semester Position:** Week 2 (formally start of Week 3) out of 15 weeks in the winter semester.  
 > 💡 **Key Hardware Bottleneck:** Bridging simulation to the physical embedded node (transducer selection, ESP32 firmware bring-up, eliminating acoustic feedback in the enclosure).
@@ -286,7 +286,7 @@ engineering_project/
 > ⚠️ **Implementation Status:** The software layer (3-tier router, DSP/speech synthesis algorithms, Three.js WebGL interface) has been implemented in simulation. **The physical hardware layer remains at zero percent** — the Raspberry Pi 5 is currently a "deaf and mute" board without physical audio transducers, an assembled robot, firmware, or an acoustic enclosure. Completing the physical hardware tasks in Weeks 3–4 is the critical upcoming milestone.
 
 ### 🗓️ Weeks 1–2: Literature Review (IoT, Edge AI, HRI), Environment Setup & Module Selection
-- [x] **Literature Review:** State-of-the-art analysis in Edge AI, micro-LLMs, HRI architectures, and IoT communication protocols.
+- [ ] **Literature Review:** State-of-the-art analysis in Edge AI, micro-LLMs, HRI architectures, and IoT communication protocols.
 - [x] **Environment Preparation:** Operating system configuration (Linux / Raspberry Pi OS 64-bit), Python 3.11/3.12 environment, virtual environment (`.venv`), and configuration file ([`config/settings.yaml`](file:///home/melgvor/Projects/engineering_project/config/settings.yaml)).
 - [x] **Module Selection & Evaluation:** Evaluation and integration of speech modules (`openWakeWord`, `faster-whisper` int8, `Piper ONNX` / `Qwen-TTS`).
 - [x] **Telemetry Architecture:** Unified `QueryContext` telemetry record with microsecond-level profiling (STT, routing, inference, TTS).
