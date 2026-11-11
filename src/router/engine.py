@@ -553,9 +553,18 @@ class HybridRouter:
         """
         Determine if tool specifications should be provided to the LAN model.
         Tools are enabled by default for an agent, EXCEPT for pure informational/conversational queries
-        (knowledge questions, explanations, jokes) to prevent hallucinated tool calls.
+        (knowledge questions, explanations, jokes, random words) to prevent hallucinated tool calls.
         """
         p = prompt.strip().lower()
+
+        # Generative text requests (words, jokes, stories, poems) do not need tools
+        text_gens = (
+            "random words", "random response", "random fact", "random sentence",
+            "say something", "talk to me", "write a", "list 10 words", "random thoughts"
+        )
+        if any(g in p for g in text_gens) or ("words" in p and not any(cue in p for cue in ("move", "arm", "robot", "gripper", "claw"))):
+            if not any(cue in p for cue in ("move", "arm", "robot", "gripper", "claw", "servo", "play", "timer")):
+                return False
 
         info_starts = (
             "what is", "what are", "whats", "what's",
@@ -637,16 +646,15 @@ class HybridRouter:
         telemetry = self.robot.get_telemetry()
         current_act_state = self.robot.get_state_summary()
         system_msg = (
-            "You are J.A.R.V.I.S., an intelligent robotics voice assistant for a Franka Emika Panda arm. "
+            "You are J.A.R.V.I.S., an intelligent voice assistant for robotics and smart speaker HRI. "
             "Keep answers concise and direct for text-to-speech. "
             f"Platform: {getattr(self.robot, 'robot_type', 'generic').upper()}. "
             f"Current telemetry: Bat={telemetry.get('battery_percent')}% Fault={telemetry.get('fault_code')}. "
             f"Current robot state: {current_act_state}.\n"
-            "Robotic Motion Rules:\n"
-            "1. When asked to move to points, waypoints, or positions, call 'move_cartesian(x, y, z)' for each point with valid coordinates. "
-            "Valid workspace: X in [15, 30], Y in [-20, 20], Z in [5, 25] (cm). Example default points: Point 1 (20, -10, 15), Point 2 (25, 0, 15), Point 3 (20, 10, 15).\n"
-            "2. When asked to open/close the gripper claw at points, interleave 'set_gripper(state=True)' (open) and 'set_gripper(state=False)' (close) after each 'move_cartesian'.\n"
-            "3. Output all planned steps sequentially."
+            "Rules:\n"
+            "1. ONLY perform robotic movements when the user explicitly asks the robot/arm to move, navigate, position, grab, or perform a physical motion routine.\n"
+            "2. When asked for N robot moves (e.g. '10 moves', '3 waypoints'), you MUST generate ALL N distinct 'move_cartesian(x, y, z)' tool calls in sequence with varied coordinates within workspace (X: 15-30, Y: -20-20, Z: 5-25 cm).\n"
+            "3. For words, speech, questions, stories, or conversational banter (e.g. '10 random words', 'tell me a joke'), reply directly with spoken text and DO NOT call robot tools."
         )
 
         enable_tools = self._should_enable_tools(prompt)
@@ -656,7 +664,7 @@ class HybridRouter:
                 {"role": "system", "content": system_msg},
                 {"role": "user", "content": prompt}
             ],
-            "options": {"temperature": 0.2},
+            "options": {"temperature": 0.6},
             "keep_alive": self.lan_keep_alive
         }
         if enable_tools:
@@ -750,7 +758,7 @@ class HybridRouter:
                             pass
 
             # 2e. If still empty, parse function call syntax from content (e.g. move_cartesian(x=20, y=-10, z=15))
-            if not parsed_actions and any(t in content for t in known_tools):
+            if not parsed_actions and enable_tools and any(t in content for t in known_tools):
                 import ast
                 fn_regex = re.compile(
                     r"\b(move_cartesian|set_gripper|step_servo|set_servo_angle|drive|trace_circle|emergency_stop)\s*\(([^)]*)\)",
