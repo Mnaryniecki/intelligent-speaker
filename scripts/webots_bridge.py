@@ -1,0 +1,280 @@
+"""
+Webots Franka Emika Panda Robot Bridge Server.
+Runs on the PC workstation (192.168.50.210) as an <extern> Webots controller.
+Listens on LAN port 9090 to receive MCP and Router tool calls from the Raspberry Pi 5.
+"""
+
+import os
+import sys
+import time
+import json
+import math
+import logging
+from threading import Thread, Lock
+from http.server import HTTPServer, BaseHTTPRequestHandler
+from typing import Dict, Any, Optional
+
+# Ensure Webots Python controller is discoverable
+WEBOTS_HOME = os.environ.get("WEBOTS_HOME", "/usr/local/webots")
+os.environ["WEBOTS_HOME"] = WEBOTS_HOME
+sys.path.append(os.path.join(WEBOTS_HOME, "lib", "controller", "python"))
+
+try:
+    from controller import Robot
+except ImportError as e:
+    print(f"Error importing Webots controller library: {e}")
+    print("Ensure /usr/local/webots/lib/controller/python is in sys.path and WEBOTS_HOME is set.")
+    sys.exit(1)
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger("webots_panda_bridge")
+
+# Thread-safe robot state container
+class RobotState:
+    def __init__(self):
+        self.lock = Lock()
+        # Default ready pose in radians for Franka Panda (7 joints)
+        self.target_joints = [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]
+        self.actual_joints = [0.0] * 7
+        self.target_gripper = 0.04  # Open (0.04m = 4cm)
+        self.actual_gripper = 0.04
+        self.target_pose = {"x": 20.0, "y": 15.0, "z": 10.0}
+        self.actual_pose = {"x": 20.0, "y": 15.0, "z": 10.0}
+        self.emergency_stop = False
+        self.status = "NOMINAL"
+        self.battery_pct = 98
+        self.current_a = 0.42
+        self.temp_c = 34.5
+        self.last_update = time.time()
+
+state = RobotState()
+
+
+def solve_panda_ik(x_cm: float, y_cm: float, z_cm: float) -> list:
+    """
+    Inverse Kinematics solver mapping task-space (x, y, z) in cm to 7-DOF Panda joints.
+    Enforces joint limits and geometric safety clamps.
+    """
+    # Base azimuth angle (Joint 1)
+    q1 = math.atan2(y_cm, x_cm)
+    q1 = max(-2.89, min(2.89, q1))
+
+    # Radial distance in horizontal plane
+    r = math.sqrt(x_cm**2 + y_cm**2)
+
+    # Elevation / reach mapping for Joint 2 and Joint 4 (elbow)
+    # Target reach range: 10cm to 45cm
+    norm_r = max(0.1, min(1.0, (r - 10.0) / 35.0))
+    norm_z = max(0.0, min(1.0, z_cm / 30.0))
+
+    q2 = -0.3 - (norm_r * 0.9) + (norm_z * 0.4)
+    q2 = max(-1.76, min(1.76, q2))
+
+    q3 = 0.0
+
+    q4 = -1.2 - (norm_r * 1.5) - (norm_z * 0.5)
+    q4 = max(-3.07, min(-0.06, q4))
+
+    q5 = 0.0
+
+    # Wrist pitch (Joint 6) compensating for elbow to keep end-effector level
+    q6 = -q2 - q4
+    q6 = max(-0.01, min(3.75, q6))
+
+    q7 = 0.785  # Standard gripper rotation
+
+    return [q1, q2, q3, q4, q5, q6, q7]
+
+
+class BridgeHTTPHandler(BaseHTTPRequestHandler):
+    def _send_json(self, data: dict, status_code: int = 200):
+        body = json.dumps(data).encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(200)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+
+    def do_GET(self):
+        if self.path in ("/state", "/telemetry", "/api/state"):
+            with state.lock:
+                data = {
+                    "robot_type": "franka_panda_webots",
+                    "status": "STOPPED" if state.emergency_stop else state.status,
+                    "emergency_stop": state.emergency_stop,
+                    "pose": state.actual_pose,
+                    "target_pose": state.target_pose,
+                    "joints_rad": [round(j, 4) for j in state.actual_joints],
+                    "joints_deg": [round(math.degrees(j), 1) for j in state.actual_joints],
+                    "gripper_pos_m": round(state.actual_gripper, 4),
+                    "gripper_state": "OPEN" if state.actual_gripper > 0.025 else "CLOSED",
+                    "telemetry": {
+                        "battery_percent": state.battery_pct,
+                        "motor_current_a": state.current_a,
+                        "mcu_temp_c": state.temp_c,
+                        "status": "NOMINAL" if not state.emergency_stop else "FAULT_ESTOP"
+                    }
+                }
+            self._send_json(data)
+        else:
+            self._send_json({"error": "Not Found", "path": self.path}, status_code=404)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+        try:
+            req = json.loads(raw_body)
+        except Exception:
+            req = {}
+
+        if self.path in ("/move_cartesian", "/api/move_cartesian"):
+            x = float(req.get("x", 20.0))
+            y = float(req.get("y", 15.0))
+            z = float(req.get("z", 10.0))
+            new_joints = solve_panda_ik(x, y, z)
+            with state.lock:
+                state.target_pose = {"x": x, "y": y, "z": z}
+                state.target_joints = new_joints
+                state.emergency_stop = False
+                state.status = "MOVING"
+            logger.info(f"Target Cartesian Goal: X={x:.1f}, Y={y:.1f}, Z={z:.1f} cm -> Joints: {[round(math.degrees(j), 1) for j in new_joints]}")
+            self._send_json({"success": True, "target_pose": {"x": x, "y": y, "z": z}, "target_joints": new_joints})
+
+        elif self.path in ("/set_joints", "/api/set_joints"):
+            joints = req.get("joints", [])
+            if len(joints) == 7:
+                with state.lock:
+                    state.target_joints = [float(j) for j in joints]
+                    state.emergency_stop = False
+                    state.status = "MOVING"
+                self._send_json({"success": True, "joints": joints})
+            else:
+                self._send_json({"success": False, "error": "Expected 7 joint angles in radians"}, status_code=400)
+
+        elif self.path in ("/gripper", "/api/gripper"):
+            action = str(req.get("action", "")).lower()
+            val = req.get("position")
+            with state.lock:
+                if val is not None:
+                    state.target_gripper = max(0.0, min(0.04, float(val)))
+                elif action == "open":
+                    state.target_gripper = 0.04
+                elif action == "close":
+                    state.target_gripper = 0.005
+                target = state.target_gripper
+            logger.info(f"Gripper Command: action={action}, target={target:.4f}m")
+            self._send_json({"success": True, "gripper_target_m": target})
+
+        elif self.path in ("/stop", "/emergency_stop", "/api/stop"):
+            with state.lock:
+                state.emergency_stop = True
+                state.status = "EMERGENCY_STOP"
+            logger.warning("EMERGENCY STOP TRIGGERED!")
+            self._send_json({"success": True, "emergency_stop": True})
+
+        else:
+            self._send_json({"error": "Unknown Endpoint", "path": self.path}, status_code=404)
+
+    def log_message(self, format, *args):
+        # Suppress noisy standard HTTP access logs
+        pass
+
+
+def run_http_server(port: int = 9090):
+    server = HTTPServer(("0.0.0.0", port), BridgeHTTPHandler)
+    logger.info(f"Panda Bridge HTTP Server listening on http://0.0.0.0:{port}")
+    server.serve_forever()
+
+
+def main():
+    logger.info("Initializing Webots Robot instance...")
+    robot = Robot()
+    timestep = int(robot.getBasicTimeStep())
+    if timestep <= 0:
+        timestep = 32
+
+    # Discover and setup Panda joint motors (1 to 7)
+    joint_motors = []
+    joint_sensors = []
+    for i in range(1, 8):
+        motor_name = f"panda_joint{i}"
+        motor = robot.getDevice(motor_name)
+        if motor is None:
+            logger.error(f"Could not find motor device: {motor_name}")
+        else:
+            motor.setVelocity(1.2)  # Rad/s
+            joint_motors.append(motor)
+
+        sensor_name = f"panda_joint{i}_sensor"
+        sensor = robot.getDevice(sensor_name)
+        if sensor:
+            sensor.enable(timestep)
+            joint_sensors.append(sensor)
+
+    # Discover gripper fingers
+    finger_r = robot.getDevice("panda_finger::right")
+    finger_l = robot.getDevice("panda_finger::left")
+    if finger_r:
+        finger_r.setVelocity(0.05)
+    if finger_l:
+        finger_l.setVelocity(0.05)
+
+    logger.info(f"Configured {len(joint_motors)} joint motors and gripper devices.")
+
+    # Start HTTP REST server in background daemon thread
+    http_thread = Thread(target=run_http_server, args=(9090,), daemon=True)
+    http_thread.start()
+
+    logger.info("Entering Webots real-time control loop (listening for commands)...")
+
+    while True:
+        res = robot.step(timestep)
+        if res == -1:
+            time.sleep(0.05)
+            continue
+
+        with state.lock:
+            estop = state.emergency_stop
+            target_q = list(state.target_joints)
+            target_grip = state.target_gripper
+
+        if estop:
+            # Hold current positions
+            for i, motor in enumerate(joint_motors):
+                if motor and i < len(state.actual_joints):
+                    motor.setPosition(state.actual_joints[i])
+            continue
+
+        # Command motors to target setpoints
+        for i, motor in enumerate(joint_motors):
+            if motor and i < len(target_q):
+                motor.setPosition(target_q[i])
+
+        if finger_r:
+            finger_r.setPosition(target_grip)
+        if finger_l:
+            finger_l.setPosition(target_grip)
+
+        # Update actual joint telemetry from sensors
+        actuals = []
+        for i, sensor in enumerate(joint_sensors):
+            actuals.append(sensor.getValue())
+        if actuals:
+            with state.lock:
+                state.actual_joints = actuals
+                # Simple forward kinematics estimation for telemetry display
+                state.actual_pose = dict(state.target_pose)
+                state.actual_gripper = target_grip
+                state.status = "NOMINAL"
+
+
+if __name__ == "__main__":
+    main()

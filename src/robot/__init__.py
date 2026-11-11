@@ -11,10 +11,14 @@ from .base import BaseRobot
 from .mock_robot import MockRobot
 from .serial_robot import SerialRobot
 from .gui_viewer import RobotGuiViewer
+from .webots_robot import WebotsRobot
 
 
 def load_robot(config_source: Union[str, Path, Dict[str, Any]] = None) -> BaseRobot:
-    """Factory function to instantiate the correct robot interface (Mock or Physical Serial)."""
+    """Factory function to instantiate the correct robot interface (Mock, Webots, or Physical Serial)."""
+    if isinstance(config_source, str) and config_source.lower() in ("webots", "panda", "webots_panda"):
+        return WebotsRobot()
+
     robots_dir = Path(__file__).resolve().parent.parent.parent / "config" / "robots"
 
     if config_source is None or config_source == "default":
@@ -45,8 +49,12 @@ def load_robot(config_source: Union[str, Path, Dict[str, Any]] = None) -> BaseRo
 
     if comm_mode == "mock":
         return MockRobot(config)
+    elif comm_mode == "webots":
+        host = config.get("communication", {}).get("host", "192.168.50.210")
+        port = int(config.get("communication", {}).get("port", 9090))
+        return WebotsRobot(host=host, port=port)
     else:
         return SerialRobot(config)
 
 
-__all__ = ["BaseRobot", "MockRobot", "SerialRobot", "RobotGuiViewer", "load_robot"]
+__all__ = ["BaseRobot", "MockRobot", "SerialRobot", "WebotsRobot", "RobotGuiViewer", "load_robot"]

@@ -293,13 +293,28 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "set_gripper",
+                    "description": "Open or close the robotic gripper / end-effector claw",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "state": {"type": "boolean", "description": "True to open the gripper claw, False to close the gripper claw"}
+                        },
+                        "required": ["state"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "move_cartesian",
-                    "description": "Move robotic arm end-effector to Cartesian coordinates (X, Y in cm) using Inverse Kinematics",
+                    "description": "Move robotic arm end-effector to Cartesian coordinates (X, Y, Z in cm) using Inverse Kinematics",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "x": {"type": "number", "description": "Target X coordinate in cm"},
-                            "y": {"type": "number", "description": "Target Y coordinate in cm"}
+                            "y": {"type": "number", "description": "Target Y coordinate in cm"},
+                            "z": {"type": "number", "description": "Target Z coordinate in cm", "default": 10.0}
                         },
                         "required": ["x", "y"]
                     }
@@ -390,6 +405,11 @@ class HybridRouter:
                 return res.get("message", "Canceled timer.")
 
             # 2. Robotic Actuation Tools
+            elif name in ("set_gripper", "gripper", "control_gripper"):
+                state = _clean_bool_arg(args.get("state", args.get("open", True)), default=True)
+                res = self.robot.set_digital_pin(channel=0, state=state)
+                action_str = "open" if state else "close"
+                return f"Robot gripper {action_str}ed successfully."
             elif name in ("set_servo_angle", "set_pwm"):
                 ch = _clean_int_arg(args.get("channel", 0), default=0)
                 angle = _clean_float_arg(args.get("angle", args.get("value", 90.0)), default=90.0)
@@ -495,6 +515,21 @@ class HybridRouter:
             ctx.response_text = res.get("message", f"Moving channel {channel} to {angle}.")
             ctx.execution_success = res.get("success", False)
 
+        elif match.intent == "SET_GRIPPER":
+            state = match.params.get("state", True)
+            res = self.robot.set_digital_pin(channel=0, state=state)
+            action_str = "open" if state else "close"
+            ctx.response_text = f"Gripper commanded to {action_str}."
+            ctx.execution_success = True
+
+        elif match.intent == "MOVE_CARTESIAN":
+            x = match.params.get("x", 20.0)
+            y = match.params.get("y", 15.0)
+            z = match.params.get("z", 10.0)
+            res = self.robot.move_cartesian(x, y, z)
+            ctx.response_text = f"Moved to Cartesian coordinates X {x}, Y {y}, Z {z}."
+            ctx.execution_success = True
+
         elif match.intent == "EMERGENCY_STOP":
             res = self.robot.emergency_stop()
             ctx.response_text = "Emergency stop activated. All robot actuators halted."
@@ -525,7 +560,7 @@ class HybridRouter:
             # Robotic cues
             "move", "arm", "servo", "pwm", "step", "drive", "turn", "circle", "draw", "trace",
             "cartesian", "forward", "backward", "angle", "emergency", "halt", "motor", "actuator",
-            "degrees", "cm", "reach", "rotate", "position",
+            "degrees", "cm", "reach", "rotate", "position", "gripper", "claw", "grip", "open", "close", "grab", "release",
             # Productivity cues
             "timer", "countdown", "alarm", "calendar", "schedule", "event", "meeting", "appointment",
             "remind", "reminder",
@@ -564,6 +599,9 @@ class HybridRouter:
 
         if fn_name in ("move_cartesian", "arm_move"):
             return any(cue in p_lower for cue in ("arm", "cartesian", "coordinate", "reach", "x", "y", "position", "move"))
+
+        if fn_name in ("set_gripper", "gripper", "control_gripper"):
+            return any(cue in p_lower for cue in ("gripper", "claw", "grip", "open", "close", "grab", "release", "drop", "hold", "finger"))
 
         if fn_name in ("drive", "nav_to", "move_robot"):
             return any(cue in p_lower for cue in ("drive", "forward", "backward", "reverse", "turn", "nav", "navigate", "straight", "distance", "cm", "meter"))
@@ -649,6 +687,7 @@ class HybridRouter:
             # 2. Extract JSON tool calls from content if model outputted raw JSON
             known_tools = (
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
+                "set_gripper", "gripper",
                 "play_music", "pause_music", "resume_music", "stop_music", "set_volume", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):

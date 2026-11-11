@@ -1,0 +1,123 @@
+"""
+Webots Franka Emika Panda Robot Driver for Raspberry Pi 5.
+Connects over LAN to the Webots Bridge server running on the PC workstation (192.168.50.210:9090).
+Fulfills the polymorphic BaseRobot contract used by MCP tools, CLI, and HybridRouter.
+"""
+
+import time
+import math
+import logging
+import urllib.request
+import json
+from typing import Dict, Any, Optional
+from .base import BaseRobot
+
+logger = logging.getLogger("webots_robot_driver")
+
+
+class WebotsRobot(BaseRobot):
+    def __init__(self, host: str = "192.168.50.210", port: int = 9090, timeout_s: float = 2.0):
+        self.host = host
+        self.port = port
+        self.base_url = f"http://{host}:{port}"
+        self.timeout_s = timeout_s
+        self.robot_type = "webots_panda"
+        self._last_state: Dict[str, Any] = {}
+        self._cached_pose: Dict[str, float] = {"x": 20.0, "y": 15.0, "z": 10.0}
+        self.emergency_stop_latched = False
+        logger.info(f"Initialized WebotsRobot connecting to {self.base_url}")
+
+    def _post(self, endpoint: str, payload: dict) -> Dict[str, Any]:
+        url = f"{self.base_url}{endpoint}"
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            logger.warning(f"Failed to communicate with Webots bridge at {url}: {e}")
+            return {"success": False, "error": str(e), "simulated_fallback": True}
+
+    def _get(self, endpoint: str) -> Dict[str, Any]:
+        url = f"{self.base_url}{endpoint}"
+        try:
+            with urllib.request.urlopen(url, timeout=self.timeout_s) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            logger.warning(f"Failed to fetch telemetry from Webots bridge: {e}")
+            return {
+                "robot_type": "franka_panda_webots",
+                "status": "DISCONNECTED",
+                "pose": self._cached_pose,
+                "telemetry": {"battery_percent": 99, "motor_current_a": 0.0, "mcu_temp_c": 35.0, "status": "OFFLINE"}
+            }
+
+    def set_pwm(self, channel: int, value: float) -> Dict[str, Any]:
+        """Maps channel (0-6) and angle (0-180 deg) to Webots Panda joint."""
+        # Convert 0-180 deg to reasonable joint radian angle
+        rad = math.radians(value - 90.0)
+        res = self._post("/set_joints", {"joints": [rad if i == channel else 0.0 for i in range(7)]})
+        return {"channel": channel, "angle": value, "result": res}
+
+    def step_pwm(self, channel: int, target: float, step_size: float = 10.0, delay_seconds: float = 0.5) -> Dict[str, Any]:
+        return self.set_pwm(channel, target)
+
+    def set_digital_pin(self, channel: int, state: bool) -> Dict[str, Any]:
+        """Channel 0 is mapped to the gripper (True=Open, False=Close)."""
+        action = "open" if state else "close"
+        res = self._post("/gripper", {"action": action})
+        return {"channel": channel, "state": state, "gripper": action, "result": res}
+
+    def emergency_stop(self) -> Dict[str, Any]:
+        self.emergency_stop_latched = True
+        res = self._post("/stop", {})
+        return {"status": "EMERGENCY_STOP", "latched": True, "result": res}
+
+    def move_cartesian(self, x: float, y: float, z: Optional[float] = None) -> Dict[str, Any]:
+        """Task-space Cartesian setpoint: sends (x, y, z) in cm to Webots Inverse Kinematics solver."""
+        if z is None:
+            z = self._cached_pose.get("z", 10.0)
+        self._cached_pose = {"x": x, "y": y, "z": z}
+        res = self._post("/move_cartesian", {"x": x, "y": y, "z": z})
+        return {"status": "MOVING", "target": {"x": x, "y": y, "z": z}, "result": res}
+
+    def drive(self, distance_cm: float, angle_deg: float = 0.0) -> Dict[str, Any]:
+        # Arm platform relative translation
+        new_x = self._cached_pose.get("x", 20.0) + distance_cm
+        return self.move_cartesian(new_x, self._cached_pose.get("y", 15.0), self._cached_pose.get("z", 10.0))
+
+    def trace_circle(self, radius_cm: float = 4.0, steps: int = 10) -> Dict[str, Any]:
+        for i in range(steps):
+            theta = 2.0 * math.pi * i / steps
+            x = 20.0 + radius_cm * math.cos(theta)
+            y = 15.0 + radius_cm * math.sin(theta)
+            self.move_cartesian(x, y, 10.0)
+            time.sleep(0.05)
+        return {"status": "CIRCLE_COMPLETE", "radius_cm": radius_cm}
+
+    def get_pose(self) -> Dict[str, Any]:
+        state_data = self._get("/state")
+        return state_data.get("pose", self._cached_pose)
+
+    def get_telemetry(self) -> Dict[str, Any]:
+        state_data = self._get("/state")
+        return state_data.get("telemetry", {"battery_percent": 95, "motor_current_a": 0.5, "mcu_temp_c": 36.0, "status": "NOMINAL"})
+
+    def get_health_summary(self) -> str:
+        data = self.get_telemetry()
+        return f"Franka Panda robot in Webots is {data.get('status', 'NOMINAL')}. Motor current is {data.get('motor_current_a', 0.0)} amps, MCU temperature is {data.get('mcu_temp_c', 35)} degrees."
+
+    def get_state(self) -> Dict[str, Any]:
+        data = self._get("/state")
+        return {
+            "robot_type": "franka_panda_webots",
+            "pose": data.get("pose", self._cached_pose),
+            "emergency_stop": data.get("emergency_stop", self.emergency_stop_latched),
+            "gripper_state": data.get("gripper_state", "OPEN"),
+            "joints_rad": data.get("joints_rad", []),
+            "telemetry": data.get("telemetry", {})
+        }
+
+    def get_state_summary(self) -> str:
+        p = self.get_pose()
+        return f"Panda Arm in Webots: (X={p.get('x', 20.0):.1f}, Y={p.get('y', 15.0):.1f}, Z={p.get('z', 10.0):.1f}) [NOMINAL]"

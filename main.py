@@ -41,8 +41,8 @@ Commands to try:
 
 def main():
     parser = argparse.ArgumentParser(description="Autonomous Intelligent Speaker HRI")
-    parser.add_argument("--robot", type=str, default="arm", choices=["arm", "mobile", "default"],
-                        help="Robot platform profile to load (arm: 3-DOF manipulator, mobile: 2-wheel parallel |--| differential drive, default: generic PWM)")
+    parser.add_argument("--robot", type=str, default="arm", choices=["arm", "mobile", "default", "webots"],
+                        help="Robot platform profile to load (arm: 3-DOF manipulator, mobile: 2-wheel differential drive, webots: Franka Panda Webots bridge)")
     parser.add_argument("--gui", action="store_true", help="Launch native 2D desktop Tkinter visualization window")
     parser.add_argument("--web", action="store_true", help="Launch J.A.R.V.I.S. Web Dashboard on http://localhost:8000")
     parser.add_argument("--port", type=int, default=8000, help="Port for Web Dashboard (default: 8000)")

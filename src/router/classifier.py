@@ -27,6 +27,14 @@ class DeterministicClassifier:
             r"(?:turn|rotate|move|set)\s+(?:(?:the\s+)?servo\s*(?:channel\s*)?(\d+)?\s+)?(?:to\s+)?(\d+(?:\.\d+)?)\s*(?:deg|degrees)?",
             re.IGNORECASE
         )
+        self.gripper_pattern = re.compile(
+            r"^(?:(open|close|release|grip|clamp)\s+(?:the\s+)?(?:gripper|claw|hand|fingers?)|(?:gripper|claw|hand)\s+(open|close))$",
+            re.IGNORECASE
+        )
+        self.cartesian_pattern = re.compile(
+            r"^(?:move|reach|go|position|set\s+position)(?:\s+(?:the\s+)?(?:arm|robot|gripper|hand))?\s+(?:to\s+)?(?:origin|home|x\s*[:=]?\s*(-?\d+(?:\.\d+)?)\s*(?:y\s*[:=]?\s*(-?\d+(?:\.\d+)?))?\s*(?:z\s*[:=]?\s*(-?\d+(?:\.\d+)?))?|coordinate[s]?\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(-?\d+(?:\.\d+)?))?)$",
+            re.IGNORECASE
+        )
         self.stop_pattern = re.compile(
             r"(?:emergency\s+stop|halt(?:\s+all)?|kill\s+power|stop(?:\s+now)?$|e-stop|freeze)",
             re.IGNORECASE
@@ -156,6 +164,47 @@ class DeterministicClassifier:
                 tier="EDGE",
                 confidence=1.0,
                 params={"channel": channel, "angle": angle}
+            )
+
+        # 3b. Gripper Actuation
+        grip_match = self.gripper_pattern.search(clean_text)
+        if grip_match:
+            action = (grip_match.group(1) or grip_match.group(2) or "open").lower()
+            state = action in ("open", "release")
+            return IntentMatch(
+                intent="SET_GRIPPER",
+                tier="EDGE",
+                confidence=1.0,
+                params={"state": state, "action": action}
+            )
+
+        # 3c. Cartesian Positioning
+        if clean_text.lower() in ("move to origin", "move to home", "home", "origin", "go home"):
+            return IntentMatch(
+                intent="MOVE_CARTESIAN",
+                tier="EDGE",
+                confidence=1.0,
+                params={"x": 20.0, "y": 0.0, "z": 15.0}
+            )
+
+        cart_match = self.cartesian_pattern.search(clean_text)
+        if cart_match:
+            g1, g2, g3, g4, g5, g6 = cart_match.groups()
+            if g1 is not None:
+                x = float(g1)
+                y = float(g2) if g2 is not None else 15.0
+                z = float(g3) if g3 is not None else 10.0
+            elif g4 is not None:
+                x = float(g4)
+                y = float(g5)
+                z = float(g6) if g6 is not None else 10.0
+            else:
+                x, y, z = 20.0, 15.0, 10.0
+            return IntentMatch(
+                intent="MOVE_CARTESIAN",
+                tier="EDGE",
+                confidence=1.0,
+                params={"x": x, "y": y, "z": z}
             )
 
         # 4. System Health & Diagnostics
