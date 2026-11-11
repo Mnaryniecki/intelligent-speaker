@@ -14,7 +14,12 @@ from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, Union
 import numpy as np
 import soundfile as sf
-import torch
+try:
+    import torch
+    HAS_TORCH = True
+except ImportError:
+    torch = None
+    HAS_TORCH = False
 import yaml
 
 logger = logging.getLogger("qwen_tts_engine")
@@ -394,6 +399,11 @@ class QwenTTS:
         device: Optional[str] = None,
         config_path: Optional[str] = None
     ):
+        if not HAS_TORCH:
+            raise RuntimeError(
+                "PyTorch is not installed in this environment. "
+                "For edge deployment (e.g. Raspberry Pi 5), use PiperTTS instead."
+            )
         # 1. Load config defaults from settings.yaml if available
         cfg_file = Path(config_path) if config_path else Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
         audio_cfg = {}

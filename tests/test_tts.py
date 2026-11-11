@@ -7,9 +7,18 @@ import io
 import wave
 import numpy as np
 import pytest
-from src.audio.tts import QwenTTS, get_qwen_tts, find_cached_snapshot
+from src.audio.tts import QwenTTS, get_qwen_tts, find_cached_snapshot, clean_text_for_speech
+
+try:
+    import torch
+    HAS_TORCH = True
+except ImportError:
+    HAS_TORCH = False
+
+requires_torch = pytest.mark.skipif(not HAS_TORCH, reason="PyTorch not installed (Edge/RPi environment)")
 
 
+@requires_torch
 def test_qwen_tts_initialization():
     tts = QwenTTS(model_name="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice", speaker="ryan", device="cpu")
     assert tts.speaker == "ryan"
@@ -18,6 +27,7 @@ def test_qwen_tts_initialization():
     assert tts.is_custom_voice_model is True
 
 
+@requires_torch
 def test_qwen_tts_singleton():
     t1 = get_qwen_tts()
     t2 = get_qwen_tts()
@@ -25,15 +35,15 @@ def test_qwen_tts_singleton():
 
 
 def test_clean_text_for_speech():
-    tts = QwenTTS(device="cpu")
     raw = "Hello **world**! Check [this link](https://example.com) and `print('code')`."
-    cleaned = tts.clean_text_for_speech(raw)
+    cleaned = clean_text_for_speech(raw)
     assert "**" not in cleaned
     assert "https://" not in cleaned
     assert "world" in cleaned
     assert "print('code')" in cleaned
 
 
+@requires_torch
 def test_find_cached_snapshot():
     # Should resolve existing cached model snapshot
     snapshot = find_cached_snapshot("Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice")
@@ -41,6 +51,7 @@ def test_find_cached_snapshot():
     assert "models--Qwen--Qwen3-TTS-12Hz-0.6B-CustomVoice" in snapshot
 
 
+@requires_torch
 def test_mock_synthesize_to_wav_bytes(monkeypatch):
     tts = QwenTTS(device="cpu")
 
@@ -84,12 +95,14 @@ def test_piper_tts_synthesize_to_wav_bytes():
 
 
 def test_get_tts_engine_selection():
-    from src.audio.tts import get_tts_engine, PiperTTS, QwenTTS
+    from src.audio.tts import get_tts_engine, PiperTTS
     piper_eng = get_tts_engine("piper")
     assert isinstance(piper_eng, PiperTTS)
 
-    qwen_eng = get_tts_engine("qwen")
-    assert isinstance(qwen_eng, QwenTTS)
+    if HAS_TORCH:
+        from src.audio.tts import QwenTTS
+        qwen_eng = get_tts_engine("qwen")
+        assert isinstance(qwen_eng, QwenTTS)
 
 
 def test_apply_studio_compression_and_dsp():
