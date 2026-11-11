@@ -558,17 +558,23 @@ class HybridRouter:
             "play", "music", "song", "track", "audio", "radio", "spotify", "playlist", "station",
             "volume", "sound", "tune", "tunes", "listen", "pause", "resume",
             # Robotic cues
-            "move", "arm", "servo", "pwm", "step", "drive", "turn", "circle", "draw", "trace",
-            "cartesian", "forward", "backward", "angle", "emergency", "halt", "motor", "actuator",
-            "degrees", "cm", "reach", "rotate", "position", "gripper", "claw", "grip", "open", "close", "grab", "release",
+            "move", "moves", "movement", "movements", "moving", "arm", "servo", "pwm", "step", "steps",
+            "drive", "turn", "turns", "circle", "draw", "trace", "cartesian", "forward", "backward",
+            "angle", "emergency", "halt", "motor", "motors", "actuator", "actuators", "degrees", "cm",
+            "reach", "rotate", "position", "positions", "gripper", "claw", "grip", "open", "close",
+            "grab", "release", "random", "action", "actions", "demo", "routine", "sequence", "trajectory",
+            "waypoints", "point", "points", "coordinate", "coordinates", "pick", "place",
             # Productivity cues
             "timer", "countdown", "alarm", "calendar", "schedule", "event", "meeting", "appointment",
             "remind", "reminder",
             # Imperative action verbs
-            "set", "add", "cancel"
+            "set", "add", "cancel", "do", "perform", "execute", "run"
         }
         tokens = set(re.findall(r"\b[a-z]+\b", p_lower))
-        return bool(tokens & action_words)
+        if tokens & action_words:
+            return True
+        stems = ("mov", "act", "rotat", "grip", "navig", "step", "posit", "coord", "traj", "point")
+        return any(any(t.startswith(s) for s in stems) for t in tokens)
 
     def _is_tool_call_valid(self, fn_name: str, fn_args: Dict[str, Any], prompt: str) -> bool:
         """
@@ -595,13 +601,13 @@ class HybridRouter:
 
         # 2. Robotic tools
         if fn_name in ("set_servo_angle", "set_pwm", "step_servo", "step_pwm"):
-            return any(cue in p_lower for cue in ("servo", "angle", "degree", "pwm", "step", "channel", "turn", "rotate"))
+            return any(cue in p_lower for cue in ("servo", "angle", "degree", "pwm", "step", "channel", "turn", "rotate", "random", "movement", "demo", "routine"))
 
         if fn_name in ("move_cartesian", "arm_move"):
-            return any(cue in p_lower for cue in ("arm", "cartesian", "coordinate", "reach", "x", "y", "position", "move"))
+            return any(cue in p_lower for cue in ("arm", "cartesian", "coordinate", "reach", "x", "y", "position", "move", "random", "demo", "routine", "point", "trajectory", "waypoint"))
 
         if fn_name in ("set_gripper", "gripper", "control_gripper"):
-            return any(cue in p_lower for cue in ("gripper", "claw", "grip", "open", "close", "grab", "release", "drop", "hold", "finger"))
+            return any(cue in p_lower for cue in ("gripper", "claw", "grip", "open", "close", "grab", "release", "drop", "hold", "finger", "random", "demo", "routine", "movement", "move"))
 
         if fn_name in ("drive", "nav_to", "move_robot"):
             return any(cue in p_lower for cue in ("drive", "forward", "backward", "reverse", "turn", "nav", "navigate", "straight", "distance", "cm", "meter"))
@@ -745,6 +751,46 @@ class HybridRouter:
                                 parsed_actions.append((obj["name"], obj.get("arguments", {})))
                         except Exception:
                             pass
+
+            # 2e. If still empty, parse function call syntax from content (e.g. move_cartesian(x=20, y=-10, z=15))
+            if not parsed_actions and any(t in content for t in known_tools):
+                import ast
+                fn_regex = re.compile(
+                    r"\b(move_cartesian|set_gripper|step_servo|set_servo_angle|drive|trace_circle|emergency_stop)\s*\(([^)]*)\)",
+                    re.IGNORECASE
+                )
+                for m in fn_regex.finditer(content):
+                    fn_name = m.group(1).lower()
+                    raw_args = m.group(2).strip()
+                    args = {}
+                    if raw_args:
+                        parts = [p.strip() for p in raw_args.split(",")]
+                        for p in parts:
+                            if "=" in p:
+                                k, v = p.split("=", 1)
+                                k = k.strip()
+                                v = v.strip()
+                                try:
+                                    args[k] = ast.literal_eval(v)
+                                except Exception:
+                                    args[k] = v
+                            else:
+                                try:
+                                    val = ast.literal_eval(p)
+                                except Exception:
+                                    val = p
+                                args[f"arg_{len(args)}"] = val
+
+                    # Map positional arguments to standard parameter keys
+                    if fn_name in ("move_cartesian", "arm_move"):
+                        for idx, k in enumerate(["x", "y", "z"]):
+                            if f"arg_{idx}" in args and k not in args:
+                                args[k] = args.pop(f"arg_{idx}")
+                    elif fn_name in ("set_gripper", "gripper"):
+                        if "arg_0" in args and "state" not in args:
+                            args["state"] = args.pop("arg_0")
+
+                    parsed_actions.append((fn_name, args))
 
             # 3. Filter actions through the Hallucination Validator
             valid_actions = [
