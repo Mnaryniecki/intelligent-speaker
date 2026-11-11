@@ -53,8 +53,14 @@ async def add_no_cache_headers(request, call_next):
     return response
 
 # Shared Router instance
+import os
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-router = HybridRouter()
+robot_name = os.getenv("ROBOT_TYPE", "webots")
+try:
+    _robot = load_robot(robot_name)
+    router = HybridRouter(robot=_robot)
+except Exception:
+    router = HybridRouter()
 
 
 class QueryRequest(BaseModel):

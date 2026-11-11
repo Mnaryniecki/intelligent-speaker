@@ -51,9 +51,11 @@ def main():
 
     # Launch Web Dashboard if flag is passed
     if args.web:
+        import os
         import uvicorn
+        os.environ["ROBOT_TYPE"] = args.robot
         from src.web.app import app
-        print(f"🌐 Launching J.A.R.V.I.S. Web Dashboard on http://localhost:{args.port} (Press Ctrl+C to stop)...")
+        print(f"🌐 Launching J.A.R.V.I.S. Web Dashboard ({args.robot.upper()}) on http://0.0.0.0:{args.port} (Press Ctrl+C to stop)...")
         uvicorn.run(app, host="0.0.0.0", port=args.port)
         return
 
