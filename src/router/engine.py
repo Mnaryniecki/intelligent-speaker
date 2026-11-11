@@ -549,21 +549,28 @@ class HybridRouter:
         ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
         return ctx
 
+    ROBOT_CUES = (
+        "robot", "robots", "arm", "panda", "franka", "hand", "claw", "gripper", "finger", "fingers",
+        "servo", "servos", "pwm", "joint", "joints", "motor", "motors", "actuator", "actuators",
+        "machine", "manipulator", "hardware", "device", "platform",
+        "move", "moves", "movement", "movements", "moving", "motion", "motions", "actuate",
+        "drive", "turn", "turns", "circle", "draw", "trace", "forward", "backward",
+        "angle", "emergency", "halt", "stop", "reach", "rotate", "open", "close",
+        "grab", "release", "pick", "place", "drop", "hold", "touch", "tap", "shake", "wave",
+        "position", "positions", "location", "locations", "pose", "poses", "point", "points",
+        "coordinate", "coordinates", "waypoint", "waypoints", "spot", "spots", "target", "targets",
+        "cartesian", "degree", "degrees", "cm", "x", "y", "z",
+        "demo", "random", "routine", "sequence", "trajectory", "path", "exercise"
+    )
+
     def _should_enable_tools(self, prompt: str) -> bool:
         """Determine if tool specifications should be provided to the LAN model based on action cues."""
         import re
         p_lower = prompt.lower()
-        action_words = {
+        action_words = set(self.ROBOT_CUES) | {
             # Media cues
             "play", "music", "song", "track", "audio", "radio", "spotify", "playlist", "station",
             "volume", "sound", "tune", "tunes", "listen", "pause", "resume",
-            # Robotic cues
-            "move", "moves", "movement", "movements", "moving", "arm", "servo", "pwm", "step", "steps",
-            "drive", "turn", "turns", "circle", "draw", "trace", "cartesian", "forward", "backward",
-            "angle", "emergency", "halt", "motor", "motors", "actuator", "actuators", "degrees", "cm",
-            "reach", "rotate", "position", "positions", "gripper", "claw", "grip", "open", "close",
-            "grab", "release", "random", "action", "actions", "demo", "routine", "sequence", "trajectory",
-            "waypoints", "point", "points", "coordinate", "coordinates", "pick", "place",
             # Productivity cues
             "timer", "countdown", "alarm", "calendar", "schedule", "event", "meeting", "appointment",
             "remind", "reminder",
@@ -599,24 +606,23 @@ class HybridRouter:
         if fn_name in ("set_volume", "volume"):
             return any(cue in p_lower for cue in ("volume", "loud", "quiet", "sound", "level", "percent", "%"))
 
-        # 2. Robotic tools
-        if fn_name in ("set_servo_angle", "set_pwm", "step_servo", "step_pwm"):
-            return any(cue in p_lower for cue in ("servo", "angle", "degree", "pwm", "step", "channel", "turn", "rotate", "random", "movement", "demo", "routine"))
+        # 2. Robotic tools (valid if any robotic/spatial/movement cue is present)
+        if fn_name in (
+            "move_cartesian", "arm_move", "set_gripper", "gripper", "control_gripper",
+            "set_servo_angle", "set_pwm", "step_servo", "step_pwm",
+            "drive", "nav_to", "move_robot", "trace_circle", "circle_move", "draw_circle",
+            "emergency_stop"
+        ):
+            return any(cue in p_lower for cue in self.ROBOT_CUES)
 
-        if fn_name in ("move_cartesian", "arm_move"):
-            return any(cue in p_lower for cue in ("arm", "cartesian", "coordinate", "reach", "x", "y", "position", "move", "random", "demo", "routine", "point", "trajectory", "waypoint"))
+        # 3. Calendar & Timer tools
+        if fn_name in ("add_calendar_event", "add_event", "create_event", "list_calendar_events", "get_calendar", "check_calendar"):
+            return any(cue in p_lower for cue in ("calendar", "schedule", "event", "meeting", "appointment", "agenda", "remind"))
 
-        if fn_name in ("set_gripper", "gripper", "control_gripper"):
-            return any(cue in p_lower for cue in ("gripper", "claw", "grip", "open", "close", "grab", "release", "drop", "hold", "finger", "random", "demo", "routine", "movement", "move"))
+        if fn_name in ("set_timer", "create_timer", "cancel_timer", "stop_timer"):
+            return any(cue in p_lower for cue in ("timer", "alarm", "countdown", "minute", "second", "hour"))
 
-        if fn_name in ("drive", "nav_to", "move_robot"):
-            return any(cue in p_lower for cue in ("drive", "forward", "backward", "reverse", "turn", "nav", "navigate", "straight", "distance", "cm", "meter"))
-
-        if fn_name in ("trace_circle", "circle_move", "draw_circle"):
-            return any(cue in p_lower for cue in ("circle", "trace", "draw", "round", "circular"))
-
-        if fn_name == "emergency_stop":
-            return any(cue in p_lower for cue in ("emergency", "stop", "halt", "kill", "freeze", "abort", "shut"))
+        return True
 
         # 3. Calendar & Timer tools
         if fn_name in ("add_calendar_event", "add_event", "create_event", "list_calendar_events", "get_calendar", "check_calendar"):
