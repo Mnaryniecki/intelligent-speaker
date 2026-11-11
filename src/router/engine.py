@@ -634,11 +634,16 @@ class HybridRouter:
         telemetry = self.robot.get_telemetry()
         current_act_state = self.robot.get_state_summary()
         system_msg = (
-            "You are J.A.R.V.I.S., an intelligent voice assistant supporting robotics and smart home IoT. "
-            "Keep answers concise, direct, and natural for text-to-speech. "
+            "You are J.A.R.V.I.S., an intelligent robotics voice assistant for a Franka Emika Panda arm. "
+            "Keep answers concise and direct for text-to-speech. "
             f"Platform: {getattr(self.robot, 'robot_type', 'generic').upper()}. "
             f"Current telemetry: Bat={telemetry.get('battery_percent')}% Fault={telemetry.get('fault_code')}. "
-            f"Current robot state: {current_act_state}."
+            f"Current robot state: {current_act_state}.\n"
+            "Robotic Motion Rules:\n"
+            "1. When asked to move to points, waypoints, or positions, call 'move_cartesian(x, y, z)' for each point with valid coordinates. "
+            "Valid workspace: X in [15, 30], Y in [-20, 20], Z in [5, 25] (cm). Example default points: Point 1 (20, -10, 15), Point 2 (25, 0, 15), Point 3 (20, 10, 15).\n"
+            "2. When asked to open/close the gripper claw at points, interleave 'set_gripper(state=True)' (open) and 'set_gripper(state=False)' (close) after each 'move_cartesian'.\n"
+            "3. Output all planned steps sequentially."
         )
 
         enable_tools = self._should_enable_tools(prompt)
@@ -749,9 +754,15 @@ class HybridRouter:
 
             if valid_actions:
                 messages = []
-                for fn_name, fn_args in valid_actions:
+                for i, (fn_name, fn_args) in enumerate(valid_actions):
                     action_msg = self._execute_tool(fn_name, fn_args, ctx)
                     messages.append(action_msg)
+                    if i < len(valid_actions) - 1:
+                        # Allow physical robot actuators time to execute the trajectory step before sending next setpoint
+                        if fn_name in ("set_gripper", "gripper", "control_gripper"):
+                            time.sleep(0.9)
+                        elif fn_name in ("move_cartesian", "arm_move", "step_servo", "drive", "trace_circle"):
+                            time.sleep(1.2)
 
                 if len(messages) > 1:
                     ctx.response_text = f"Executed {len(messages)}-step sequence: " + " -> ".join(messages)

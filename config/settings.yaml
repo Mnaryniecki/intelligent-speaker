@@ -2,8 +2,8 @@
 
 network:
   lan_ollama_host: "http://192.168.50.210:11434"
-  lan_model: "qwen2.5-coder:3b"
-  lan_timeout_s: 15.0
+  lan_model: "llama3.1:8b"
+  lan_timeout_s: 25.0
   lan_keep_alive: "24h"
 
 hardware:

@@ -31,13 +31,24 @@ def create_mcp_server(robot: BaseRobot) -> MCPServer:
     # =========================================================================
 
     @server.tool()
-    def move_cartesian(x: float, y: float, z: float = 0.0, steps: int = 8, delay_s: float = 0.08) -> str:
+    def move_cartesian(x: float, y: float, z: float = 10.0, steps: int = 8, delay_s: float = 0.08) -> str:
         """
-        Move robot manipulator arm to target Cartesian coordinates (X, Y in cm) in discrete, observable steps.
-        Uses on-device Inverse Kinematics (IK) to compute shoulder and elbow joint angles.
+        Move robot manipulator arm to target Cartesian coordinates (X, Y, Z in cm) in discrete, observable steps.
+        Uses on-device Inverse Kinematics (IK) to compute joint angles.
+        Valid workspace bounds: X in [15, 30], Y in [-20, 20], Z in [5, 25].
         """
         res = robot.move_cartesian(x=x, y=y, z=z)
-        return res.get("message", f"Moved arm to Cartesian (X={x}, Y={y})")
+        return res.get("message", f"Moved arm to Cartesian (X={x}, Y={y}, Z={z})")
+
+    @server.tool()
+    def set_gripper(state: bool) -> str:
+        """
+        Actuate the robot end-effector gripper claw.
+        Pass state=True to open the claw, state=False to close the claw.
+        """
+        res = robot.set_digital_pin(channel=0, state=state)
+        action_str = "opened" if state else "closed"
+        return res.get("message", f"Robot gripper {action_str} successfully.")
 
     @server.tool()
     def drive(distance_cm: float, angle_deg: float = 0.0, steps: int = 8, delay_s: float = 0.08) -> str:
