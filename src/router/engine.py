@@ -549,39 +549,33 @@ class HybridRouter:
         ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
         return ctx
 
-    ROBOT_CUES = (
-        "robot", "robots", "arm", "panda", "franka", "hand", "claw", "gripper", "finger", "fingers",
-        "servo", "servos", "pwm", "joint", "joints", "motor", "motors", "actuator", "actuators",
-        "machine", "manipulator", "hardware", "device", "platform",
-        "move", "moves", "movement", "movements", "moving", "motion", "motions", "actuate",
-        "drive", "turn", "turns", "circle", "draw", "trace", "forward", "backward",
-        "angle", "emergency", "halt", "stop", "reach", "rotate", "open", "close",
-        "grab", "release", "pick", "place", "drop", "hold", "touch", "tap", "shake", "wave",
-        "position", "positions", "location", "locations", "pose", "poses", "point", "points",
-        "coordinate", "coordinates", "waypoint", "waypoints", "spot", "spots", "target", "targets",
-        "cartesian", "degree", "degrees", "cm", "x", "y", "z",
-        "demo", "random", "routine", "sequence", "trajectory", "path", "exercise"
-    )
-
     def _should_enable_tools(self, prompt: str) -> bool:
-        """Determine if tool specifications should be provided to the LAN model based on action cues."""
-        import re
-        p_lower = prompt.lower()
-        action_words = set(self.ROBOT_CUES) | {
-            # Media cues
-            "play", "music", "song", "track", "audio", "radio", "spotify", "playlist", "station",
-            "volume", "sound", "tune", "tunes", "listen", "pause", "resume",
-            # Productivity cues
-            "timer", "countdown", "alarm", "calendar", "schedule", "event", "meeting", "appointment",
-            "remind", "reminder",
-            # Imperative action verbs
-            "set", "add", "cancel", "do", "perform", "execute", "run"
-        }
-        tokens = set(re.findall(r"\b[a-z]+\b", p_lower))
-        if tokens & action_words:
-            return True
-        stems = ("mov", "act", "rotat", "grip", "navig", "step", "posit", "coord", "traj", "point")
-        return any(any(t.startswith(s) for s in stems) for t in tokens)
+        """
+        Determine if tool specifications should be provided to the LAN model.
+        Tools are enabled by default for an agent, EXCEPT for pure informational/conversational queries
+        (knowledge questions, explanations, jokes) to prevent hallucinated tool calls.
+        """
+        p = prompt.strip().lower()
+
+        info_starts = (
+            "what is", "what are", "whats", "what's",
+            "who is", "who was", "who are",
+            "why is", "why are", "why does", "why do",
+            "where is", "where are",
+            "when was", "when is",
+            "how does", "how do", "how is",
+            "tell me a joke", "tell me a story", "tell me about",
+            "explain ", "describe ", "define "
+        )
+        if any(p.startswith(start) for start in info_starts):
+            # If the informational question explicitly asks for a physical robot action, re-enable
+            if not any(cue in p for cue in ("move", "arm", "gripper", "claw", "position", "play", "set timer")):
+                return False
+
+        if "give me a long sentence" in p or "give me a sentence" in p:
+            return False
+
+        return True
 
     def _is_tool_call_valid(self, fn_name: str, fn_args: Dict[str, Any], prompt: str) -> bool:
         """
@@ -590,7 +584,11 @@ class HybridRouter:
         """
         p_lower = prompt.lower()
 
-        # 1. Media tools
+        # 1. If the query was purely conversational, reject all tool calls
+        if not self._should_enable_tools(prompt):
+            return False
+
+        # 2. Media tools: guard against hallucinated play_music calls
         if fn_name in ("play_music", "play_audio", "play_track"):
             media_cues = ("play", "music", "song", "track", "audio", "radio", "spotify", "listen", "playlist", "station", "stream", "tune", "tunes")
             if not any(cue in p_lower for cue in media_cues):
@@ -606,15 +604,6 @@ class HybridRouter:
         if fn_name in ("set_volume", "volume"):
             return any(cue in p_lower for cue in ("volume", "loud", "quiet", "sound", "level", "percent", "%"))
 
-        # 2. Robotic tools (valid if any robotic/spatial/movement cue is present)
-        if fn_name in (
-            "move_cartesian", "arm_move", "set_gripper", "gripper", "control_gripper",
-            "set_servo_angle", "set_pwm", "step_servo", "step_pwm",
-            "drive", "nav_to", "move_robot", "trace_circle", "circle_move", "draw_circle",
-            "emergency_stop"
-        ):
-            return any(cue in p_lower for cue in self.ROBOT_CUES)
-
         # 3. Calendar & Timer tools
         if fn_name in ("add_calendar_event", "add_event", "create_event", "list_calendar_events", "get_calendar", "check_calendar"):
             return any(cue in p_lower for cue in ("calendar", "schedule", "event", "meeting", "appointment", "agenda", "remind"))
@@ -622,6 +611,8 @@ class HybridRouter:
         if fn_name in ("set_timer", "create_timer", "cancel_timer", "stop_timer"):
             return any(cue in p_lower for cue in ("timer", "alarm", "countdown", "minute", "second", "hour"))
 
+        # 4. Robotic tools (move_cartesian, set_gripper, step_servo, set_pwm, drive, trace_circle, emergency_stop)
+        # Any operational query reaching the LLM that results in a robotic actuation is permitted.
         return True
 
         # 3. Calendar & Timer tools
