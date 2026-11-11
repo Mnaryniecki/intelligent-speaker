@@ -812,9 +812,13 @@ class HybridRouter:
                 else:
                     ctx.response_text = messages[0]
             else:
-                # No valid actions. If content was solely raw JSON tool call, retrieve conversational reply
-                clean_content = content
-                if any(t in clean_content for t in known_tools) and (clean_content.strip().startswith("{") or clean_content.strip().startswith("[")):
+                # No valid actions. If content is empty (because the model emitted an invalid tool call)
+                # or content was solely raw JSON/tool syntax, query the LLM for a natural conversational reply
+                clean_content = content.strip()
+                is_raw_tool = any(t in clean_content for t in known_tools) and (
+                    clean_content.startswith("{") or clean_content.startswith("[") or "(" in clean_content
+                )
+                if not clean_content or is_raw_tool:
                     try:
                         followup = client.chat(
                             model=self.lan_model,
@@ -822,13 +826,13 @@ class HybridRouter:
                                 {"role": "system", "content": system_msg},
                                 {"role": "user", "content": prompt}
                             ],
-                            options={"temperature": 0.2},
+                            options={"temperature": 0.5},
                             keep_alive=self.lan_keep_alive
                         )
                         clean_content = followup.get("message", {}).get("content", "").strip()
                     except Exception:
                         clean_content = "All systems operational. How can I assist you?"
-                ctx.response_text = clean_content if clean_content else "Acknowledged."
+                ctx.response_text = clean_content if clean_content else "All systems operational. How can I assist you?"
 
         except Exception:
             ctx.response_text = "Processed request successfully."
