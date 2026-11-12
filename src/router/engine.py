@@ -103,6 +103,46 @@ def _clean_float_arg(val: Any, default: float = 0.0) -> float:
         return default
 
 
+def _format_jarvis_action_speech(prompt: str, valid_actions: list, model_content: str) -> str:
+    """Format an articulate, natural J.A.R.V.I.S. spoken response when tools are executed, avoiding raw coordinate reading."""
+    import re
+    clean_content = model_content.strip() if model_content else ""
+    clean_content = re.sub(r"```[\s\S]*?```", "", clean_content).strip()
+
+    # If the LLM provided natural dialogue alongside the tool call, use it directly
+    if clean_content and not clean_content.startswith("{") and not clean_content.startswith("[") and "(" not in clean_content:
+        return clean_content
+
+    p_lower = prompt.lower()
+    fn_names = [a[0] for a in valid_actions]
+
+    # Stacking / picking blocks
+    if any(w in p_lower for w in ("stack", "block", "box", "pick", "place", "put", "on top")):
+        return "Right away. Stacking the blocks on the tabletop now."
+
+    # Circular or geometric trajectories
+    if any(w in p_lower for w in ("circle", "circular", "round", "orbit")):
+        return "Tracing the circular path now."
+    if any(w in p_lower for w in ("square", "triangle", "shape", "wave", "trajectory")):
+        return "Executing the requested trajectory."
+
+    # Multi-step movements
+    if len(valid_actions) > 1:
+        return f"Executing {len(valid_actions)}-step motion sequence."
+
+    # Single actions
+    first_fn = fn_names[0] if fn_names else ""
+    if first_fn in ("set_gripper", "gripper"):
+        state = valid_actions[0][1].get("state", True)
+        return "Gripper opened." if state else "Gripper secured."
+    if first_fn in ("move_cartesian", "arm_move"):
+        return "Positioning the arm as commanded."
+    if first_fn in ("drive", "navigate"):
+        return "Navigating to position."
+
+    return "Executing your command now."
+
+
 class HybridRouter:
     """Core decision engine that routes queries to the optimal tier based on latency & reasoning needs."""
 
@@ -346,20 +386,6 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
-                    "name": "trace_circle",
-                    "description": "Generate and execute a circular trajectory (circle motion) in discrete steps for the robot",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "steps": {"type": "integer", "description": "Number of trajectory waypoints/steps around the circle", "default": 10},
-                            "radius_cm": {"type": "number", "description": "Radius of the circle in cm", "default": 4.0}
-                        }
-                    }
-                }
-            },
-            {
-                "type": "function",
-                "function": {
                     "name": "emergency_stop",
                     "description": "Emergency stop: cut power immediately to all motors and actuators",
                     "parameters": {"type": "object", "properties": {}}
@@ -526,8 +552,7 @@ class HybridRouter:
         elif match.intent == "SET_GRIPPER":
             state = match.params.get("state", True)
             res = self.robot.set_digital_pin(channel=0, state=state)
-            action_str = "open" if state else "close"
-            ctx.response_text = f"Gripper commanded to {action_str}."
+            ctx.response_text = "Gripper opened." if state else "Gripper secured."
             ctx.execution_success = True
 
         elif match.intent == "MOVE_CARTESIAN":
@@ -535,7 +560,7 @@ class HybridRouter:
             y = match.params.get("y", 15.0)
             z = match.params.get("z", 10.0)
             res = self.robot.move_cartesian(x, y, z)
-            ctx.response_text = f"Moved to Cartesian coordinates X {x}, Y {y}, Z {z}."
+            ctx.response_text = "Arm repositioned."
             ctx.execution_success = True
 
         elif match.intent == "EMERGENCY_STOP":
@@ -641,6 +666,46 @@ class HybridRouter:
 
         return True
 
+    def _get_system_prompt(self) -> str:
+        """Dynamic system prompt providing J.A.R.V.I.S. persona, tabletop context, and trajectory synthesis rules."""
+        telemetry = self.robot.get_telemetry()
+        current_act_state = self.robot.get_state_summary()
+        robot_type = getattr(self.robot, "robot_type", "generic").upper()
+
+        return (
+            "You are J.A.R.V.I.S., an exceptionally witty, articulate, and scientifically brilliant AI voice assistant "
+            "for robotics and smart speaker Human-Robot Interaction (HRI).\n\n"
+            "## Persona & Conversational Style:\n"
+            "- Speak with natural intelligence, charm, and dry British wit (like Tony Stark's J.A.R.V.I.S.).\n"
+            "- Keep spoken answers concise, elegant, and punchy for Text-to-Speech (1 to 3 sentences).\n"
+            "- NEVER use canned sycophantic fillers like 'Online and ready, sir', 'Systems nominal', 'Standing by', or robotic clichés.\n"
+            "- If the user makes an exclamation, joke, greeting, or philosophical remark, respond with genuine personality, humor, and intellectual engagement.\n\n"
+            f"## Robot Platform Context:\n"
+            f"- Platform: {robot_type}\n"
+            f"- Telemetry: Battery={telemetry.get('battery_percent', 99)}%, Actuators={current_act_state}\n"
+            "- Physical Workspace Limits: X: 15.0 to 35.0 cm, Y: -25.0 to 25.0 cm, Z: 5.0 to 30.0 cm.\n"
+            "- Tabletop surface height is at Z = 5.0 cm.\n"
+            "- Known Objects on the Table:\n"
+            "  * Block 1 (dark grey block): X = 20.0, Y = 10.0, Z = 5.0 cm (top surface at Z = 8.0 cm)\n"
+            "  * Block 2 (brown wood block): X = 20.0, Y = -8.0, Z = 5.0 cm (top surface at Z = 8.0 cm)\n"
+            "  * Red Storage Crate: X = 28.0, Y = -18.0, Z = 12.0 cm\n\n"
+            "## Spatial & Trajectory Planning Rules:\n"
+            "1. ONLY perform robotic movements when the user explicitly commands motion, positioning, picking, or physical action.\n"
+            "2. Geometric Motions (Circles, Squares, Waves): Do NOT look for a macro tool. YOU must mathematically calculate the sequence of Cartesian points and emit all individual `move_cartesian(x, y, z)` tool calls in order! For example, for a circle of radius R around center (Xc, Yc), compute sequential waypoints (Xc + R*cos(θ), Yc + R*sin(θ), Z) and emit each `move_cartesian` call in succession.\n"
+            "3. Stacking & Pick-and-Place: When asked to stack blocks or put one on top of the other (e.g. 'put the blocks one on top of the other', 'stack block 1 on block 2'):\n"
+            "   You must synthesize the full multi-step manipulation trajectory:\n"
+            "   a) `set_gripper(state=True)` [open claw]\n"
+            "   b) `move_cartesian(x=20.0, y=10.0, z=15.0)` [approach hover above source block]\n"
+            "   c) `move_cartesian(x=20.0, y=10.0, z=5.5)` [descend to grasp block]\n"
+            "   d) `set_gripper(state=False)` [close claw on block]\n"
+            "   e) `move_cartesian(x=20.0, y=10.0, z=16.0)` [lift block off table]\n"
+            "   f) `move_cartesian(x=20.0, y=-8.0, z=16.0)` [transit over target block]\n"
+            "   g) `move_cartesian(x=20.0, y=-8.0, z=8.5)` [lower block directly onto target block]\n"
+            "   h) `set_gripper(state=True)` [release claw to stack]\n"
+            "   i) `move_cartesian(x=20.0, y=-8.0, z=20.0)` [retract arm safely]\n"
+            "4. For conversational questions, humor, or explanations, reply directly with spoken text without calling tools."
+        )
+
     def _execute_tier2_lan(self, prompt: str, ctx: QueryContext) -> bool:
         """Attempt to offload reasoning query to local LAN Ollama instance with tool execution."""
         if not HAS_OLLAMA:
@@ -650,20 +715,7 @@ class HybridRouter:
         import json
         import re
 
-        # Fetch recent diagnostics & actuator state as live context
-        telemetry = self.robot.get_telemetry()
-        current_act_state = self.robot.get_state_summary()
-        system_msg = (
-            "You are J.A.R.V.I.S., an intelligent voice assistant for robotics and smart speaker HRI. "
-            "Keep answers concise and direct for text-to-speech. "
-            f"Platform: {getattr(self.robot, 'robot_type', 'generic').upper()}. "
-            f"Current telemetry: Bat={telemetry.get('battery_percent')}% Fault={telemetry.get('fault_code')}. "
-            f"Current robot state: {current_act_state}.\n"
-            "Rules:\n"
-            "1. ONLY perform robotic movements when the user explicitly asks the robot/arm to move, navigate, position, grab, or perform a physical motion routine.\n"
-            "2. When asked for N robot moves (e.g. '10 moves', '3 waypoints'), you MUST generate ALL N distinct 'move_cartesian(x, y, z)' tool calls in sequence with varied coordinates within workspace (X: 15-30, Y: -20-20, Z: 5-25 cm).\n"
-            "3. For words, speech, questions, stories, or conversational banter (e.g. '10 random words', 'tell me a joke'), reply directly with spoken text and DO NOT call robot tools."
-        )
+        system_msg = self._get_system_prompt()
 
         enable_tools = self._should_enable_tools(prompt)
         chat_kwargs = {
@@ -823,10 +875,7 @@ class HybridRouter:
                         elif fn_name in ("move_cartesian", "arm_move", "step_servo", "drive", "trace_circle"):
                             time.sleep(1.2)
 
-                if len(messages) > 1:
-                    ctx.response_text = f"Executed {len(messages)}-step sequence: " + " -> ".join(messages)
-                else:
-                    ctx.response_text = messages[0]
+                ctx.response_text = _format_jarvis_action_speech(prompt, valid_actions, content)
             else:
                 # No valid actions. If content is empty (because the model emitted an invalid tool call)
                 # or content was solely raw JSON/tool syntax, query the LLM for a natural conversational reply
@@ -883,19 +932,7 @@ class HybridRouter:
         import urllib.request
         import urllib.error
 
-        telemetry = self.robot.get_telemetry()
-        current_act_state = self.robot.get_state_summary()
-        system_msg = (
-            "You are J.A.R.V.I.S., an intelligent voice assistant for robotics and smart speaker HRI. "
-            "Keep answers concise and direct for text-to-speech. "
-            f"Platform: {getattr(self.robot, 'robot_type', 'generic').upper()}. "
-            f"Current telemetry: Bat={telemetry.get('battery_percent')}% Fault={telemetry.get('fault_code')}. "
-            f"Current robot state: {current_act_state}.\n"
-            "Rules:\n"
-            "1. ONLY perform robotic movements when the user explicitly asks the robot/arm to move, navigate, position, grab, or perform a physical motion routine.\n"
-            "2. When asked for N robot moves (e.g. '10 moves', '3 waypoints'), you MUST generate ALL N distinct 'move_cartesian(x, y, z)' tool calls in sequence with varied coordinates within workspace (X: 15-30, Y: -20-20, Z: 5-25 cm).\n"
-            "3. For words, speech, questions, stories, or conversational banter (e.g. '10 random words', 'tell me a joke'), reply directly with spoken text and DO NOT call robot tools."
-        )
+        system_msg = self._get_system_prompt()
 
         enable_tools = self._should_enable_tools(prompt)
         payload = {
@@ -1015,10 +1052,7 @@ class HybridRouter:
                         elif fn_name in ("move_cartesian", "arm_move", "step_servo", "drive", "trace_circle"):
                             time.sleep(1.2)
 
-                if len(messages) > 1:
-                    ctx.response_text = f"Executed {len(messages)}-step sequence: " + " -> ".join(messages)
-                else:
-                    ctx.response_text = messages[0]
+                ctx.response_text = _format_jarvis_action_speech(prompt, valid_actions, content)
             else:
                 ctx.response_text = content if content else "All systems operational. How can I assist you?"
 
