@@ -141,9 +141,9 @@ class HybridRouter:
 
         cloud_cfg = settings.get("cloud", {})
         self.cloud_enabled = cloud_cfg.get("enabled", False)
-        self.cloud_base_url = cloud_cfg.get("base_url", "http://192.168.50.210:20128/v1")
+        self.cloud_base_url = cloud_cfg.get("base_url", "http://192.168.50.210:20129/v1")
         self.cloud_api_key = cloud_cfg.get("api_key", "")
-        self.cloud_model = cloud_cfg.get("model", "auto")
+        self.cloud_model = cloud_cfg.get("model", "antigravity/gemini-3.5-flash-lite")
         self.cloud_timeout_s = float(cloud_cfg.get("timeout_s", 15.0))
         self.tier_preference = kwargs.get("tier_preference", "auto")
 
@@ -924,8 +924,14 @@ class HybridRouter:
         try:
             with urllib.request.urlopen(req, timeout=self.cloud_timeout_s) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-        except Exception:
-            # Fall back gracefully to offline response if cloud endpoint is unreachable
+        except Exception as e:
+            # Print diagnostic info to help debug connectivity or auth errors
+            print(f"\n⚠️ Cloud Tier Request to {url} failed: {e}")
+            if hasattr(e, "read"):
+                try:
+                    print(f"Server response: {e.read().decode('utf-8')}\n")
+                except Exception:
+                    pass
             self._execute_tier3_cloud_fallback(prompt, ctx)
             return True
 

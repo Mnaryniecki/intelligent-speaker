@@ -9,9 +9,9 @@ network:
 cloud:
   enabled: true
   provider: "omniroute"
-  base_url: "http://192.168.50.210:20128/v1"
+  base_url: "http://192.168.50.210:20129/v1"
   api_key: "sk-f09e75272f1cbdb8-2b2a93-cc720825"
-  model: "auto"
+  model: "antigravity/gemini-3.5-flash-lite"
   timeout_s: 15.0
 
 hardware:
