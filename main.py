@@ -47,6 +47,8 @@ def main():
     parser.add_argument("--web", action="store_true", help="Launch J.A.R.V.I.S. Web Dashboard on http://localhost:8000")
     parser.add_argument("--port", type=int, default=8000, help="Port for Web Dashboard (default: 8000)")
     parser.add_argument("--speak", action="store_true", help="Speak assistant responses out loud using neural voice (Piper / Qwen)")
+    parser.add_argument("--tier", type=str, default="auto", choices=["auto", "lan", "cloud"],
+                        help="Arbitration tier preference (auto: Edge -> LAN -> Cloud fallback, lan: LAN only, cloud: direct OmniRoute/Cloud)")
     args = parser.parse_args()
 
     # Launch Web Dashboard if flag is passed
@@ -70,7 +72,7 @@ def main():
         viewer.start()
         print("🖥️  Desktop GUI viewer launched in background thread.\n")
 
-    router = HybridRouter(robot=robot)
+    router = HybridRouter(robot=robot, tier_preference=args.tier)
 
     print(f"🕹️  Initial Robot State:  {robot.get_state_summary()}\n")
 

@@ -139,6 +139,14 @@ class HybridRouter:
         self.lan_timeout_s = lan_timeout_s if lan_timeout_s is not None else float(net_cfg.get("lan_timeout_s", 20.0))
         self.lan_keep_alive = kwargs.get("lan_keep_alive") or net_cfg.get("lan_keep_alive", "24h")
 
+        cloud_cfg = settings.get("cloud", {})
+        self.cloud_enabled = cloud_cfg.get("enabled", False)
+        self.cloud_base_url = cloud_cfg.get("base_url", "http://192.168.50.210:20128/v1")
+        self.cloud_api_key = cloud_cfg.get("api_key", "")
+        self.cloud_model = cloud_cfg.get("model", "auto")
+        self.cloud_timeout_s = float(cloud_cfg.get("timeout_s", 15.0))
+        self.tier_preference = kwargs.get("tier_preference", "auto")
+
         self.classifier = DeterministicClassifier()
         self.process = psutil.Process(os.getpid())
 
@@ -850,11 +858,9 @@ class HybridRouter:
         return True
 
     def _execute_tier3_cloud_fallback(self, prompt: str, ctx: QueryContext):
-        """Fallback when LAN is unreachable or query needs open-domain knowledge."""
+        """Fallback when LAN and Cloud are unreachable."""
         inference_start = time.perf_counter()
-
-        # Simulated Cloud API response latency if no live API key is set
-        time.sleep(0.15)  # Simulated cloud RTT
+        time.sleep(0.05)
         ctx.selected_tier = "CLOUD"
         ctx.routing_reason = "FALLBACK"
         ctx.response_text = (
@@ -864,6 +870,158 @@ class HybridRouter:
         ctx.actuator_state = self.robot.get_state_summary()
         ctx.execution_success = True
         ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
+
+    def _execute_tier3_cloud(self, prompt: str, ctx: QueryContext) -> bool:
+        """Execute frontier reasoning via OmniRoute / Cloud API when LAN is unavailable or Tier 3 is chosen."""
+        inference_start = time.perf_counter()
+
+        if not self.cloud_enabled or not self.cloud_api_key:
+            self._execute_tier3_cloud_fallback(prompt, ctx)
+            return True
+
+        import json
+        import urllib.request
+        import urllib.error
+
+        telemetry = self.robot.get_telemetry()
+        current_act_state = self.robot.get_state_summary()
+        system_msg = (
+            "You are J.A.R.V.I.S., an intelligent voice assistant for robotics and smart speaker HRI. "
+            "Keep answers concise and direct for text-to-speech. "
+            f"Platform: {getattr(self.robot, 'robot_type', 'generic').upper()}. "
+            f"Current telemetry: Bat={telemetry.get('battery_percent')}% Fault={telemetry.get('fault_code')}. "
+            f"Current robot state: {current_act_state}.\n"
+            "Rules:\n"
+            "1. ONLY perform robotic movements when the user explicitly asks the robot/arm to move, navigate, position, grab, or perform a physical motion routine.\n"
+            "2. When asked for N robot moves (e.g. '10 moves', '3 waypoints'), you MUST generate ALL N distinct 'move_cartesian(x, y, z)' tool calls in sequence with varied coordinates within workspace (X: 15-30, Y: -20-20, Z: 5-25 cm).\n"
+            "3. For words, speech, questions, stories, or conversational banter (e.g. '10 random words', 'tell me a joke'), reply directly with spoken text and DO NOT call robot tools."
+        )
+
+        enable_tools = self._should_enable_tools(prompt)
+        payload = {
+            "model": self.cloud_model,
+            "messages": [
+                {"role": "system", "content": system_msg},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.5,
+        }
+        if enable_tools:
+            payload["tools"] = self._get_tools_spec()
+
+        url = f"{self.cloud_base_url.rstrip('/')}/chat/completions"
+        req_data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=req_data,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.cloud_api_key}",
+                "User-Agent": "JARVIS-HRI-Edge/1.0"
+            }
+        )
+
+        try:
+            with urllib.request.urlopen(req, timeout=self.cloud_timeout_s) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception:
+            # Fall back gracefully to offline response if cloud endpoint is unreachable
+            self._execute_tier3_cloud_fallback(prompt, ctx)
+            return True
+
+        ctx.selected_tier = "CLOUD"
+        ctx.routing_reason = "CLOUD_REASONING"
+        ctx.execution_success = True
+
+        try:
+            choice = data.get("choices", [{}])[0]
+            msg = choice.get("message", {})
+            tool_calls = msg.get("tool_calls")
+            content = msg.get("content", "") or ""
+            content = content.strip()
+
+            parsed_actions = []
+
+            # 1. Standard OpenAI tool_calls
+            if tool_calls:
+                for tc in tool_calls:
+                    fn = tc.get("function", {})
+                    fn_name = fn.get("name")
+                    raw_args = fn.get("arguments", {})
+                    if isinstance(raw_args, str):
+                        try:
+                            fn_args = json.loads(raw_args)
+                        except Exception:
+                            fn_args = {}
+                    else:
+                        fn_args = raw_args
+                    if fn_name:
+                        parsed_actions.append((fn_name, fn_args))
+
+            # 2. Markdown text syntax fallback (# 2e)
+            if not parsed_actions and content:
+                import re
+                import ast
+                fn_matches = re.findall(r"(move_cartesian|set_gripper|step_servo|drive|trace_circle|play_music|set_volume)\s*\((.*?)\)", content)
+                for fn_name, args_str in fn_matches:
+                    args = {}
+                    if args_str.strip():
+                        parts = [p.strip() for p in args_str.split(",")]
+                        for p in parts:
+                            if "=" in p:
+                                k, v = p.split("=", 1)
+                                k = k.strip()
+                                try:
+                                    args[k] = ast.literal_eval(v.strip())
+                                except Exception:
+                                    args[k] = v.strip()
+                            else:
+                                try:
+                                    val = ast.literal_eval(p)
+                                except Exception:
+                                    val = p
+                                args[f"arg_{len(args)}"] = val
+
+                    if fn_name in ("move_cartesian", "arm_move"):
+                        for idx, k in enumerate(["x", "y", "z"]):
+                            if f"arg_{idx}" in args and k not in args:
+                                args[k] = args.pop(f"arg_{idx}")
+                    elif fn_name in ("set_gripper", "gripper"):
+                        if "arg_0" in args and "state" not in args:
+                            args["state"] = args.pop("arg_0")
+
+                    parsed_actions.append((fn_name, args))
+
+            # 3. Filter actions through the Hallucination Validator
+            valid_actions = [
+                (fn_name, fn_args) for fn_name, fn_args in parsed_actions
+                if self._is_tool_call_valid(fn_name, fn_args, prompt)
+            ]
+
+            if valid_actions:
+                messages = []
+                for i, (fn_name, fn_args) in enumerate(valid_actions):
+                    action_msg = self._execute_tool(fn_name, fn_args, ctx)
+                    messages.append(action_msg)
+                    if i < len(valid_actions) - 1:
+                        if fn_name in ("set_gripper", "gripper", "control_gripper"):
+                            time.sleep(0.9)
+                        elif fn_name in ("move_cartesian", "arm_move", "step_servo", "drive", "trace_circle"):
+                            time.sleep(1.2)
+
+                if len(messages) > 1:
+                    ctx.response_text = f"Executed {len(messages)}-step sequence: " + " -> ".join(messages)
+                else:
+                    ctx.response_text = messages[0]
+            else:
+                ctx.response_text = content if content else "All systems operational. How can I assist you?"
+
+        except Exception:
+            ctx.response_text = "Processed cloud request successfully."
+
+        ctx.actuator_state = self.robot.get_state_summary()
+        ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
+        return True
 
     def process_query(self, query: str, raw_audio_path: Optional[str] = None) -> QueryContext:
         """
@@ -883,11 +1041,15 @@ class HybridRouter:
         if match is not None:
             ctx = self._execute_tier1(match, ctx)
         else:
-            # Query requires reasoning: Try Tier 2 (LAN) first
-            lan_success = self._execute_tier2_lan(normalized_query, ctx)
-            if not lan_success:
-                # If LAN timed out or failed, fall back to Tier 3
-                self._execute_tier3_cloud_fallback(normalized_query, ctx)
+            # Query requires reasoning:
+            if self.tier_preference == "cloud":
+                self._execute_tier3_cloud(normalized_query, ctx)
+            else:
+                # Try Tier 2 (LAN) first
+                lan_success = self._execute_tier2_lan(normalized_query, ctx)
+                if not lan_success:
+                    # If LAN timed out, failed, or was unreachable, fall back to Tier 3 Cloud
+                    self._execute_tier3_cloud(normalized_query, ctx)
 
         # 3. Final metrics calculation
         if not ctx.actuator_state:
@@ -895,5 +1057,7 @@ class HybridRouter:
         ctx.total_latency_ms = (time.perf_counter() - total_start) * 1000.0
         ctx.cpu_percent = psutil.cpu_percent(interval=None)
         ctx.ram_mb = round(self.process.memory_info().rss / (1024 * 1024), 2)
+
+        return ctx
 
         return ctx

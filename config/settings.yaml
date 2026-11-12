@@ -6,6 +6,14 @@ network:
   lan_timeout_s: 25.0
   lan_keep_alive: "24h"
 
+cloud:
+  enabled: true
+  provider: "omniroute"
+  base_url: "http://192.168.50.210:20128/v1"
+  api_key: "sk-f09e75272f1cbdb8-2b2a93-cc720825"
+  model: "auto"
+  timeout_s: 15.0
+
 hardware:
   actuator_simulated_delay_ms: 15.0
   diagnostics_simulated_latency_ms: 10.0
