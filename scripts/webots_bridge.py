@@ -42,12 +42,25 @@ class RobotState:
         self.actual_pose = {"x": 20.0, "y": 15.0, "z": 10.0}
         self.emergency_stop = False
         self.status = "NOMINAL"
+        self.trajectory_queue = []
         self.battery_pct = 98
         self.current_a = 0.42
         self.temp_c = 34.5
         self.last_update = time.time()
 
 state = RobotState()
+
+# Official Webots panda_arm_demo table block target joints [Joint 2, Joint 4, Joint 6]
+BLOCK_POSITIONS = [
+    [0.37, -2.7, 2.9],    # Block 1 (dark grey)
+    [0.52, -2.37, 2.73],  # Block 2 (brown wood)
+    [0.74, -1.96, 2.53]   # Block 3 / target location
+]
+BLOCK_CLEARINGS = [
+    [-0.1, -2.78, 2.61],  # Approach/clearance above Block 1
+    [0.22, -2.48, 2.53],  # Approach/clearance above Block 2
+    [0.33, -2.18, 2.35]   # Approach/clearance above Block 3
+]
 
 
 def solve_panda_ik(x_cm: float, y_cm: float, z_cm: float) -> list:
@@ -173,6 +186,40 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
             logger.info(f"Gripper Command: action={action}, target={target:.4f}m")
             self._send_json({"success": True, "gripper_target_m": target})
 
+        elif self.path in ("/stack_blocks", "/api/stack_blocks", "/pick_and_place"):
+            src = int(req.get("source", 1)) - 1
+            dst = int(req.get("target", 2)) - 1
+            src = max(0, min(2, src))
+            dst = max(0, min(2, dst))
+
+            def make_q(joint_triple):
+                return [0.0, float(joint_triple[0]), 0.0, float(joint_triple[1]), 0.0, float(joint_triple[2]), 0.785]
+
+            # Custom elevation for stacking block on top of target
+            place_pos = list(BLOCK_POSITIONS[dst])
+            place_pos[0] -= 0.04
+            place_pos[1] += 0.04
+
+            # Trajectory sequence matching official Webots demo physics
+            waypoints = [
+                ({"joints": list(state.actual_joints), "gripper": 0.025, "desc": "Open hand"}, 15),
+                ({"joints": make_q(BLOCK_CLEARINGS[src]), "gripper": 0.025, "desc": f"Hover above Block {src+1}"}, 30),
+                ({"joints": make_q(BLOCK_POSITIONS[src]), "gripper": 0.025, "desc": f"Descend to Block {src+1}"}, 30),
+                ({"joints": make_q(BLOCK_POSITIONS[src]), "gripper": 0.012, "desc": f"Grasp Block {src+1}"}, 25),
+                ({"joints": make_q(BLOCK_CLEARINGS[src]), "gripper": 0.012, "desc": "Lift block"}, 30),
+                ({"joints": make_q(BLOCK_CLEARINGS[dst]), "gripper": 0.012, "desc": f"Transit over Block {dst+1}"}, 35),
+                ({"joints": make_q(place_pos), "gripper": 0.012, "desc": "Descend to stack"}, 30),
+                ({"joints": make_q(place_pos), "gripper": 0.025, "desc": "Release gripper"}, 20),
+                ({"joints": make_q(BLOCK_CLEARINGS[dst]), "gripper": 0.025, "desc": "Retract up"}, 30),
+                ({"joints": [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785], "gripper": 0.04, "desc": "Return home"}, 40),
+            ]
+            with state.lock:
+                state.trajectory_queue = waypoints
+                state.emergency_stop = False
+                state.status = f"STACKING_BLOCK_{src+1}_ON_{dst+1}"
+            logger.info(f"Queued block stacking routine: Block {src+1} -> Block {dst+1} ({len(waypoints)} waypoints)")
+            self._send_json({"success": True, "source": src + 1, "target": dst + 1, "waypoints": len(waypoints)})
+
         elif self.path in ("/stop", "/emergency_stop", "/api/stop"):
             with state.lock:
                 state.emergency_stop = True
@@ -243,6 +290,15 @@ def main():
 
         with state.lock:
             estop = state.emergency_stop
+            if state.trajectory_queue and not estop:
+                current_target, steps_left = state.trajectory_queue[0]
+                state.target_joints = current_target["joints"]
+                state.target_gripper = current_target["gripper"]
+                state.status = "EXEC_TRAJECTORY"
+                if steps_left <= 1:
+                    state.trajectory_queue.pop(0)
+                else:
+                    state.trajectory_queue[0] = (current_target, steps_left - 1)
             target_q = list(state.target_joints)
             target_grip = state.target_gripper
 
