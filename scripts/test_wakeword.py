@@ -66,6 +66,8 @@ def main():
     print("\n✅ Ready! Speak 'Hey Jarvis' into the microphone...")
     print("Press Ctrl+C to terminate.\n")
 
+    audio_q: queue.Queue = queue.Queue()
+
     # Auto-detect I2S hardware device
     target_dev = None
     capture_rate = args.rate
