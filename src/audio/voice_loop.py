@@ -278,7 +278,7 @@ def run_voice_loop(
                                         sr,
                                         detector=detector,
                                         audio_q=audio_q,
-                                        wake_threshold=0.75,
+                                        wake_threshold=0.45,
                                         allow_keyboard_interrupt=True,
                                     )
                                     if barge_res.get("barge_in"):
@@ -366,7 +366,14 @@ def run_voice_loop(
                         if speak and tts:
                             try:
                                 samples, sr = tts.synthesize(ctx.response_text)
-                                barge_res = play_speech_with_barge_in(samples, sr, detector=detector, audio_q=audio_q)
+                                barge_res = play_speech_with_barge_in(
+                                    samples,
+                                    sr,
+                                    detector=detector,
+                                    audio_q=audio_q,
+                                    wake_threshold=0.45,
+                                    allow_keyboard_interrupt=True,
+                                )
                                 if barge_res.get("barge_in"):
                                     pending_barge_in = True
                                     follow_up_active = False

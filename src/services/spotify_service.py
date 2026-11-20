@@ -936,8 +936,14 @@ class SpotifyService:
                         break
 
         if tracks:
-            lines = [f"{i+1}. '{t['name']}' by {t['artist']}" for i, t in enumerate(tracks[:limit])]
-            msg = f"Your top {len(lines)} songs this month are: {', '.join(lines)}."
+            # Format punchy, spoken summary (top 3) to keep speech under 5 seconds
+            sample_tracks = tracks[:3]
+            fmt_items = [f"'{t['name']}' by {t['artist'].split(',')[0].strip()}" for t in sample_tracks]
+            if len(fmt_items) > 1:
+                tracks_str = f"{', '.join(fmt_items[:-1])}, and {fmt_items[-1]}"
+            else:
+                tracks_str = fmt_items[0]
+            msg = f"Your top tracks this month include {tracks_str}."
             return {"success": True, "tracks": tracks[:limit], "message": msg}
 
         return {"success": False, "tracks": [], "message": "I couldn't retrieve your top tracks at this time."}

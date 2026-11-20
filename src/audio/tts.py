@@ -571,7 +571,7 @@ def play_speech_with_barge_in(
     sample_rate: int,
     detector=None,
     audio_q=None,
-    wake_threshold: float = 0.75,
+    wake_threshold: float = 0.45,
     allow_keyboard_interrupt: bool = True,
     volume_scale: float = 0.25,
 ) -> Dict[str, Any]:
@@ -580,7 +580,7 @@ def play_speech_with_barge_in(
     1. Wake-word barge-in ("Hey Jarvis" spoken by user during speech).
     2. Keyboard barge-in (user presses any key or Ctrl+C in terminal).
 
-    Requires 2 consecutive chunks (160ms) exceeding wake_threshold (default 0.75)
+    Requires 2 consecutive chunks (160ms) exceeding wake_threshold (default 0.45)
     to confirm genuine human speech and prevent any transient/echo false triggers.
     """
     if samples is None or len(samples) == 0:
@@ -669,13 +669,19 @@ def play_speech_with_barge_in(
                             chunk = audio_q.get_nowait()
                         except queue.Empty:
                             break
-                        is_det, name, score = detector.is_detected(chunk, threshold=wake_threshold)
-                        if is_det:
+
+                        scores = detector.predict(chunk)
+                        target_key = getattr(detector, "target_key", "hey_jarvis")
+                        score = float(scores.get(target_key, 0.0) if scores else 0.0)
+
+                        if score >= wake_threshold:
                             consecutive_hits += 1
                             if consecutive_hits >= 2:
                                 stop_speaking()
-                                print(f"\n\n🚨 >>> WAKE-WORD BARGE-IN! ('{name}', confidence: {score:.3f}) <<<")
-                                return {"interrupted": True, "barge_in": True, "wake_word": name, "score": score}
+                                if hasattr(detector, "reset"):
+                                    detector.reset(cooldown_seconds=0.0)
+                                print(f"\n\n🚨 >>> WAKE-WORD BARGE-IN! ('{target_key}', confidence: {score:.3f}) <<<")
+                                return {"interrupted": True, "barge_in": True, "wake_word": target_key, "score": score}
                         else:
                             consecutive_hits = 0
 

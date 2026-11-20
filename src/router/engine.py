@@ -889,15 +889,6 @@ class HybridRouter:
         # Any operational query reaching the LLM that results in a robotic actuation is permitted.
         return True
 
-        # 3. Calendar & Timer tools
-        if fn_name in ("add_calendar_event", "add_event", "create_event", "list_calendar_events", "get_calendar", "check_calendar"):
-            return any(cue in p_lower for cue in ("calendar", "schedule", "event", "meeting", "appointment", "agenda", "remind"))
-
-        if fn_name in ("set_timer", "create_timer", "cancel_timer", "stop_timer"):
-            return any(cue in p_lower for cue in ("timer", "alarm", "countdown", "minute", "second", "hour"))
-
-        return True
-
     def _get_system_prompt(self) -> str:
         """Dynamic system prompt providing J.A.R.V.I.S. persona, tabletop context, and trajectory synthesis rules."""
         telemetry = self.robot.get_telemetry()
@@ -924,7 +915,8 @@ class HybridRouter:
             "for robotics and smart speaker Human-Robot Interaction (HRI).\n\n"
             "## Persona & Conversational Style:\n"
             "- Speak with natural intelligence, charm, and dry British wit (like Tony Stark's J.A.R.V.I.S.).\n"
-            "- Keep spoken answers concise, elegant, and punchy for Text-to-Speech (1 to 3 sentences).\n"
+            "- Keep spoken answers strictly under 25 words: concise, elegant, and punchy for Text-to-Speech (1 to 2 sentences).\n"
+            "- NEVER drone on or read long lists of items or featured artists; summarize the top highlights in a single punchy sentence.\n"
             "- NEVER use canned sycophantic fillers like 'Online and ready, sir', 'Systems nominal', 'Standing by', or robotic clichés.\n"
             "- If the user makes an exclamation, joke, greeting, or philosophical remark, respond with genuine personality, humor, and intellectual engagement.\n\n"
             f"## Robot Platform Context:\n"
