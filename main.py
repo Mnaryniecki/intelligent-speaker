@@ -41,30 +41,45 @@ Commands to try:
 
 def main():
     parser = argparse.ArgumentParser(description="Autonomous Intelligent Speaker HRI")
-    parser.add_argument("--robot", type=str, default="arm", choices=["arm", "mobile", "default", "webots"],
+    parser.add_argument("--robot", type=str, default="webots", choices=["arm", "mobile", "default", "webots"],
                         help="Robot platform profile to load (arm: 3-DOF manipulator, mobile: 2-wheel differential drive, webots: Franka Panda Webots bridge)")
     parser.add_argument("--gui", action="store_true", help="Launch native 2D desktop Tkinter visualization window")
     parser.add_argument("--web", action="store_true", help="Launch J.A.R.V.I.S. Web Dashboard on http://localhost:8000")
     parser.add_argument("--port", type=int, default=8000, help="Port for Web Dashboard (default: 8000)")
     parser.add_argument("--speak", action="store_true", help="Speak assistant responses out loud using neural voice (Piper / Qwen)")
     parser.add_argument("--voice", action="store_true", help="Continuous hands-free voice loop activated by 'Hey Jarvis' wake-word")
-    parser.add_argument("--tier", type=str, default="cloud", choices=["auto", "lan", "cloud"],
-                        help="Arbitration tier preference (cloud: direct OmniRoute/Gemini Cloud, lan: LAN only, auto: Edge -> LAN -> Cloud fallback)")
+    parser.add_argument("--tier", type=str, default="auto", choices=["auto", "lan", "cloud"],
+                        help="Arbitration tier preference (auto: Edge -> LAN -> Cloud fallback, lan: LAN only, cloud: direct Cloud)")
     args = parser.parse_args()
-
-    # Launch Web Dashboard if flag is passed
-    if args.web:
-        import os
-        import uvicorn
-        os.environ["ROBOT_TYPE"] = args.robot
-        from src.web.app import app
-        print(f"🌐 Launching J.A.R.V.I.S. Web Dashboard ({args.robot.upper()}) on http://0.0.0.0:{args.port} (Press Ctrl+C to stop)...")
-        uvicorn.run(app, host="0.0.0.0", port=args.port)
-        return
 
     # Initialize robot interface based on flag
     robot = load_robot(args.robot)
     print_banner(getattr(robot, "robot_type", "generic"))
+
+    router = HybridRouter(robot=robot, tier_preference=args.tier)
+
+    # Launch Web Dashboard if requested
+    if args.web:
+        import os
+        import uvicorn
+        os.environ["ROBOT_TYPE"] = args.robot
+        import src.web.app as web_app
+        web_app.router = router
+
+        if not args.voice:
+            print(f"🌐 Launching J.A.R.V.I.S. Web Dashboard ({args.robot.upper()}) on http://0.0.0.0:{args.port} (Press Ctrl+C to stop)...")
+            uvicorn.run(web_app.app, host="0.0.0.0", port=args.port)
+            return
+        else:
+            import threading
+            web_thread = threading.Thread(
+                target=uvicorn.run,
+                args=(web_app.app,),
+                kwargs={"host": "0.0.0.0", "port": args.port, "log_level": "warning"},
+                daemon=True
+            )
+            web_thread.start()
+            print(f"🌐 J.A.R.V.I.S. Web Dashboard active on http://0.0.0.0:{args.port}\n")
 
     # Launch GUI viewer if flag is passed
     if args.gui:
@@ -72,8 +87,6 @@ def main():
         viewer = RobotGuiViewer(robot)
         viewer.start()
         print("🖥️  Desktop GUI viewer launched in background thread.\n")
-
-    router = HybridRouter(robot=robot, tier_preference=args.tier)
 
     print(f"🕹️  Initial Robot State:  {robot.get_state_summary()}\n")
 

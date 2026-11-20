@@ -1,0 +1,19 @@
+[Unit]
+Description=J.A.R.V.I.S. Autonomous Intelligent Speaker (Voice Loop & Web Companion)
+After=network.target sound.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/melgvor/engineering_project
+ExecStartPre=-/usr/bin/pkill -9 aplay
+ExecStart=/home/melgvor/engineering_project/.venv/bin/python3 main.py --voice --web --robot webots --tier auto
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=5
+
+# Audio & environment configuration
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

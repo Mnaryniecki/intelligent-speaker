@@ -1486,6 +1486,13 @@ class HybridRouter:
                     self._execute_tier3_cloud(normalized_query, ctx)
 
         # 3. Final metrics calculation and conversational memory record
+        self.last_query_text = query
+        self.last_response_text = ctx.response_text
+        self.last_tier = ctx.selected_tier
+        self.last_latency_ms = ctx.total_latency_ms
+        self.last_routing_latency_ms = ctx.routing_latency_ms
+        self.last_inference_latency_ms = ctx.inference_latency_ms
+
         if ctx.response_text:
             self.record_turn(query, ctx.response_text)
 

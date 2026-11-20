@@ -768,6 +768,23 @@ async function fetchState() {
     if (data.robot_type) {
       document.getElementById('robot-platform').textContent = data.robot_type.toUpperCase();
     }
+    if (data.last_response && data.last_response !== window.currentLastResponse) {
+      window.currentLastResponse = data.last_response;
+      const respEl = document.getElementById('ai-response-text');
+      if (respEl) respEl.textContent = `"${data.last_response}"`;
+      if (data.last_tier) {
+        const badge = document.getElementById('selected-tier-badge');
+        if (badge) {
+          badge.textContent = `[${data.last_tier}]`;
+          badge.style.backgroundColor = data.last_tier === 'EDGE' ? '#4CAF50' : (data.last_tier === 'LAN' ? '#2196F3' : '#FF9800');
+          badge.style.color = '#fff';
+        }
+      }
+      if (data.last_latency_ms) {
+        const latVal = document.getElementById('total-latency-val');
+        if (latVal) latVal.textContent = `${data.last_latency_ms.toFixed(1)} ms`;
+      }
+    }
   } catch (e) {}
 }
 

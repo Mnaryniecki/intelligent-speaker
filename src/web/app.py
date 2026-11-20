@@ -214,6 +214,12 @@ def get_system_state() -> Dict[str, Any]:
         "state": router.robot.get_state() if router.robot else {},
         "telemetry": router.robot.get_telemetry() if router.robot else {},
         "media": router.services.media.get_status() if router.services else {},
+        "last_query": getattr(router, "last_query_text", ""),
+        "last_response": getattr(router, "last_response_text", ""),
+        "last_tier": getattr(router, "last_tier", "EDGE"),
+        "last_latency_ms": getattr(router, "last_latency_ms", 0.0),
+        "last_routing_latency_ms": getattr(router, "last_routing_latency_ms", 0.0),
+        "last_inference_latency_ms": getattr(router, "last_inference_latency_ms", 0.0),
     }
 
 

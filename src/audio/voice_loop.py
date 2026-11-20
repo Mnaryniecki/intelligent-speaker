@@ -161,6 +161,17 @@ def run_voice_loop(
     pre_roll_chunks = []
     max_pre_roll = 4  # keep ~320ms before wake word
 
+    import signal
+
+    def _sigterm_handler(signum, frame):
+        raise KeyboardInterrupt
+
+    original_sigterm = signal.getsignal(signal.SIGTERM)
+    try:
+        signal.signal(signal.SIGTERM, _sigterm_handler)
+    except (ValueError, AttributeError):
+        pass
+
     try:
         with sd.InputStream(
             samplerate=capture_rate,
@@ -394,3 +405,13 @@ def run_voice_loop(
 
     except KeyboardInterrupt:
         print("\n\n👋 Voice loop stopped.")
+    finally:
+        try:
+            signal.signal(signal.SIGTERM, original_sigterm)
+        except (ValueError, AttributeError):
+            pass
+        try:
+            from src.audio.tts import stop_speaking
+            stop_speaking()
+        except Exception:
+            pass
