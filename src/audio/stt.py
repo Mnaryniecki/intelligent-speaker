@@ -14,6 +14,30 @@ import yaml
 logger = logging.getLogger("stt_engine")
 
 
+def clean_stt_hallucinations(text: str) -> str:
+    """
+    Deduplicates autoregressive token loops and repetition hallucinations
+    common in Whisper on short audio chunks or background silence.
+    E.g.: 'pause, pause, pause, pause, pause,' -> 'pause'
+          'thank you, thank you, thank you' -> 'thank you'
+    """
+    import re
+    s = text.strip()
+    if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
+        s = s[1:-1].strip()
+
+    # 1. Repeated multi-word clauses: 'X, X, X'
+    for _ in range(3):
+        s = re.sub(r'\b(.+?)(?:,\s*\1)+\b', r'\1', s, flags=re.IGNORECASE)
+
+    # 2. Repeated single words: 'pause, pause, pause' -> 'pause'
+    s = re.sub(r'\b(\w+)(?:[,\s]+\1\b)+', r'\1', s, flags=re.IGNORECASE)
+
+    # 3. Strip trailing punctuation
+    s = re.sub(r'[.!?,;:\"\'\s]+$', '', s).strip()
+    return s
+
+
 class WhisperTranscriber:
     """Wraps faster-whisper WhisperModel for local offline speech-to-text."""
 
@@ -122,11 +146,14 @@ class WhisperTranscriber:
                 initial_prompt=initial_prompt,
                 vad_filter=vad_filter,
                 temperature=0.0,
+                repetition_penalty=1.2,
+                no_repeat_ngram_size=3,
+                hallucination_silence_threshold=1.5,
                 condition_on_previous_text=False
             )
 
-            transcription = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
-            return transcription.strip()
+            raw_text = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
+            return clean_stt_hallucinations(raw_text)
 
         except Exception as e:
             if "out of memory" in str(e).lower() and self.device == "cuda":
@@ -141,10 +168,13 @@ class WhisperTranscriber:
                         initial_prompt=initial_prompt,
                         vad_filter=vad_filter,
                         temperature=0.0,
+                        repetition_penalty=1.2,
+                        no_repeat_ngram_size=3,
+                        hallucination_silence_threshold=1.5,
                         condition_on_previous_text=False
                     )
-                    transcription = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
-                    return transcription.strip()
+                    raw_text = " ".join(seg.text.strip() for seg in segments if seg.text.strip())
+                    return clean_stt_hallucinations(raw_text)
                 except Exception as fb_err:
                     logger.error(f"CPU STT fallback error: {fb_err}")
             logger.error(f"STT transcription error: {e}")

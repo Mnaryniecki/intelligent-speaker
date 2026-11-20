@@ -18,6 +18,17 @@ class IntentMatch:
     params: Dict[str, Any]
 
 
+def clean_stt_hallucinations(text: str) -> str:
+    """Deduplicates autoregressive Whisper token loops (e.g. 'pause, pause, pause' -> 'pause')."""
+    s = text.strip()
+    if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
+        s = s[1:-1].strip()
+    for _ in range(3):
+        s = re.sub(r'\b(.+?)(?:,\s*\1)+\b', r'\1', s, flags=re.IGNORECASE)
+    s = re.sub(r'\b(\w+)(?:[,\s]+\1\b)+', r'\1', s, flags=re.IGNORECASE)
+    return s.strip()
+
+
 class DeterministicClassifier:
     """Compiled regex pattern matcher for zero-latency on-device speaker and robot commands."""
 
@@ -142,13 +153,19 @@ class DeterministicClassifier:
         if not clean_text:
             return None
 
+        # Clean repetitive autoregressive STT loops: 'pause, pause, pause, pause, pause,' -> 'pause'
+        dedup_text = clean_stt_hallucinations(clean_text)
+
         # Normalize internal pauses/commas to single spaces for pattern matching
         # E.g. "Pause, music" -> "Pause music", "Hey, Jarvis" -> "Hey Jarvis"
         normalized_text = re.sub(r"[,;:]+", " ", clean_text)
         normalized_text = re.sub(r"\s+", " ", normalized_text).strip()
 
+        normalized_dedup = re.sub(r"[,;:]+", " ", dedup_text)
+        normalized_dedup = re.sub(r"\s+", " ", normalized_dedup).strip()
+
         # Target list of candidate forms to match against
-        candidates = (clean_text, normalized_text)
+        candidates = tuple(dict.fromkeys([clean_text, normalized_text, dedup_text, normalized_dedup]))
 
         # 0. Instant Speech Halt / Be Quiet (Highest priority instant mute)
         if any(self.speech_stop_pattern.match(c) for c in candidates):
