@@ -262,7 +262,7 @@ class SpotifyService:
 
         if HAS_SPOTIPY and c_id and c_secret:
             try:
-                scope = (
+                full_scope = (
                     "user-modify-playback-state "
                     "user-read-playback-state "
                     "user-read-currently-playing "
@@ -276,20 +276,41 @@ class SpotifyService:
                     client_id=c_id,
                     client_secret=c_secret,
                     redirect_uri=r_uri,
-                    scope=scope,
+                    scope=full_scope,
                     cache_path=str(cache_file),
                     open_browser=False
                 )
-                token_info = auth_manager.validate_token(auth_manager.cache_handler.get_cached_token())
+                cached = auth_manager.cache_handler.get_cached_token()
+                token_info = auth_manager.validate_token(cached)
                 if token_info:
                     self.sp = spotipy.Spotify(auth_manager=auth_manager)
                     self.is_authenticated = True
+                    self.has_taste_scope = True
                     self._find_target_device()
                 else:
-                    self.is_authenticated = False
-                    self.sp = None
+                    # Fallback to basic playback scope if cached token has not yet been granted expanded scopes
+                    base_scope = "user-modify-playback-state user-read-playback-state user-read-currently-playing"
+                    base_auth = SpotifyOAuth(
+                        client_id=c_id,
+                        client_secret=c_secret,
+                        redirect_uri=r_uri,
+                        scope=base_scope,
+                        cache_path=str(cache_file),
+                        open_browser=False
+                    )
+                    base_token = base_auth.validate_token(cached)
+                    if base_token:
+                        self.sp = spotipy.Spotify(auth_manager=base_auth)
+                        self.is_authenticated = True
+                        self.has_taste_scope = False
+                        self._find_target_device()
+                    else:
+                        self.is_authenticated = False
+                        self.has_taste_scope = False
+                        self.sp = None
             except Exception:
                 self.is_authenticated = False
+                self.has_taste_scope = False
                 self.sp = None
 
     def _run_mpris(self, *args) -> Optional[subprocess.CompletedProcess]:
