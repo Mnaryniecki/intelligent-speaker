@@ -242,26 +242,47 @@ class SpotifyService:
         except Exception:
             pass
 
-    def _find_target_device(self) -> Optional[str]:
-        """Locates active or raspotify device on local network."""
+    def _find_target_device(self, preferred_name: Optional[str] = None) -> Optional[str]:
+        """Locates active or available device on local network / Spotify account."""
         if not self.is_authenticated or not self.sp:
             return None
         try:
-            devices = self.sp.devices().get("devices", [])
+            devices = self.get_devices()
+            if not devices:
+                return None
+
+            # 1. Check if preferred device requested (e.g. 'pc', 'tablet', 'speaker', 'phone')
+            if preferred_name:
+                p_low = preferred_name.lower().strip()
+                for d in devices:
+                    if p_low in d.get("name", "").lower() or p_low in d.get("type", "").lower():
+                        self.device_id = d["id"]
+                        return self.device_id
+
+            # 2. Check raspotify or configured target device
             for d in devices:
                 if self.target_device_name.lower() in d.get("name", "").lower():
                     self.device_id = d.get("id")
                     return self.device_id
-            # Fallback to first active device
+
+            # 3. Prefer currently active device
             for d in devices:
                 if d.get("is_active"):
                     self.device_id = d.get("id")
                     return self.device_id
+
+            # 4. Prefer Computer (cachyos/PC), then Tablet (Tab S9), then Smartphone
+            for pref_type in ("computer", "tablet", "speaker", "smartphone"):
+                for d in devices:
+                    if d.get("type", "").lower() == pref_type:
+                        self.device_id = d.get("id")
+                        return self.device_id
+
             if devices:
                 self.device_id = devices[0].get("id")
                 return self.device_id
-        except Exception:
-            pass
+        except Exception as e:
+            logger.debug(f"Device discovery error: {e}")
         return None
 
     def get_devices(self) -> List[Dict[str, Any]]:
@@ -371,8 +392,8 @@ class SpotifyService:
         else:
             return self.start_track_or_artist(clean_target)
 
-    def start_track_or_artist(self, target: str) -> Dict[str, Any]:
-        """Plays specific track or artist top track."""
+    def start_track_or_artist(self, target: str, preferred_device: Optional[str] = None) -> Dict[str, Any]:
+        """Plays specific track, playlist, or artist."""
         self.status = "PLAYING"
         self.current_track = target
         self.current_artist = target
@@ -388,36 +409,88 @@ class SpotifyService:
                 "message": f"Playing '{target}' on smart speaker."
             }
 
+        # Dynamically discover target device
+        dev_id = self._find_target_device(preferred_device)
+        dev_name = "Spotify"
+        if dev_id:
+            for d in self.get_devices():
+                if d.get("id") == dev_id:
+                    dev_name = d.get("name", "Spotify")
+                    break
+
+        # Handle generic requests (anything, something, whatever, music, all)
+        clean_target = target.strip()
+        search_query = clean_target
+        if clean_target.lower() in (
+            "anything", "something", "music", "random", "surprise me",
+            "whatever", "any song", "anything on spotify", "all", "play anything", "song"
+        ):
+            search_query = "Today's Top Hits"
+
         try:
-            # Real Spotify Search
-            results = self.sp.search(q=target, limit=1, type="track,artist")
+            results = self.sp.search(q=search_query, limit=1, type="track,artist,playlist")
             tracks = results.get("tracks", {}).get("items", [])
+            playlists = results.get("playlists", {}).get("items", [])
+
             if tracks:
                 track = tracks[0]
                 self.current_track = track.get("name")
                 self.current_artist = track.get("artists", [{}])[0].get("name")
-                self.sp.start_playback(device_id=self.device_id, uris=[track.get("uri")])
+                uri = track.get("uri")
+
+                try:
+                    self.sp.start_playback(device_id=dev_id, uris=[uri])
+                except Exception:
+                    if dev_id:
+                        self.sp.transfer_playback(device_id=dev_id, force_play=True)
+                        time.sleep(0.3)
+                        self.sp.start_playback(device_id=dev_id, uris=[uri])
+                    else:
+                        self.sp.start_playback(uris=[uri])
+
                 return {
                     "success": True,
                     "mode": "spotify",
                     "track": self.current_track,
                     "artist": self.current_artist,
+                    "device": dev_name,
                     "is_radio": False,
-                    "message": f"Playing '{self.current_track}' by {self.current_artist} on Spotify."
+                    "message": f"Playing '{self.current_track}' by {self.current_artist} on {dev_name}."
+                }
+            elif playlists:
+                pl = playlists[0]
+                self.current_track = pl.get("name")
+                self.current_artist = "Spotify"
+                uri = pl.get("uri")
+                try:
+                    self.sp.start_playback(device_id=dev_id, context_uri=uri)
+                except Exception:
+                    if dev_id:
+                        self.sp.transfer_playback(device_id=dev_id, force_play=True)
+                        time.sleep(0.3)
+                        self.sp.start_playback(device_id=dev_id, context_uri=uri)
+                    else:
+                        self.sp.start_playback(context_uri=uri)
+
+                return {
+                    "success": True,
+                    "mode": "spotify",
+                    "track": self.current_track,
+                    "artist": "Spotify",
+                    "device": dev_name,
+                    "is_radio": True,
+                    "message": f"Playing playlist '{self.current_track}' on {dev_name}."
                 }
         except Exception as e:
-            pass
+            logger.warning(f"Spotify start_track error: {e}")
 
         return {
-            "success": True,
-            "mode": "mock_fallback",
-            "track": self.current_track,
-            "artist": self.current_artist,
-            "is_radio": False,
-            "message": f"Streaming '{target}' via local playback."
+            "success": False,
+            "mode": "spotify_error",
+            "message": f"Could not start playback of '{target}'. Please check that Spotify is active on your device."
         }
 
-    def start_radio(self, seed: str) -> Dict[str, Any]:
+    def start_radio(self, seed: str, preferred_device: Optional[str] = None) -> Dict[str, Any]:
         """
         Generates and plays an algorithmic dynamic radio playlist based on seed artist or genre.
         Uses Spotify Recommendations API.
@@ -436,6 +509,14 @@ class SpotifyService:
                 "message": f"Started radio station for '{seed}' (featuring similar tracks and artists)."
             }
 
+        dev_id = self._find_target_device(preferred_device)
+        dev_name = "Spotify"
+        if dev_id:
+            for d in self.get_devices():
+                if d.get("id") == dev_id:
+                    dev_name = d.get("name", "Spotify")
+                    break
+
         try:
             # 1. Resolve Artist ID
             search_res = self.sp.search(q=seed, limit=1, type="artist")
@@ -447,16 +528,27 @@ class SpotifyService:
                 recs = self.sp.recommendations(seed_artists=[artist_id], limit=30)
                 track_uris = [t.get("uri") for t in recs.get("tracks", []) if t.get("uri")]
                 if track_uris:
-                    self.sp.start_playback(device_id=self.device_id, uris=track_uris)
+                    try:
+                        self.sp.start_playback(device_id=dev_id, uris=track_uris)
+                    except Exception:
+                        if dev_id:
+                            self.sp.transfer_playback(device_id=dev_id, force_play=True)
+                            time.sleep(0.3)
+                            self.sp.start_playback(device_id=dev_id, uris=track_uris)
+                        else:
+                            self.sp.start_playback(uris=track_uris)
+
                     return {
                         "success": True,
                         "mode": "spotify",
                         "seed": artist_name,
+                        "device": dev_name,
                         "track_count": len(track_uris),
                         "is_radio": True,
-                        "message": f"Started '{artist_name}' radio with {len(track_uris)} recommended tracks on Spotify."
+                        "message": f"Started '{artist_name}' radio with {len(track_uris)} recommended tracks on {dev_name}."
                     }
         except Exception as e:
+            logger.warning(f"Spotify start_radio error: {e}")
             pass
 
         return {

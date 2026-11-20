@@ -139,6 +139,9 @@ def _format_jarvis_action_speech(prompt: str, valid_actions: list, model_content
         return "Positioning the arm as commanded."
     if first_fn in ("drive", "navigate"):
         return "Navigating to position."
+    if first_fn in ("play_music", "play_audio", "play_track"):
+        q = valid_actions[0][1].get("query", "music")
+        return f"Starting playback of {q} on Spotify."
 
     return "Executing your command now."
 
