@@ -163,6 +163,15 @@ def run_voice_loop(
                     except Exception:
                         pass
 
+                    # Purge chime audio and wake-phrase from queue before recording command
+                    time.sleep(0.05)
+                    while not audio_q.empty():
+                        try:
+                            audio_q.get_nowait()
+                        except Exception:
+                            break
+                    pre_roll_chunks.clear()
+
                     print("🎙️ Listening to command...")
 
                     def stream_generator():
@@ -174,7 +183,7 @@ def run_voice_loop(
 
                     recorded_speech = recorder.record_until_silence(
                         stream_generator(),
-                        pre_roll_chunks=pre_roll_chunks,
+                        pre_roll_chunks=None,
                         on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   "),
                     )
 

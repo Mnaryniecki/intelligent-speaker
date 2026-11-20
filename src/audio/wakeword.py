@@ -73,20 +73,29 @@ class WakeWordDetector:
                 resolved_model_path = str(candidates[0])
                 logger.info(f"Using local bundled wake-word model: {resolved_model_path}")
 
-        # 3. Initialize openWakeWord Model
+        # 3. Initialize openWakeWord Model (compatible with 0.4.x and 0.6.x)
+        import inspect
         from openwakeword.model import Model
 
         model_arg = [resolved_model_path] if resolved_model_path else [self.model_name]
         logger.info(
             f"Initializing openWakeWord (model={model_arg}, threshold={self.threshold}, "
-            f"debounce={self.debounce_seconds}s, framework=onnx)..."
+            f"debounce={self.debounce_seconds}s)..."
         )
 
-        self._model = Model(
-            wakeword_models=model_arg,
-            inference_framework="onnx",
-            vad_threshold=self.vad_threshold,
-        )
+        sig = inspect.signature(Model.__init__)
+        model_kwargs = {
+            "vad_threshold": self.vad_threshold,
+        }
+        if "inference_framework" in sig.parameters:
+            model_kwargs["inference_framework"] = "onnx"
+
+        if "wakeword_model_paths" in sig.parameters:
+            model_kwargs["wakeword_model_paths"] = model_arg
+        else:
+            model_kwargs["wakeword_models"] = model_arg
+
+        self._model = Model(**model_kwargs)
 
         # Store model key name as resolved by openWakeWord
         self.loaded_keys = list(self._model.models.keys())
@@ -133,10 +142,44 @@ class WakeWordDetector:
         highest_score = max(scores.values()) if scores else 0.0
         return False, None, float(highest_score)
 
-    def reset(self):
-        """Reset internal prediction buffers and cooldown."""
+    def reset(self, cooldown_seconds: Optional[float] = None):
+        """
+        Thoroughly purges openWakeWord internal feature and audio buffers,
+        flushes model state with silence, and enforces debounce cooldown.
+        """
         self._model.reset()
-        self._last_trigger_time = 0.0
+
+        # Purge preprocessor buffers (compatible with openWakeWord 0.4.x and 0.6.x)
+        if hasattr(self._model, "preprocessor"):
+            prep = self._model.preprocessor
+            if hasattr(prep, "raw_data_buffer"):
+                try:
+                    prep.raw_data_buffer.clear()
+                except Exception:
+                    pass
+            if hasattr(prep, "melspectrogram_buffer"):
+                try:
+                    prep.melspectrogram_buffer = np.ones((76, 32), dtype=np.float32)
+                except Exception:
+                    pass
+            if hasattr(prep, "accumulated_samples"):
+                prep.accumulated_samples = 0
+            if hasattr(prep, "feature_buffer"):
+                try:
+                    prep.feature_buffer = prep._get_embeddings(np.zeros(16000 * 3, dtype=np.int16))
+                except Exception:
+                    pass
+
+        # Flush model moving window with silence chunks
+        silence = np.zeros(1280, dtype=np.int16)
+        for _ in range(5):
+            try:
+                self._model.predict(silence)
+            except Exception:
+                pass
+
+        # Enforce debounce cooldown: do not allow re-triggering for at least debounce_seconds
+        self._last_trigger_time = time.time()
 
 
 class SpeechRecorder:
