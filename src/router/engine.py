@@ -261,6 +261,28 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "get_current_song",
+                    "description": "Retrieve information about the currently playing song title, artist, active device, and playback status on Spotify",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "transfer_playback",
+                    "description": "Transfer music playback to a specific target device ('cachyos', 'pc', 'tablet', 'phone')",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "device": {"type": "string", "description": "Target device name or category ('cachyos', 'pc', 'tablet', 'phone')"}
+                        },
+                        "required": ["device"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "set_volume",
                     "description": "Set speaker audio playback volume percentage (0 to 100)",
                     "parameters": {
@@ -446,6 +468,13 @@ class HybridRouter:
             elif name in ("previous_track", "prev_track"):
                 res = self.services.media.previous_track()
                 return res.get("message", "Returned to previous track.")
+            elif name in ("get_current_song", "get_current_track", "get_playback_status"):
+                info = self.services.media.get_current_playback_info()
+                return info.get("message", "No music is currently playing.")
+            elif name in ("transfer_playback", "switch_device"):
+                dev = _clean_str_arg(args.get("device", ""), default="pc")
+                res = self.services.media.spotify.transfer_playback(dev)
+                return res.get("message", f"Transferred playback to {dev}.")
             elif name in ("set_volume", "volume"):
                 lvl = _clean_int_arg(args.get("level", 70), default=70)
                 res = self.services.media.set_volume(lvl)
@@ -556,6 +585,11 @@ class HybridRouter:
             res = self.services.media.previous_track()
             ctx.response_text = res.get("message", "Returned to previous track.")
             ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "QUERY_CURRENT_TRACK":
+            info = self.services.media.get_current_playback_info()
+            ctx.response_text = info.get("message", "No music is currently playing.")
+            ctx.execution_success = True
 
         elif match.intent == "MEDIA_PLAY":
             raw_q = match.params.get("query", "")
@@ -729,6 +763,12 @@ class HybridRouter:
         if fn_name in ("pause_music", "pause_audio", "resume_music", "resume_audio", "stop_music", "stop_audio", "next_track", "previous_track", "skip_track"):
             return any(cue in p_lower for cue in ("pause", "resume", "stop", "unpause", "mute", "music", "playback", "audio", "next", "skip", "prev", "previous", "track", "song"))
 
+        if fn_name in ("get_current_song", "get_current_track", "get_playback_status"):
+            return any(cue in p_lower for cue in ("song", "track", "music", "artist", "playing", "current", "was", "what"))
+
+        if fn_name in ("transfer_playback", "switch_device"):
+            return any(cue in p_lower for cue in ("transfer", "switch", "move", "play on", "cast", "device", "pc", "cachyos", "tablet", "phone"))
+
         if fn_name in ("set_volume", "volume"):
             return any(cue in p_lower for cue in ("volume", "loud", "quiet", "sound", "level", "percent", "%"))
 
@@ -758,6 +798,14 @@ class HybridRouter:
         current_act_state = self.robot.get_state_summary()
         robot_type = getattr(self.robot, "robot_type", "generic").upper()
 
+        media_msg = ""
+        if hasattr(self, "services") and hasattr(self.services, "media"):
+            try:
+                media_info = self.services.media.get_current_playback_info()
+                media_msg = f"- Active Spotify Media: {media_info.get('message', 'No music playing.')}\n"
+            except Exception:
+                media_msg = ""
+
         return (
             "You are J.A.R.V.I.S., an exceptionally witty, articulate, and scientifically brilliant AI voice assistant "
             "for robotics and smart speaker Human-Robot Interaction (HRI).\n\n"
@@ -769,6 +817,7 @@ class HybridRouter:
             f"## Robot Platform Context:\n"
             f"- Platform: {robot_type}\n"
             f"- Telemetry: Battery={telemetry.get('battery_percent', 99)}%, Actuators={current_act_state}\n"
+            f"{media_msg}"
             "- Physical Workspace Limits: X: 15.0 to 35.0 cm, Y: -25.0 to 25.0 cm, Z: 5.0 to 30.0 cm.\n"
             "- Tabletop surface height is at Z = 5.0 cm.\n"
             "- Known Objects on the Table:\n"
@@ -790,7 +839,7 @@ class HybridRouter:
             "   h) `set_gripper(state=True)` [release claw to stack]\n"
             "   i) `move_cartesian(x=20.0, y=-8.0, z=20.0)` [retract arm safely]\n"
             "4. For conversational questions, humor, or explanations, reply directly with spoken text without calling tools.\n"
-            "5. Media Controls & Smart Speaker Tools: When the user commands playing, pausing, resuming, or stopping music, skipping tracks, adjusting volume, or timers/calendar, call the appropriate tool immediately (`play_music`, `pause_music`, `resume_music`, `stop_music`, `next_track`, `previous_track`, `set_volume`, `set_timer`, etc.). Never answer with conversational text alone when a media or physical action is requested."
+            "5. Media Controls & Smart Speaker Tools: When the user commands playing, pausing, resuming, or stopping music, skipping tracks, querying the current song, transferring playback, or setting timers/calendar, call the appropriate tool immediately (`play_music`, `pause_music`, `resume_music`, `stop_music`, `next_track`, `previous_track`, `get_current_song`, `transfer_playback`, `set_volume`, `set_timer`, etc.). Never claim you cannot check playback when `get_current_song` is available."
         )
 
     def _execute_tier2_lan(self, prompt: str, ctx: QueryContext) -> bool:
@@ -851,7 +900,7 @@ class HybridRouter:
             known_tools = (
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
-                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "transfer_playback", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)

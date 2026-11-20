@@ -60,3 +60,7 @@ class MediaService:
     def get_status(self) -> Dict[str, Any]:
         """Retrieve current media playback summary."""
         return self.spotify.get_status()
+
+    def get_current_playback_info(self) -> Dict[str, Any]:
+        """Retrieve detailed live playback telemetry and status message."""
+        return self.spotify.get_current_playback_info()

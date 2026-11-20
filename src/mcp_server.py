@@ -16,6 +16,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from mcp.server.mcpserver import MCPServer
 from src.robot import load_robot, BaseRobot
+from src.services import get_speaker_services
 
 
 def create_mcp_server(robot: BaseRobot) -> MCPServer:
@@ -93,6 +94,71 @@ def create_mcp_server(robot: BaseRobot) -> MCPServer:
         return res.get("message", "EMERGENCY STOP ACTIVATED: All actuators halted.")
 
     # =========================================================================
+    # 1b. MCP TOOLS (Spotify & Smart Speaker Media Controls)
+    # =========================================================================
+
+    services = get_speaker_services()
+
+    @server.tool()
+    def play_music(query: str) -> str:
+        """
+        Play a song, artist, album, or radio on Spotify with structured candidate ranking.
+        Examples: 'Warsaw by Eclipse', 'something by kets4eki', '6arelyhuman radio'.
+        """
+        res = services.media.play(query)
+        return res.get("message", f"Playing '{query}' on Spotify.")
+
+    @server.tool()
+    def pause_music() -> str:
+        """Pause currently playing audio on Spotify."""
+        res = services.media.pause()
+        return res.get("message", "Paused playback.")
+
+    @server.tool()
+    def resume_music() -> str:
+        """Resume paused audio on Spotify."""
+        res = services.media.resume()
+        return res.get("message", "Resumed playback.")
+
+    @server.tool()
+    def stop_music() -> str:
+        """Stop Spotify audio playback."""
+        res = services.media.stop()
+        return res.get("message", "Spotify playback stopped.")
+
+    @server.tool()
+    def next_track() -> str:
+        """Skip to the next song on Spotify."""
+        res = services.media.next_track()
+        return res.get("message", "Skipped to next track.")
+
+    @server.tool()
+    def previous_track() -> str:
+        """Return to the previous song on Spotify."""
+        res = services.media.previous_track()
+        return res.get("message", "Returned to previous track.")
+
+    @server.tool()
+    def get_current_song() -> str:
+        """
+        Retrieve live playback status, active device, and metadata of the currently playing song on Spotify.
+        """
+        info = services.media.get_current_playback_info()
+        return info.get("message", "No music is currently playing.")
+
+    @server.tool()
+    def set_volume(level: int) -> str:
+        """Set Spotify speaker volume percentage (0 to 100)."""
+        res = services.media.set_volume(level)
+        return res.get("message", f"Volume set to {level}%.")
+
+    @server.tool()
+    def transfer_playback(device: str) -> str:
+        """Transfer Spotify playback to a specific device ('cachyos', 'pc', 'tablet', 'phone')."""
+        res = services.media.spotify.transfer_playback(device)
+        return res.get("message", f"Transferred playback to {device}.")
+
+    # =========================================================================
     # 2. MCP RESOURCES (Passive Telemetry & Live Hardware State)
     # =========================================================================
 
@@ -111,6 +177,14 @@ def create_mcp_server(robot: BaseRobot) -> MCPServer:
         """
         state = robot.get_state()
         return json.dumps(state, indent=2)
+
+    @server.resource("spotify://playback")
+    def get_spotify_playback() -> str:
+        """
+        Live playback status snapshot: currently playing song, artist, album, device, volume, and playback state.
+        """
+        info = services.media.get_current_playback_info()
+        return json.dumps(info, indent=2)
 
     # =========================================================================
     # 3. MCP PROMPTS (Pre-structured Workflows & Diagnostic Templates)

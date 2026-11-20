@@ -81,6 +81,10 @@ class DeterministicClassifier:
             r"(?:set\s+)?volume\s+(?:to\s+)?(\d+)\s*%?",
             re.IGNORECASE
         )
+        self.current_song_pattern = re.compile(
+            r"^(?:(?:what(?:'s|\s+is|\s+was)?|was)(?:\s+the)?\s+(?:current\s+)?(?:song|track|music|artist|playing)|what\s+song\s+is\s+(?:this|playing)|what\s+is\s+playing|current\s+(?:song|track)|what\s+are\s+we\s+listening\s+to)[.!?]*$",
+            re.IGNORECASE
+        )
 
         # 3. Smart Speaker Clock, Date & Timers Patterns
         self.time_pattern = re.compile(
@@ -138,8 +142,16 @@ class DeterministicClassifier:
         if not clean_text:
             return None
 
+        # Normalize internal pauses/commas to single spaces for pattern matching
+        # E.g. "Pause, music" -> "Pause music", "Hey, Jarvis" -> "Hey Jarvis"
+        normalized_text = re.sub(r"[,;:]+", " ", clean_text)
+        normalized_text = re.sub(r"\s+", " ", normalized_text).strip()
+
+        # Target list of candidate forms to match against
+        candidates = (clean_text, normalized_text)
+
         # 0. Instant Speech Halt / Be Quiet (Highest priority instant mute)
-        if self.speech_stop_pattern.match(clean_text):
+        if any(self.speech_stop_pattern.match(c) for c in candidates):
             return IntentMatch(
                 intent="STOP_SPEECH",
                 tier="EDGE",
@@ -147,38 +159,45 @@ class DeterministicClassifier:
                 params={}
             )
 
-        # 1. Media Stop / Pause / Resume / Skip (Check before generic emergency stop to avoid collision)
-        if self.media_stop_pattern.search(clean_text):
+        # 1. Media Stop / Pause / Resume / Skip / Current Track
+        if any(self.media_stop_pattern.search(c) for c in candidates):
             return IntentMatch(
                 intent="MEDIA_STOP",
                 tier="EDGE",
                 confidence=1.0,
                 params={}
             )
-        if self.media_pause_pattern.search(clean_text):
+        if any(self.media_pause_pattern.search(c) for c in candidates):
             return IntentMatch(
                 intent="MEDIA_PAUSE",
                 tier="EDGE",
                 confidence=1.0,
                 params={}
             )
-        if self.media_resume_pattern.search(clean_text):
+        if any(self.media_resume_pattern.search(c) for c in candidates):
             return IntentMatch(
                 intent="MEDIA_RESUME",
                 tier="EDGE",
                 confidence=1.0,
                 params={}
             )
-        if self.media_next_pattern.search(clean_text):
+        if any(self.media_next_pattern.search(c) for c in candidates):
             return IntentMatch(
                 intent="MEDIA_NEXT",
                 tier="EDGE",
                 confidence=1.0,
                 params={}
             )
-        if self.media_prev_pattern.search(clean_text):
+        if any(self.media_prev_pattern.search(c) for c in candidates):
             return IntentMatch(
                 intent="MEDIA_PREV",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+        if any(self.current_song_pattern.match(c) for c in candidates):
+            return IntentMatch(
+                intent="QUERY_CURRENT_TRACK",
                 tier="EDGE",
                 confidence=1.0,
                 params={}

@@ -12,12 +12,28 @@ import time
 from pathlib import Path
 from typing import Dict, Any, Optional, List, Tuple
 
+from dataclasses import dataclass
+
 try:
     import spotipy
     from spotipy.oauth2 import SpotifyOAuth
     HAS_SPOTIPY = True
 except ImportError:
     HAS_SPOTIPY = False
+
+
+@dataclass
+class ParsedMusicQuery:
+    query_type: str  # "artist", "track_by_artist", "general"
+    track: Optional[str] = None
+    artist: Optional[str] = None
+    clean_query: str = ""
+    is_radio: bool = False
+
+    def __iter__(self):
+        # Enables backwards-compatible tuple unpacking: target, is_radio = parse_music_query(q)
+        yield self.clean_query
+        yield self.is_radio
 
 
 def _get_mpris_env() -> Dict[str, str]:
@@ -31,18 +47,34 @@ def _get_mpris_env() -> Dict[str, str]:
 
 # Phonetic mapping dictionary for stylized leetspeak and non-standard artist names
 PHONETIC_ARTIST_MAP = {
+    # 6arelyhuman
     "barely human": "6arelyhuman",
     "barelyhuman": "6arelyhuman",
     "six barely human": "6arelyhuman",
     "6 barely human": "6arelyhuman",
+    # d3r
     "d three r": "d3r",
     "d 3 r": "d3r",
     "d-3-r": "d3r",
     "deer": "d3r",  # Common Whisper phoneme confusion
+    # kets4eki
+    "ketsaki": "kets4eki",
+    "ketsuki": "kets4eki",
     "kets for eki": "kets4eki",
     "kets 4 eki": "kets4eki",
     "ketsaeki": "kets4eki",
     "kets4eki": "kets4eki",
+    # hubithekid
+    "who will be the kid": "hubithekid",
+    "kubi dekiz": "hubithekid",
+    "hubi the kid": "hubithekid",
+    "who be the kid": "hubithekid",
+    "kubi the kid": "hubithekid",
+    "hubithekid": "hubithekid",
+    # odetari
+    "odetari": "odetari",
+    "ode tari": "odetari",
+    # asteria & others
     "asteria": "asteria",
     "hoshie star": "hoshie star",
     "odetta jorg": "odetta jorg"
@@ -52,7 +84,7 @@ PHONETIC_ARTIST_MAP = {
 def normalize_artist_entity(text: str) -> str:
     """
     Normalizes spoken/transcribed query terms into accurate stylized artist names.
-    E.g.: 'barely human' -> '6arelyhuman', 'd three r' -> 'd3r', 'kets for eki' -> 'kets4eki'.
+    E.g.: 'barely human' -> '6arelyhuman', 'ketsaki' -> 'kets4eki', 'hubi the kid' -> 'hubithekid'.
     """
     normalized = text.strip()
     
@@ -66,16 +98,16 @@ def normalize_artist_entity(text: str) -> str:
     return normalized
 
 
-def parse_music_query(query: str) -> Tuple[str, bool]:
+def parse_music_query(query: str) -> ParsedMusicQuery:
     """
-    Parses a user music request into a clean target query and a boolean flag indicating if 'radio' was requested.
-    E.g.: 'play 6arelyhuman radio' -> ('6arelyhuman', True)
-          'put on d3r' -> ('d3r', False)
+    Parses a user music request into a structured ParsedMusicQuery.
+    Identifies artist queries ('something by X', 'music from X'),
+    track by artist ('Warsaw by Eclipse'), or radio requests.
+    Supports unpacking: `clean_target, is_radio = parse_music_query(q)`.
     """
     clean = query.strip()
-    # Strip leading voice verbs
     clean = re.sub(r"^(?:play|put\s+on|start|listen\s+to|stream)\s+", "", clean, flags=re.IGNORECASE)
-    clean = re.sub(r"^(?:the\s+)?(?:song|track|music|artist)\s+(?:by\s+)?", "", clean, flags=re.IGNORECASE)
+    clean = re.sub(r"[.!?]+$", "", clean).strip()
 
     # Detect radio keywords
     is_radio = False
@@ -90,9 +122,47 @@ def parse_music_query(query: str) -> Tuple[str, bool]:
             clean = re.sub(pat, "", clean, flags=re.IGNORECASE).strip()
             break
 
-    # Normalize stylized names
-    clean = normalize_artist_entity(clean)
-    return clean, is_radio
+    # Pattern A: "something by / from <artist>" or "music by / from <artist>"
+    art_only_m = re.match(
+        r"^(?:something|anything|some(?:\s+songs?|\s+tracks?|\s+music)?|music|songs?|tracks?)\s+(?:by|from|of)\s+(.+)$",
+        clean,
+        flags=re.IGNORECASE
+    )
+    if art_only_m:
+        artist_target = normalize_artist_entity(art_only_m.group(1).strip())
+        return ParsedMusicQuery(
+            query_type="artist",
+            artist=artist_target,
+            clean_query=artist_target,
+            is_radio=is_radio
+        )
+
+    # Pattern B: "<track> by <artist>" or "<track> from <artist>"
+    # E.g. "Warsaw by Eclipse", "Party addict by kets4eki"
+    by_m = re.match(r"^(.+?)\s+(?:by|from)\s+(.+)$", clean, flags=re.IGNORECASE)
+    if by_m:
+        track_part = by_m.group(1).strip()
+        art_part = normalize_artist_entity(by_m.group(2).strip())
+        track_part = re.sub(r"^(?:the\s+)?(?:song|track)\s+", "", track_part, flags=re.IGNORECASE).strip()
+        combined = f"{track_part} {art_part}"
+        return ParsedMusicQuery(
+            query_type="track_by_artist",
+            track=track_part,
+            artist=art_part,
+            clean_query=combined,
+            is_radio=is_radio
+        )
+
+    # Pattern C: General query (e.g. "Faster n Harder", "some synthwave", "kets4eki")
+    clean = re.sub(r"^some\s+", "", clean, flags=re.IGNORECASE).strip()
+    clean = re.sub(r"^(?:the\s+)?(?:song|track|music|artist)\s+(?:by\s+)?", "", clean, flags=re.IGNORECASE).strip()
+    normalized = normalize_artist_entity(clean)
+
+    return ParsedMusicQuery(
+        query_type="general",
+        clean_query=normalized,
+        is_radio=is_radio
+    )
 
 
 class SpotifyService:
@@ -358,24 +428,24 @@ class SpotifyService:
         Handles phonetic mapping, radio detection, and playback dispatch.
         Prioritizes native Linux MPRIS desktop playerctl control, falling back to Web API or Mock.
         """
-        clean_target, is_radio = parse_music_query(raw_query)
+        parsed = parse_music_query(raw_query)
 
         if self._is_mpris_available():
-            search_query = f"{clean_target} radio" if is_radio else clean_target
+            search_query = f"{parsed.clean_query} radio" if parsed.is_radio else parsed.clean_query
             self._run_mpris("open", f"spotify:search:{search_query}")
             time.sleep(0.2)
             self._run_mpris("play")
             self.status = "PLAYING"
-            self.is_radio_mode = is_radio
+            self.is_radio_mode = parsed.is_radio
             time.sleep(0.15)
             self._sync_mpris_state()
             if not self.current_track or self.current_track == "None":
-                self.current_track = f"{clean_target} Radio" if is_radio else clean_target
-                self.current_artist = clean_target
+                self.current_track = f"{parsed.clean_query} Radio" if parsed.is_radio else parsed.clean_query
+                self.current_artist = parsed.clean_query
 
             msg = (
                 f"Playing '{self.current_track}' by {self.current_artist} on Spotify."
-                if not is_radio
+                if not parsed.is_radio
                 else f"Started algorithmic radio for '{self.current_artist}' on Spotify."
             )
             return {
@@ -383,20 +453,25 @@ class SpotifyService:
                 "mode": "mpris",
                 "track": self.current_track,
                 "artist": self.current_artist,
-                "is_radio": is_radio,
+                "is_radio": parsed.is_radio,
                 "message": msg
             }
 
-        if is_radio:
-            return self.start_radio(clean_target)
+        if parsed.is_radio:
+            return self.start_radio(parsed.clean_query)
         else:
-            return self.start_track_or_artist(clean_target)
+            return self.start_track_or_artist(parsed)
 
-    def start_track_or_artist(self, target: str, preferred_device: Optional[str] = None) -> Dict[str, Any]:
-        """Plays specific track, playlist, or artist."""
+    def start_track_or_artist(self, target: Any, preferred_device: Optional[str] = None) -> Dict[str, Any]:
+        """Plays specific track, playlist, or artist with structured candidate ranking."""
+        if isinstance(target, ParsedMusicQuery):
+            parsed = target
+        else:
+            parsed = parse_music_query(str(target))
+
         self.status = "PLAYING"
-        self.current_track = target
-        self.current_artist = target
+        self.current_track = parsed.clean_query
+        self.current_artist = parsed.artist or parsed.clean_query
         self.is_radio_mode = False
 
         if not self.is_authenticated or not self.sp:
@@ -406,7 +481,7 @@ class SpotifyService:
                 "track": self.current_track,
                 "artist": self.current_artist,
                 "is_radio": False,
-                "message": f"Playing '{target}' on smart speaker."
+                "message": f"Playing '{self.current_track}' on smart speaker."
             }
 
         # Dynamically discover target device
@@ -418,35 +493,110 @@ class SpotifyService:
                     dev_name = d.get("name", "Spotify")
                     break
 
-        # Handle generic requests (anything, something, whatever, music, all)
-        clean_target = target.strip()
-        search_query = clean_target
-        if clean_target.lower() in (
-            "anything", "something", "music", "random", "surprise me",
-            "whatever", "any song", "anything on spotify", "all", "play anything", "song"
-        ):
-            search_query = "Today's Top Hits"
+        track_to_play = None
+        uris_to_play = []
+        context_to_play = None
 
         try:
-            results = self.sp.search(q=search_query, limit=1, type="track,artist,playlist")
-            tracks = results.get("tracks", {}).get("items", [])
-            playlists = results.get("playlists", {}).get("items", [])
+            if parsed.query_type == "track_by_artist":
+                # Structured search for "Track by Artist" (e.g. "Warsaw by Eclipse")
+                queries = [
+                    f'track:"{parsed.track}" artist:"{parsed.artist}"',
+                    f'track:{parsed.track} artist:{parsed.artist}',
+                    f'{parsed.track} {parsed.artist}',
+                    f'{parsed.track}'
+                ]
+                for q in queries:
+                    res = self.sp.search(q=q, limit=10, type="track")
+                    tracks = res.get("tracks", {}).get("items", [])
+                    for t in tracks:
+                        all_arts = [a.get("name", "").lower() for a in t.get("artists", [])]
+                        if any(parsed.artist.lower() in a or a in parsed.artist.lower() for a in all_arts):
+                            track_to_play = t
+                            uris_to_play = [t["uri"]]
+                            break
+                    if track_to_play:
+                        break
+                    if tracks and q == queries[2]:
+                        track_to_play = tracks[0]
+                        uris_to_play = [track_to_play["uri"]]
+                        break
 
-            if tracks:
-                track = tracks[0]
-                self.current_track = track.get("name")
-                self.current_artist = track.get("artists", [{}])[0].get("name")
-                uri = track.get("uri")
+            elif parsed.query_type == "artist":
+                # Search for songs by artist (e.g. "something by Ketsaki", "something from hubi the kid")
+                res = self.sp.search(q=f'artist:"{parsed.artist}"', limit=10, type="track")
+                tracks = res.get("tracks", {}).get("items", [])
+                if tracks:
+                    track_to_play = tracks[0]
+                    uris_to_play = [t["uri"] for t in tracks]
+                else:
+                    res_a = self.sp.search(q=parsed.artist, limit=3, type="artist")
+                    arts = res_a.get("artists", {}).get("items", [])
+                    if arts:
+                        matched_name = arts[0].get("name", parsed.artist)
+                        res2 = self.sp.search(q=f'artist:"{matched_name}"', limit=10, type="track")
+                        tracks2 = res2.get("tracks", {}).get("items", [])
+                        if tracks2:
+                            track_to_play = tracks2[0]
+                            uris_to_play = [t["uri"] for t in tracks2]
+                        else:
+                            context_to_play = arts[0].get("uri")
+                            track_to_play = {"name": f"{matched_name} Radio", "artists": [{"name": matched_name}]}
+
+            else:  # general query
+                clean_target = parsed.clean_query.strip()
+                if clean_target.lower() in (
+                    "anything", "something", "music", "random", "surprise me",
+                    "whatever", "any song", "anything on spotify", "all", "play anything", "song"
+                ):
+                    search_query = "Today's Top Hits"
+                else:
+                    search_query = clean_target
+
+                # Check if target is an artist name
+                res_art = self.sp.search(q=search_query, limit=3, type="artist")
+                arts = res_art.get("artists", {}).get("items", [])
+                if arts and (arts[0].get("name", "").lower() == search_query.lower() or search_query.lower() in arts[0].get("name", "").lower()):
+                    res_at = self.sp.search(q=f'artist:"{arts[0]["name"]}"', limit=10, type="track")
+                    t_art = res_at.get("tracks", {}).get("items", [])
+                    if t_art:
+                        track_to_play = t_art[0]
+                        uris_to_play = [t["uri"] for t in t_art]
+
+                if not track_to_play:
+                    results = self.sp.search(q=search_query, limit=10, type="track,playlist")
+                    tracks = results.get("tracks", {}).get("items", [])
+                    playlists = results.get("playlists", {}).get("items", [])
+                    if tracks:
+                        track_to_play = tracks[0]
+                        uris_to_play = [track_to_play["uri"]]
+                    elif playlists:
+                        pl = playlists[0]
+                        context_to_play = pl.get("uri")
+                        track_to_play = {"name": pl.get("name"), "artists": [{"name": "Spotify"}]}
+
+            if track_to_play:
+                self.current_track = track_to_play.get("name")
+                self.current_artist = ", ".join(a.get("name", "") for a in track_to_play.get("artists", []))
 
                 try:
-                    self.sp.start_playback(device_id=dev_id, uris=[uri])
+                    if uris_to_play:
+                        self.sp.start_playback(device_id=dev_id, uris=uris_to_play)
+                    elif context_to_play:
+                        self.sp.start_playback(device_id=dev_id, context_uri=context_to_play)
                 except Exception:
                     if dev_id:
                         self.sp.transfer_playback(device_id=dev_id, force_play=True)
                         time.sleep(0.3)
-                        self.sp.start_playback(device_id=dev_id, uris=[uri])
+                        if uris_to_play:
+                            self.sp.start_playback(device_id=dev_id, uris=uris_to_play)
+                        elif context_to_play:
+                            self.sp.start_playback(device_id=dev_id, context_uri=context_to_play)
                     else:
-                        self.sp.start_playback(uris=[uri])
+                        if uris_to_play:
+                            self.sp.start_playback(uris=uris_to_play)
+                        elif context_to_play:
+                            self.sp.start_playback(context_uri=context_to_play)
 
                 return {
                     "success": True,
@@ -457,37 +607,13 @@ class SpotifyService:
                     "is_radio": False,
                     "message": f"Playing '{self.current_track}' by {self.current_artist} on {dev_name}."
                 }
-            elif playlists:
-                pl = playlists[0]
-                self.current_track = pl.get("name")
-                self.current_artist = "Spotify"
-                uri = pl.get("uri")
-                try:
-                    self.sp.start_playback(device_id=dev_id, context_uri=uri)
-                except Exception:
-                    if dev_id:
-                        self.sp.transfer_playback(device_id=dev_id, force_play=True)
-                        time.sleep(0.3)
-                        self.sp.start_playback(device_id=dev_id, context_uri=uri)
-                    else:
-                        self.sp.start_playback(context_uri=uri)
-
-                return {
-                    "success": True,
-                    "mode": "spotify",
-                    "track": self.current_track,
-                    "artist": "Spotify",
-                    "device": dev_name,
-                    "is_radio": True,
-                    "message": f"Playing playlist '{self.current_track}' on {dev_name}."
-                }
         except Exception as e:
             logger.warning(f"Spotify start_track error: {e}")
 
         return {
             "success": False,
             "mode": "spotify_error",
-            "message": f"Could not start playback of '{target}'. Please check that Spotify is active on your device."
+            "message": f"Could not find or start playback of '{parsed.clean_query}'. Please check device connection."
         }
 
     def start_radio(self, seed: str, preferred_device: Optional[str] = None) -> Dict[str, Any]:
@@ -702,25 +828,77 @@ class SpotifyService:
                         pass
         return {"success": True, "volume": self.volume, "mode": "spotify" if self.is_authenticated else "mock", "message": f"Volume set to {self.volume}%."}
 
-    def get_status(self) -> Dict[str, Any]:
-        """Retrieve playback telemetry."""
+    def get_current_playback_info(self) -> Dict[str, Any]:
+        """Query Spotify for live playback status, active device, and song metadata."""
         if self._is_mpris_available():
             self._sync_mpris_state()
+            if self.current_track and self.current_track != "None":
+                return {
+                    "is_playing": self.status == "PLAYING",
+                    "track": self.current_track,
+                    "artist": self.current_artist,
+                    "device": "PC (MPRIS)",
+                    "status": self.status,
+                    "message": f"Currently playing '{self.current_track}' by {self.current_artist} on PC." if self.status == "PLAYING" else f"Playback is currently paused on '{self.current_track}' by {self.current_artist} on PC."
+                }
+
+        if self.is_authenticated and self.sp:
+            try:
+                curr = self.sp.currently_playing()
+                pb = self.sp.current_playback() if not curr else None
+                data = curr or pb
+                if data and data.get("item"):
+                    item = data["item"]
+                    self.current_track = item.get("name", "Unknown Track")
+                    self.current_artist = ", ".join(a.get("name", "") for a in item.get("artists", []))
+                    is_playing = data.get("is_playing", False)
+                    self.status = "PLAYING" if is_playing else "PAUSED"
+                    dev_name = (data.get("device") or {}).get("name", "Spotify") if data.get("device") else "Spotify"
+                    msg = (
+                        f"Currently playing '{self.current_track}' by {self.current_artist} on {dev_name}."
+                        if is_playing
+                        else f"Playback is currently paused on '{self.current_track}' by {self.current_artist} on {dev_name}."
+                    )
+                    return {
+                        "is_playing": is_playing,
+                        "track": self.current_track,
+                        "artist": self.current_artist,
+                        "device": dev_name,
+                        "status": self.status,
+                        "message": msg
+                    }
+            except Exception as e:
+                logger.debug(f"Failed to fetch live Spotify playback: {e}")
+
+        if self.current_track and self.current_track != "None":
             return {
+                "is_playing": self.status == "PLAYING",
+                "track": self.current_track,
+                "artist": self.current_artist,
+                "device": "Spotify",
                 "status": self.status,
-                "current_track": self.current_track,
-                "current_artist": self.current_artist,
-                "is_radio": self.is_radio_mode,
-                "volume": self.volume,
-                "is_spotify_connected": True,
-                "mode": "mpris"
+                "message": f"Currently playing '{self.current_track}' by {self.current_artist}." if self.status == "PLAYING" else f"Playback is paused on '{self.current_track}' by {self.current_artist}."
             }
+
         return {
-            "status": self.status,
-            "current_track": self.current_track,
-            "current_artist": self.current_artist,
+            "is_playing": False,
+            "track": "None",
+            "artist": "None",
+            "device": "None",
+            "status": "STOPPED",
+            "message": "No music is currently playing."
+        }
+
+    def get_status(self) -> Dict[str, Any]:
+        """Retrieve playback telemetry."""
+        info = self.get_current_playback_info()
+        return {
+            "status": info.get("status", self.status),
+            "current_track": info.get("track", self.current_track),
+            "current_artist": info.get("artist", self.current_artist),
+            "device": info.get("device", "Spotify"),
             "is_radio": self.is_radio_mode,
             "volume": self.volume,
             "is_spotify_connected": self.is_authenticated,
-            "mode": "spotify" if self.is_authenticated else "mock"
+            "mode": "spotify" if self.is_authenticated else ("mpris" if self._is_mpris_available() else "mock")
         }
