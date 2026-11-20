@@ -8,6 +8,7 @@ Executes the 3-Tier Arbitration State Machine:
 
 import time
 import os
+import re
 from pathlib import Path
 import psutil
 from typing import Optional, Dict, Any, Union, List
@@ -231,8 +232,8 @@ class HybridRouter:
 
     def is_conversational_followup(self, prompt: str) -> bool:
         """
-        Detects if the user prompt is an affirmative continuation or answer to a preceding question.
-        E.g. 'continue', 'yes', 'proceed', 'go ahead', 'sure', 'do it'.
+        Detects if the user prompt is an affirmative continuation, confirmation, correction, or answer to a preceding question.
+        E.g. 'continue', 'yes', 'proceed', 'go ahead', 'sure', 'do it', 'yes play it', 'you didn't play it'.
         """
         history = self.get_recent_history()
         if not history:
@@ -242,14 +243,39 @@ class HybridRouter:
         if not last_assistant_turn:
             return False
 
-        # Check if the assistant recently asked a question or proposed an action
-        is_question = "?" in last_assistant_turn or any(w in last_assistant_turn.lower() for w in ("confirm", "ready", "proceed", "should i", "would you like", "let me know"))
+        clean_p = prompt.strip().lower()
+        clean_p = re.sub(r"[.!?,;:\"'\s]+$", "", clean_p).strip()
+
+        # 1. Corrections and follow-up complaints regarding preceding actions
+        corrections = (
+            "this is not what i asked for", "you didn't play it", "you didnt play it",
+            "not what i meant", "wrong song", "wrong playlist", "that's not what i said",
+            "thats not what i said", "try again"
+        )
+        if any(c in clean_p for c in corrections):
+            return True
+
+        # 2. Check if the assistant recently asked a question or proposed an action
+        is_question = "?" in last_assistant_turn or any(w in last_assistant_turn.lower() for w in (
+            "confirm", "ready", "proceed", "should i", "would you like", "let me know", "what did you want", "clarify", "try again"
+        ))
         if not is_question:
             return False
 
-        clean_p = prompt.strip().lower()
-        affirmations = ("continue", "proceed", "yes", "yeah", "yep", "sure", "go ahead", "do it", "ok", "okay", "please do")
-        return clean_p in affirmations
+        # Direct affirmations
+        affirmations = ("continue", "proceed", "yes", "yeah", "yep", "sure", "go ahead", "do it", "ok", "okay", "please do", "confirm")
+        if clean_p in affirmations:
+            return True
+
+        # Conversational affirmative phrases e.g. "yes play it", "yes please", "sure go ahead", "yeah do that"
+        if any(clean_p.startswith(aff + " ") or clean_p.startswith(aff + ",") for aff in ("yes", "yeah", "yep", "sure", "okay", "ok", "please")):
+            return True
+
+        # Affirmative action phrases
+        if any(phrase in clean_p for phrase in ("play it", "do it", "go ahead", "that's right", "thats right", "correct")):
+            return True
+
+        return False
 
     def _get_tools_spec(self):
         """Standard JSON schema of callable robot actuation and smart speaker functions for Ollama."""
