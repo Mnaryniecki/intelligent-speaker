@@ -10,7 +10,7 @@ import time
 import os
 from pathlib import Path
 import psutil
-from typing import Optional, Dict, Any, Union
+from typing import Optional, Dict, Any, Union, List
 from ..schema import QueryContext
 from .classifier import DeterministicClassifier, IntentMatch
 from ..robot.base import BaseRobot
@@ -198,6 +198,53 @@ class HybridRouter:
 
         self.classifier = DeterministicClassifier()
         self.process = psutil.Process(os.getpid())
+        self.conversation_history: List[Dict[str, str]] = []
+        self.last_turn_timestamp: float = 0.0
+        self.conversation_timeout_s: float = 90.0  # Reset context after 90 seconds of inactivity
+
+    def get_recent_history(self) -> List[Dict[str, str]]:
+        """Retrieve recent conversation history if within the conversational timeout window."""
+        now = time.time()
+        if (now - self.last_turn_timestamp) > self.conversation_timeout_s:
+            self.conversation_history.clear()
+        return list(self.conversation_history)
+
+    def record_turn(self, user_prompt: str, assistant_response: str):
+        """Record completed conversational turn to rolling context memory."""
+        if not user_prompt or not assistant_response:
+            return
+        now = time.time()
+        if (now - self.last_turn_timestamp) > self.conversation_timeout_s:
+            self.conversation_history.clear()
+
+        self.conversation_history.append({"role": "user", "content": user_prompt})
+        self.conversation_history.append({"role": "assistant", "content": assistant_response})
+        # Keep maximum last 6 messages (3 full turns) to bound context overhead
+        if len(self.conversation_history) > 6:
+            self.conversation_history = self.conversation_history[-6:]
+        self.last_turn_timestamp = now
+
+    def is_conversational_followup(self, prompt: str) -> bool:
+        """
+        Detects if the user prompt is an affirmative continuation or answer to a preceding question.
+        E.g. 'continue', 'yes', 'proceed', 'go ahead', 'sure', 'do it'.
+        """
+        history = self.get_recent_history()
+        if not history:
+            return False
+
+        last_assistant_turn = history[-1].get("content", "").strip() if history[-1].get("role") == "assistant" else ""
+        if not last_assistant_turn:
+            return False
+
+        # Check if the assistant recently asked a question or proposed an action
+        is_question = "?" in last_assistant_turn or any(w in last_assistant_turn.lower() for w in ("confirm", "ready", "proceed", "should i", "would you like", "let me know"))
+        if not is_question:
+            return False
+
+        clean_p = prompt.strip().lower()
+        affirmations = ("continue", "proceed", "yes", "yeah", "yep", "sure", "go ahead", "do it", "ok", "okay", "please do")
+        return clean_p in affirmations
 
     def _get_tools_spec(self):
         """Standard JSON schema of callable robot actuation and smart speaker functions for Ollama."""
@@ -906,7 +953,8 @@ class HybridRouter:
             "   h) `set_gripper(state=True)` [release claw to stack]\n"
             "   i) `move_cartesian(x=20.0, y=-8.0, z=20.0)` [retract arm safely]\n"
             "4. For conversational questions, humor, or explanations, reply directly with spoken text without calling tools.\n"
-            "5. Media Controls & Smart Speaker Tools: When the user commands playing, pausing, resuming, or stopping music, skipping tracks, querying the current song, transferring playback, or setting timers/calendar, call the appropriate tool immediately (`play_music`, `pause_music`, `resume_music`, `stop_music`, `next_track`, `previous_track`, `get_current_song`, `transfer_playback`, `set_volume`, `set_timer`, etc.). Never claim you cannot check playback when `get_current_song` is available."
+            "5. Media Controls & Smart Speaker Tools: When the user commands playing, pausing, resuming, or stopping music, skipping tracks, querying the current song, transferring playback, or setting timers/calendar, call the appropriate tool immediately (`play_music`, `pause_music`, `resume_music`, `stop_music`, `next_track`, `previous_track`, `get_current_song`, `transfer_playback`, `set_volume`, `set_timer`, etc.). Never claim you cannot check playback when `get_current_song` is available.\n"
+            "6. Direct Action & Listening History Policy: When the user asks for their top songs, top artists, or listening history (e.g. 'tell me my top 10 songs I listen to this month', 'what are my top tracks'), ALWAYS call `get_top_tracks` or `get_listening_history` immediately. NEVER ask for permission, confirmation, or clarification (e.g. NEVER say 'Please confirm if you are ready to proceed' or 'What genre do you like?'). Execute the tool and output the list directly."
         )
 
     def _execute_tier2_lan(self, prompt: str, ctx: QueryContext) -> bool:
@@ -921,12 +969,13 @@ class HybridRouter:
         system_msg = self._get_system_prompt()
 
         enable_tools = self._should_enable_tools(prompt)
+        messages = [{"role": "system", "content": system_msg}]
+        messages.extend(self.get_recent_history())
+        messages.append({"role": "user", "content": prompt})
+
         chat_kwargs = {
             "model": self.lan_model,
-            "messages": [
-                {"role": "system", "content": system_msg},
-                {"role": "user", "content": prompt}
-            ],
+            "messages": messages,
             "options": {"temperature": 0.6},
             "keep_alive": self.lan_keep_alive
         }
@@ -1138,12 +1187,13 @@ class HybridRouter:
         system_msg = self._get_system_prompt()
 
         enable_tools = self._should_enable_tools(prompt)
+        messages = [{"role": "system", "content": system_msg}]
+        messages.extend(self.get_recent_history())
+        messages.append({"role": "user", "content": prompt})
+
         payload = {
             "model": self.cloud_model,
-            "messages": [
-                {"role": "system", "content": system_msg},
-                {"role": "user", "content": prompt}
-            ],
+            "messages": messages,
             "temperature": 0.5,
         }
         if enable_tools:
@@ -1277,7 +1327,11 @@ class HybridRouter:
 
         # 1. Routing & Classification Stage
         routing_start = time.perf_counter()
-        match = self.classifier.classify(normalized_query)
+        if self.is_conversational_followup(normalized_query):
+            # Bypass single-word Edge overrides (e.g. bare "continue", "yes") to allow LAN LLM to resolve active conversational context
+            match = None
+        else:
+            match = self.classifier.classify(normalized_query)
         ctx.routing_latency_ms = (time.perf_counter() - routing_start) * 1000.0
 
         # 2. Execution Stage (Tier 1 vs Tier 2 vs Tier 3)
@@ -1294,13 +1348,14 @@ class HybridRouter:
                     # If LAN timed out, failed, or was unreachable, fall back to Tier 3 Cloud
                     self._execute_tier3_cloud(normalized_query, ctx)
 
-        # 3. Final metrics calculation
+        # 3. Final metrics calculation and conversational memory record
+        if ctx.response_text:
+            self.record_turn(query, ctx.response_text)
+
         if not ctx.actuator_state:
             ctx.actuator_state = self.robot.get_state_summary()
         ctx.total_latency_ms = (time.perf_counter() - total_start) * 1000.0
         ctx.cpu_percent = psutil.cpu_percent(interval=None)
         ctx.ram_mb = round(self.process.memory_info().rss / (1024 * 1024), 2)
-
-        return ctx
 
         return ctx

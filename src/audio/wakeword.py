@@ -235,6 +235,7 @@ class SpeechRecorder:
         audio_stream_generator,
         pre_roll_chunks: Optional[List[np.ndarray]] = None,
         on_chunk_recorded: Optional[Callable[[float], None]] = None,
+        initial_speech_timeout_s: float = 3.0,
     ) -> Optional[np.ndarray]:
         """
         Accumulates audio frames from a streaming generator until silence is detected
@@ -292,9 +293,9 @@ class SpeechRecorder:
                     )
                     break
             else:
-                # If no speech started after 3 seconds, abort
-                if elapsed >= 3.0:
-                    logger.info("No speech detected following wake-word trigger.")
+                # If no speech started within initial timeout, abort
+                if elapsed >= initial_speech_timeout_s:
+                    logger.info(f"No speech detected within initial timeout ({initial_speech_timeout_s:.1f}s).")
                     return None
 
             if elapsed >= self.max_duration_s:

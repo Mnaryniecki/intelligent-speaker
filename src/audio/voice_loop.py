@@ -24,6 +24,38 @@ def generate_chime(sample_rate: int = 16000, freq: float = 880.0, duration: floa
     return (sine * envelope * 0.20).astype(np.float32)
 
 
+def should_open_follow_up_window(ctx, router) -> bool:
+    """
+    Determines if J.A.R.V.I.S. should keep listening for a follow-up command
+    without requiring the user to say 'Hey Jarvis' again.
+    """
+    if not ctx or not ctx.response_text:
+        return False
+    resp = ctx.response_text.strip().lower()
+
+    # 1. Negative termination: if user or assistant said goodbye, stopped, paused, or silenced
+    if getattr(ctx, "action_dispatched", None) in ("STOP_SPEECH", "MEDIA_STOP", "EMERGENCY_STOP", "LOCK_PC", "MEDIA_PAUSE"):
+        return False
+    if any(term in resp for term in ("goodbye", "goodnight", "bye", "silenced", "stopped", "standing by")):
+        return False
+
+    # 2. Assistant asked a question or invited confirmation/response
+    if "?" in resp:
+        return True
+    if any(cue in resp for cue in ("confirm", "ready to proceed", "what else", "anything else", "should i", "would you like", "let me know", "which one")):
+        return True
+
+    # 3. Conversational / reasoning turns (LAN or CLOUD)
+    if getattr(ctx, "selected_tier", None) in ("LAN", "CLOUD"):
+        return True
+
+    # 4. If router's active conversation history has open context
+    if router and hasattr(router, "get_recent_history") and router.get_recent_history():
+        return True
+
+    return False
+
+
 def run_voice_loop(
     router,
     speak: bool = True,
@@ -257,6 +289,92 @@ def run_voice_loop(
                         else:
                             if ctx.action_dispatched == "STOP_SPEECH":
                                 print("🤫 J.A.R.V.I.S. silenced as requested.\n")
+
+                # Follow-Up Listening Mode (no wake word required if context expects continuation)
+                follow_up_active = should_open_follow_up_window(ctx, router)
+                while follow_up_active:
+                    time.sleep(0.12)
+                    while not audio_q.empty():
+                        try:
+                            audio_q.get_nowait()
+                        except Exception:
+                            break
+                    pre_roll_chunks.clear()
+
+                    print("💬 [Follow-Up Active] Listening (no wake word needed)...")
+
+                    def follow_up_stream():
+                        while True:
+                            try:
+                                yield audio_q.get(timeout=2.0)
+                            except queue.Empty:
+                                break
+
+                    recorded_follow_up = recorder.record_until_silence(
+                        follow_up_stream(),
+                        pre_roll_chunks=None,
+                        initial_speech_timeout_s=4.5,
+                        on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording follow-up: {el:4.1f}s ...   "),
+                    )
+                    print()
+
+                    if recorded_follow_up is None or len(recorded_follow_up) < int(16000 * 0.4):
+                        print("💤 Follow-up window closed (returning to wake word).\n")
+                        follow_up_active = False
+                        break
+
+                    duration = len(recorded_follow_up) / 16000
+                    print(f"⚡ Transcribing follow-up ({duration:.2f}s audio)...")
+                    t0 = time.perf_counter()
+                    follow_up_text = stt.transcribe(recorded_follow_up)
+                    stt_lat = (time.perf_counter() - t0) * 1000.0
+
+                    if not follow_up_text or follow_up_text.strip() in (".", "..", "...", "...."):
+                        print("💤 Silence/noise captured. Follow-up window closed.\n")
+                        follow_up_active = False
+                        break
+
+                    print(f"\n🗣️  User Follow-up: \"{follow_up_text}\" (STT latency: {stt_lat:.0f}ms)")
+
+                    # Check for explicit conversation termination words
+                    lower_f = follow_up_text.strip().lower()
+                    if lower_f in ("no", "nevermind", "nothing", "stop", "cancel", "that's all", "thats all", "thank you", "thanks", "i'm good", "im good"):
+                        print("🤖 Response:      \"Understood.\"\n")
+                        if speak and tts:
+                            try:
+                                samples, sr = tts.synthesize("Understood.")
+                                play_speech_with_barge_in(samples, sr, detector=detector, audio_q=audio_q)
+                            except Exception:
+                                pass
+                        follow_up_active = False
+                        break
+
+                    # Process follow-up query in context!
+                    ctx = router.process_query(follow_up_text)
+
+                    tier_badge = f"[{ctx.selected_tier}]"
+                    print(f"⚡ Router Tier:   {tier_badge:<8} (Reason: {ctx.routing_reason})")
+                    print(f"⏱️  Latency:       Total: {ctx.total_latency_ms:.2f} ms | "
+                          f"Decision: {ctx.routing_latency_ms:.3f} ms | "
+                          f"Execution: {ctx.inference_latency_ms:.2f} ms")
+                    if ctx.action_dispatched and ctx.action_dispatched != "NONE":
+                        print(f"⚙️  Action Executed: {ctx.action_dispatched}")
+                    if ctx.actuator_state:
+                        print(f"🕹️  Actuator State:  {ctx.actuator_state}")
+                    if ctx.response_text:
+                        print(f"🤖 Response:      \"{ctx.response_text}\"\n")
+                        if speak and tts:
+                            try:
+                                samples, sr = tts.synthesize(ctx.response_text)
+                                barge_res = play_speech_with_barge_in(samples, sr, detector=detector, audio_q=audio_q)
+                                if barge_res.get("barge_in"):
+                                    pending_barge_in = True
+                                    follow_up_active = False
+                                    break
+                            except Exception as e:
+                                print(f"⚠️ TTS error: {e}")
+
+                    follow_up_active = should_open_follow_up_window(ctx, router)
 
                 # Purge buffer and cooldown to prevent hearing self
                 time.sleep(0.1)

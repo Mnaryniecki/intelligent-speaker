@@ -73,7 +73,7 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.media_resume_pattern = re.compile(
-            r"^(?:(?:resume|unpause|continue)(?:\s+(?:playing(?:\s+the)?\s+|the\s+)?(?:music|playback|audio|song|track))?|continue\s+playing|keep\s+playing)[.!?]*$",
+            r"^(?:(?:resume|unpause)(?:\s+(?:playing(?:\s+the)?\s+|the\s+)?(?:music|playback|audio|song|track))?|continue\s+playing(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|continue\s+(?:the\s+)?(?:music|playback|audio|song|track)|keep\s+playing)[.!?]*$",
             re.IGNORECASE
         )
         self.media_next_pattern = re.compile(
@@ -97,7 +97,7 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.top_tracks_pattern = re.compile(
-            r"^(?:(?:can\s+you\s+)?(?:tell\s+me|give\s+me)|what\s+are|list|show\s+me)?\s*(?:my\s+)?top\s*(\d+)?\s*(?:songs?|tracks?)(?:\s+(?:i\s+)?(?:listened\s+to|heard|played))?(?:\s+(?:this\s+month|recently|this\s+week|this\s+year|of\s+all\s+time))?[.!?]*$",
+            r"^(?:(?:can\s+you\s+)?(?:tell\s+me|give\s+me)|what\s+are|list|show\s+me)?\s*(?:my\s+)?top\s*(\d+)?\s*(?:songs?|tracks?)(?:\s+(?:that\s+)?(?:i\s+)?(?:listen(?:ed)?\s+to|heard|played|streamed|liked))?(?:\s+(?:this\s+month|recently|this\s+week|this\s+year|of\s+all\s+time))?[.!?]*$",
             re.IGNORECASE
         )
         self.volume_pattern = re.compile(
