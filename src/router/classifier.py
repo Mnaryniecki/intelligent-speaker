@@ -88,6 +88,14 @@ class DeterministicClassifier:
             r"^(?:play|put\s+on|start|listen\s+to|stream)\s+(?:the\s+)?(?:music|song|track|artist\s+)?(.+)$",
             re.IGNORECASE
         )
+        self.media_taste_pattern = re.compile(
+            r"^(?:play|put\s+on|start|listen\s+to|stream)\s+(?:(?:some|something)\s+)?(?:(energetic|upbeat|hype|fast|workout|gym|chill|relaxing|calm|ambient)\b)?\s*(?:music|songs?|tracks?)?\s*(?:(?:that\s+)?(?:i\s+)?(?:listened\s+to\s+before|like|listen\s+to)|from\s+my\s+(?:history|favorites|playlist|recently\s+played))[.!?]*$",
+            re.IGNORECASE
+        )
+        self.media_favorites_pattern = re.compile(
+            r"^(?:play|put\s+on|start|listen\s+to|stream)\s+(?:(?:my\s+)?favorites|something\s+i\s+like|(?:some\s+)?music\s+i\s+like|my\s+recently\s+played|my\s+top\s+(?:songs|tracks))[.!?]*$",
+            re.IGNORECASE
+        )
         self.volume_pattern = re.compile(
             r"(?:set\s+)?volume\s+(?:to\s+)?(\d+)\s*%?",
             re.IGNORECASE
@@ -239,6 +247,25 @@ class DeterministicClassifier:
                 tier="EDGE",
                 confidence=1.0,
                 params={"action": act}
+            )
+
+        taste_match = self.media_taste_pattern.match(clean_text)
+        if taste_match:
+            mood_str = (taste_match.group(1) or "general").lower()
+            return IntentMatch(
+                intent="PLAY_USER_FAVORITES",
+                tier="EDGE",
+                confidence=0.99,
+                params={"mood": mood_str}
+            )
+
+        fav_match = self.media_favorites_pattern.match(clean_text)
+        if fav_match:
+            return IntentMatch(
+                intent="PLAY_USER_FAVORITES",
+                tier="EDGE",
+                confidence=0.99,
+                params={"mood": "general"}
             )
 
         play_match = self.media_play_pattern.match(clean_text)

@@ -6,6 +6,8 @@ dynamic algorithmic radio generation, and phonetic translation for stylized arti
 
 import os
 import re
+import json
+import logging
 import shutil
 import subprocess
 import time
@@ -13,6 +15,8 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List, Tuple
 
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 try:
     import spotipy
@@ -24,11 +28,12 @@ except ImportError:
 
 @dataclass
 class ParsedMusicQuery:
-    query_type: str  # "artist", "track_by_artist", "general"
+    query_type: str  # "artist", "track_by_artist", "general", "user_taste"
     track: Optional[str] = None
     artist: Optional[str] = None
     clean_query: str = ""
     is_radio: bool = False
+    mood: Optional[str] = None
 
     def __iter__(self):
         # Enables backwards-compatible tuple unpacking: target, is_radio = parse_music_query(q)
@@ -122,6 +127,34 @@ def parse_music_query(query: str) -> ParsedMusicQuery:
             clean = re.sub(pat, "", clean, flags=re.IGNORECASE).strip()
             break
 
+    # Pattern Taste / Mood History: "energetic music that I listened to before", "something I like", "my favorites"
+    taste_m = re.match(
+        r"^(?:(?:some|something)\s+)?(?:(energetic|upbeat|hype|fast|workout|gym|chill|relaxing|calm|ambient)\b)?\s*(?:music|songs?|tracks?)?\s*(?:(?:that\s+)?(?:i\s+)?(?:listened\s+to\s+before|like|listen\s+to)|from\s+my\s+(?:history|favorites|playlist|recently\s+played))[.!?]*$",
+        clean,
+        flags=re.IGNORECASE
+    )
+    if taste_m:
+        mood_str = (taste_m.group(1) or "general").lower()
+        return ParsedMusicQuery(
+            query_type="user_taste",
+            clean_query=clean,
+            mood=mood_str,
+            is_radio=is_radio
+        )
+
+    fav_m = re.match(
+        r"^(?:(?:my\s+)?favorites|something\s+i\s+like|(?:some\s+)?music\s+i\s+like|my\s+recently\s+played|my\s+top\s+(?:songs|tracks))[.!?]*$",
+        clean,
+        flags=re.IGNORECASE
+    )
+    if fav_m:
+        return ParsedMusicQuery(
+            query_type="user_taste",
+            clean_query=clean,
+            mood="general",
+            is_radio=is_radio
+        )
+
     # Pattern A: "something by / from <artist>" or "music by / from <artist>"
     art_only_m = re.match(
         r"^(?:something|anything|some(?:\s+songs?|\s+tracks?|\s+music)?|music|songs?|tracks?)\s+(?:by|from|of)\s+(.+)$",
@@ -193,6 +226,8 @@ class SpotifyService:
         self.current_artist = "None"
         self.is_radio_mode = False
         self.volume = 70
+        self.taste_profile: Dict[str, Any] = {}
+        self.load_user_taste_profile()
 
         self._mpris_available = False
         if self.use_mpris:
@@ -227,7 +262,16 @@ class SpotifyService:
 
         if HAS_SPOTIPY and c_id and c_secret:
             try:
-                scope = "user-modify-playback-state user-read-playback-state user-read-currently-playing"
+                scope = (
+                    "user-modify-playback-state "
+                    "user-read-playback-state "
+                    "user-read-currently-playing "
+                    "user-read-playback-position "
+                    "user-read-recently-played "
+                    "user-top-read "
+                    "user-library-read "
+                    "playlist-read-private"
+                )
                 auth_manager = SpotifyOAuth(
                     client_id=c_id,
                     client_secret=c_secret,
@@ -429,6 +473,9 @@ class SpotifyService:
         Prioritizes native Linux MPRIS desktop playerctl control, falling back to Web API or Mock.
         """
         parsed = parse_music_query(raw_query)
+
+        if parsed.query_type == "user_taste":
+            return self.play_user_favorites(mood=parsed.mood)
 
         if self._is_mpris_available():
             search_query = f"{parsed.clean_query} radio" if parsed.is_radio else parsed.clean_query
@@ -685,12 +732,217 @@ class SpotifyService:
             "message": f"Started algorithmic radio playlist for '{seed}'."
         }
 
+    def load_user_taste_profile(self) -> Dict[str, Any]:
+        """Loads persistent user taste and listening history profile from config/user_taste.json."""
+        taste_path = Path(__file__).resolve().parent.parent.parent / "config" / "user_taste.json"
+        if taste_path.is_file():
+            try:
+                with open(taste_path, "r", encoding="utf-8") as f:
+                    self.taste_profile = json.load(f)
+                    return self.taste_profile
+            except Exception as e:
+                logger.debug(f"Could not load user_taste.json: {e}")
+
+        self.taste_profile = {
+            "top_artists": ["eclipse", "kets4eki", "asteria", "hubithekid", "odetari", "6arelyhuman"],
+            "genres": ["hyperpop", "scenecore", "nightcore", "electronic", "alt-rap"],
+            "mood_tracks": {
+                "energetic": [
+                    {"name": "warsaw", "artist": "eclipse, 2504, asteria", "query": "warsaw eclipse"},
+                    {"name": "party addict", "artist": "kets4eki, Nosgov, kojo", "query": "party addict kets4eki"},
+                    {"name": "Faster n Harder", "artist": "asteria", "query": "Faster n Harder asteria"},
+                    {"name": "GMFU", "artist": "odetari, 6arelyhuman", "query": "GMFU odetari"}
+                ],
+                "chill": [
+                    {"name": "promienie słońca", "artist": "hubithekid", "query": "promienie słońca hubithekid"}
+                ],
+                "general": [
+                    {"name": "warsaw", "artist": "eclipse, 2504, asteria", "query": "warsaw eclipse"},
+                    {"name": "party addict", "artist": "kets4eki, Nosgov, kojo", "query": "party addict kets4eki"},
+                    {"name": "promienie słońca", "artist": "hubithekid", "query": "promienie słońca hubithekid"}
+                ]
+            },
+            "recently_played": []
+        }
+        return self.taste_profile
+
+    def _save_user_taste_profile(self):
+        """Saves current taste profile back to config/user_taste.json."""
+        taste_path = Path(__file__).resolve().parent.parent.parent / "config" / "user_taste.json"
+        try:
+            taste_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(taste_path, "w", encoding="utf-8") as f:
+                json.dump(self.taste_profile, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            logger.debug(f"Could not write user_taste.json: {e}")
+
+    def sync_user_taste(self, force: bool = False) -> Dict[str, Any]:
+        """
+        Synchronizes user's Spotify listening history and top tracks into local profile.
+        """
+        if not self.is_authenticated or not self.sp:
+            return {"success": False, "message": "Spotify not authenticated."}
+
+        try:
+            recent_tracks = []
+            try:
+                recent_resp = self.sp.current_user_recently_played(limit=50)
+                seen_ids = set()
+                for it in recent_resp.get("items", []):
+                    tr = it.get("track")
+                    if tr and tr.get("id") and tr["id"] not in seen_ids:
+                        seen_ids.add(tr["id"])
+                        recent_tracks.append({
+                            "id": tr["id"],
+                            "name": tr.get("name"),
+                            "artists": [a.get("name") for a in tr.get("artists", [])],
+                            "uri": tr.get("uri"),
+                            "query": f"{tr.get('name')} {tr.get('artists', [{}])[0].get('name', '')}".strip()
+                        })
+            except Exception as e:
+                logger.debug(f"Recently played not accessible (check scopes): {e}")
+
+            top_tracks = []
+            try:
+                top_resp = self.sp.current_user_top_tracks(limit=50, time_range="short_term")
+                for tr in top_resp.get("items", []):
+                    if tr and tr.get("id"):
+                        top_tracks.append({
+                            "id": tr["id"],
+                            "name": tr.get("name"),
+                            "artists": [a.get("name") for a in tr.get("artists", [])],
+                            "uri": tr.get("uri"),
+                            "query": f"{tr.get('name')} {tr.get('artists', [{}])[0].get('name', '')}".strip()
+                        })
+            except Exception as e:
+                logger.debug(f"Top tracks not accessible (check scopes): {e}")
+
+            top_artists = []
+            try:
+                top_art_resp = self.sp.current_user_top_artists(limit=20, time_range="short_term")
+                top_artists = [a.get("name") for a in top_art_resp.get("items", [])]
+            except Exception as e:
+                logger.debug(f"Top artists not accessible: {e}")
+
+            all_tracks = {t["id"]: t for t in (top_tracks + recent_tracks)}
+            track_ids = list(all_tracks.keys())[:50]
+            if track_ids:
+                try:
+                    features = self.sp.audio_features(track_ids)
+                    for feat in features:
+                        if feat and feat.get("id") in all_tracks:
+                            all_tracks[feat["id"]]["energy"] = feat.get("energy", 0.5)
+                            all_tracks[feat["id"]]["danceability"] = feat.get("danceability", 0.5)
+                except Exception as ef:
+                    logger.debug(f"Could not retrieve audio features: {ef}")
+
+            energetic_list = []
+            chill_list = []
+            for t in all_tracks.values():
+                eng = t.get("energy", 0.5)
+                entry = {
+                    "name": t["name"],
+                    "artist": ", ".join(t["artists"]),
+                    "query": t["query"],
+                    "energy": eng,
+                    "uri": t.get("uri")
+                }
+                if eng >= 0.70:
+                    energetic_list.append(entry)
+                elif eng <= 0.55:
+                    chill_list.append(entry)
+
+            curated_energetic = self.taste_profile.get("mood_tracks", {}).get("energetic", [])
+            curated_chill = self.taste_profile.get("mood_tracks", {}).get("chill", [])
+
+            self.taste_profile["updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            if top_artists:
+                self.taste_profile["top_artists"] = list(dict.fromkeys(top_artists + self.taste_profile.get("top_artists", [])))
+            if recent_tracks:
+                self.taste_profile["recently_played"] = recent_tracks[:30]
+            self.taste_profile.setdefault("mood_tracks", {})
+            self.taste_profile["mood_tracks"]["energetic"] = energetic_list or curated_energetic
+            self.taste_profile["mood_tracks"]["chill"] = chill_list or curated_chill
+            self.taste_profile["mood_tracks"]["general"] = (top_tracks[:15] or self.taste_profile["mood_tracks"].get("general", []))
+
+            self._save_user_taste_profile()
+            return {"success": True, "message": f"Synchronized {len(recent_tracks)} recent tracks and {len(top_tracks)} top tracks."}
+        except Exception as e:
+            logger.warning(f"Spotify taste sync exception: {e}")
+            return {"success": False, "error": str(e), "message": "Using cached user taste profile."}
+
+    def get_taste_summary(self) -> str:
+        """Returns a concise 1-sentence summary of user's music taste for system prompt context."""
+        self.load_user_taste_profile()
+        top_arts = self.taste_profile.get("top_artists", [])[:5]
+        genres = self.taste_profile.get("genres", [])[:4]
+        fav_energetic = [t.get("name") for t in self.taste_profile.get("mood_tracks", {}).get("energetic", [])[:3]]
+
+        art_str = ", ".join(top_arts) if top_arts else "eclipse, kets4eki, asteria, hubithekid"
+        genre_str = ", ".join(genres) if genres else "hyperpop, scenecore, nightcore"
+        fav_str = ", ".join(fav_energetic) if fav_energetic else "warsaw, party addict"
+        return f"Top Artists: {art_str}; Frequent Genres: {genre_str}; Key Favorites: {fav_str}."
+
+    def play_user_favorites(self, mood: Optional[str] = "general", preferred_device: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Plays music tailored to the user's taste profile and mood.
+        Pulls from recently played, top tracks, or curated profile.
+        """
+        import random
+        self.load_user_taste_profile()
+        mood_norm = (mood or "general").lower()
+        if any(w in mood_norm for w in ("energetic", "hype", "fast", "upbeat", "workout", "gym")):
+            category = "energetic"
+        elif any(w in mood_norm for w in ("chill", "relaxing", "calm", "ambient", "slow", "sleep")):
+            category = "chill"
+        else:
+            category = "general"
+
+        candidates = self.taste_profile.get("mood_tracks", {}).get(category, [])
+        if not candidates and category != "general":
+            candidates = self.taste_profile.get("mood_tracks", {}).get("general", [])
+
+        if not candidates and self.taste_profile.get("recently_played"):
+            candidates = self.taste_profile["recently_played"]
+
+        if not candidates:
+            candidates = [{"name": "warsaw", "artist": "eclipse, 2504, asteria", "query": "warsaw eclipse"}]
+
+        pick = random.choice(candidates)
+        query = pick.get("query") or f"{pick.get('name')} {pick.get('artist', '')}".strip()
+
+        res = self.start_track_or_artist(query, preferred_device=preferred_device)
+        track_name = pick.get("name", self.current_track)
+        artist_name = pick.get("artist", self.current_artist)
+
+        dev_name = "Spotify"
+        if res.get("device"):
+            dev_name = res["device"]
+        elif self.device_id:
+            for d in self.get_devices():
+                if d.get("id") == self.device_id:
+                    dev_name = d.get("name", "Spotify")
+                    break
+
+        if category == "energetic":
+            res["message"] = f"Playing energetic favorite '{track_name}' by {artist_name} on {dev_name}."
+        elif category == "chill":
+            res["message"] = f"Playing chill favorite '{track_name}' by {artist_name} on {dev_name}."
+        else:
+            res["message"] = f"Playing '{track_name}' by {artist_name} from your listening history on {dev_name}."
+
+        return res
+
     def pause(self) -> Dict[str, Any]:
         """Pause active playback."""
+        # Query live playback before pausing to accurately identify what was playing
+        live_info = self.get_current_playback_info()
+        track_name = live_info.get("track") if (live_info and live_info.get("is_playing")) else None
+
         self.status = "PAUSED"
         if self._is_mpris_available():
             self._run_mpris("pause")
-            msg = f"Paused playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Paused playback."
+            msg = f"Paused playback of '{track_name}'." if track_name and track_name != "None" else "Paused playback."
             return {"success": True, "status": self.status, "mode": "mpris", "message": msg}
 
         if self.is_authenticated and self.sp:
@@ -714,7 +966,7 @@ class SpotifyService:
                 except Exception:
                     pass
 
-        msg = f"Paused playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Paused playback."
+        msg = f"Paused playback of '{track_name}'." if track_name and track_name != "None" else "Paused playback."
         return {"success": True, "status": self.status, "mode": "spotify" if self.is_authenticated else "mock", "message": msg}
 
     def resume(self) -> Dict[str, Any]:
@@ -722,6 +974,8 @@ class SpotifyService:
         self.status = "PLAYING"
         if self._is_mpris_available():
             self._run_mpris("play")
+            time.sleep(0.05)
+            self._sync_mpris_state()
             msg = f"Resumed playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Resumed playback."
             return {"success": True, "status": self.status, "mode": "mpris", "message": msg}
 
@@ -746,7 +1000,9 @@ class SpotifyService:
                 except Exception:
                     pass
 
-        msg = f"Resumed playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Resumed playback."
+        live_info = self.get_current_playback_info()
+        track_name = live_info.get("track") if (live_info and live_info.get("is_playing")) else None
+        msg = f"Resumed playback of '{track_name}'." if track_name and track_name != "None" else "Resumed playback."
         return {"success": True, "status": self.status, "mode": "spotify" if self.is_authenticated else "mock", "message": msg}
 
     def next_track(self) -> Dict[str, Any]:

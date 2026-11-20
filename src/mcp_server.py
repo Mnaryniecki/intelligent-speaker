@@ -158,6 +158,26 @@ def create_mcp_server(robot: BaseRobot) -> MCPServer:
         res = services.media.spotify.transfer_playback(device)
         return res.get("message", f"Transferred playback to {device}.")
 
+    @server.tool()
+    def play_user_favorites(mood: str = "general") -> str:
+        """
+        Play music tailored to the user's taste profile and mood ('energetic', 'chill', 'general')
+        pulled from listening history and top tracks.
+        """
+        res = services.media.play_user_favorites(mood=mood)
+        return res.get("message", f"Playing {mood} music from your favorites.")
+
+    @server.tool()
+    def get_listening_history(limit: int = 10) -> str:
+        """Retrieve recent tracks and top artists from Spotify taste profile."""
+        return services.media.get_taste_summary()
+
+    @server.tool()
+    def sync_spotify_taste() -> str:
+        """Force synchronization of Spotify listening history and top tracks into local profile."""
+        res = services.media.sync_user_taste(force=True)
+        return res.get("message", "Synchronized Spotify user taste profile.")
+
     # =========================================================================
     # 2. MCP RESOURCES (Passive Telemetry & Live Hardware State)
     # =========================================================================
@@ -185,6 +205,14 @@ def create_mcp_server(robot: BaseRobot) -> MCPServer:
         """
         info = services.media.get_current_playback_info()
         return json.dumps(info, indent=2)
+
+    @server.resource("spotify://taste")
+    def get_spotify_taste() -> str:
+        """
+        User Spotify taste profile: top artists, top genres, and recent favorite tracks.
+        """
+        taste = services.media.spotify.load_user_taste_profile()
+        return json.dumps(taste, indent=2)
 
     # =========================================================================
     # 3. MCP PROMPTS (Pre-structured Workflows & Diagnostic Templates)

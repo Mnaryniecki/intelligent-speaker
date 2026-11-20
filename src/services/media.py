@@ -64,3 +64,15 @@ class MediaService:
     def get_current_playback_info(self) -> Dict[str, Any]:
         """Retrieve detailed live playback telemetry and status message."""
         return self.spotify.get_current_playback_info()
+
+    def play_user_favorites(self, mood: Optional[str] = "general") -> Dict[str, Any]:
+        """Play music tailored to user listening history and mood."""
+        return self.spotify.play_user_favorites(mood=mood)
+
+    def sync_user_taste(self, force: bool = False) -> Dict[str, Any]:
+        """Synchronize user Spotify listening history."""
+        return self.spotify.sync_user_taste(force=force)
+
+    def get_taste_summary(self) -> str:
+        """Get concise summary of user musical taste for prompts."""
+        return self.spotify.get_taste_summary()

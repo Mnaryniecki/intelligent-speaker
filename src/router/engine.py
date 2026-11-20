@@ -269,6 +269,27 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "play_user_favorites",
+                    "description": "Play music tailored to the user's taste profile and mood ('energetic', 'chill', 'general') from Spotify history and top tracks",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "mood": {"type": "string", "enum": ["energetic", "chill", "general"], "description": "Desired music mood"}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_listening_history",
+                    "description": "Retrieve the user's recent tracks, top artists, and musical taste profile from Spotify",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "transfer_playback",
                     "description": "Transfer music playback to a specific target device ('cachyos', 'pc', 'tablet', 'phone')",
                     "parameters": {
@@ -471,6 +492,12 @@ class HybridRouter:
             elif name in ("get_current_song", "get_current_track", "get_playback_status"):
                 info = self.services.media.get_current_playback_info()
                 return info.get("message", "No music is currently playing.")
+            elif name in ("play_user_favorites", "play_favorites", "play_taste_music"):
+                mood = _clean_str_arg(args.get("mood", "general"), default="general")
+                res = self.services.media.play_user_favorites(mood=mood)
+                return res.get("message", f"Playing {mood} music from your favorites.")
+            elif name in ("get_listening_history", "get_user_taste"):
+                return self.services.media.get_taste_summary()
             elif name in ("transfer_playback", "switch_device"):
                 dev = _clean_str_arg(args.get("device", ""), default="pc")
                 res = self.services.media.spotify.transfer_playback(dev)
@@ -595,6 +622,12 @@ class HybridRouter:
             raw_q = match.params.get("query", "")
             res = self.services.media.play(raw_q)
             ctx.response_text = res.get("message", f"Playing {raw_q}.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "PLAY_USER_FAVORITES":
+            mood = match.params.get("mood", "general")
+            res = self.services.media.play_user_favorites(mood=mood)
+            ctx.response_text = res.get("message", "Playing music from your favorites.")
             ctx.execution_success = res.get("success", False)
 
         elif match.intent == "SET_VOLUME":
@@ -766,6 +799,9 @@ class HybridRouter:
         if fn_name in ("get_current_song", "get_current_track", "get_playback_status"):
             return any(cue in p_lower for cue in ("song", "track", "music", "artist", "playing", "current", "was", "what"))
 
+        if fn_name in ("play_user_favorites", "play_favorites", "play_taste_music", "get_listening_history", "get_user_taste"):
+            return any(cue in p_lower for cue in ("play", "music", "song", "track", "favorite", "favorites", "taste", "history", "like", "listen", "energetic", "chill", "before"))
+
         if fn_name in ("transfer_playback", "switch_device"):
             return any(cue in p_lower for cue in ("transfer", "switch", "move", "play on", "cast", "device", "pc", "cachyos", "tablet", "phone"))
 
@@ -799,12 +835,19 @@ class HybridRouter:
         robot_type = getattr(self.robot, "robot_type", "generic").upper()
 
         media_msg = ""
+        taste_msg = ""
         if hasattr(self, "services") and hasattr(self.services, "media"):
             try:
                 media_info = self.services.media.get_current_playback_info()
                 media_msg = f"- Active Spotify Media: {media_info.get('message', 'No music playing.')}\n"
             except Exception:
                 media_msg = ""
+            try:
+                taste_summary = self.services.media.get_taste_summary()
+                if taste_summary:
+                    taste_msg = f"- User Spotify Taste Profile: {taste_summary}\n"
+            except Exception:
+                taste_msg = ""
 
         return (
             "You are J.A.R.V.I.S., an exceptionally witty, articulate, and scientifically brilliant AI voice assistant "
@@ -818,6 +861,7 @@ class HybridRouter:
             f"- Platform: {robot_type}\n"
             f"- Telemetry: Battery={telemetry.get('battery_percent', 99)}%, Actuators={current_act_state}\n"
             f"{media_msg}"
+            f"{taste_msg}"
             "- Physical Workspace Limits: X: 15.0 to 35.0 cm, Y: -25.0 to 25.0 cm, Z: 5.0 to 30.0 cm.\n"
             "- Tabletop surface height is at Z = 5.0 cm.\n"
             "- Known Objects on the Table:\n"
@@ -900,7 +944,7 @@ class HybridRouter:
             known_tools = (
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
-                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "transfer_playback", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "transfer_playback", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)

@@ -1,0 +1,87 @@
+{
+  "updated_at": "2026-11-20T19:50:00Z",
+  "genres": [
+    "hyperpop",
+    "scenecore",
+    "nightcore",
+    "electronic",
+    "alt-rap",
+    "phonk"
+  ],
+  "top_artists": [
+    "eclipse",
+    "kets4eki",
+    "asteria",
+    "hubithekid",
+    "odetari",
+    "6arelyhuman",
+    "d3r",
+    "nosgov",
+    "2504"
+  ],
+  "mood_tracks": {
+    "energetic": [
+      {
+        "name": "warsaw",
+        "artist": "eclipse, 2504, asteria",
+        "query": "warsaw eclipse",
+        "energy": 0.92
+      },
+      {
+        "name": "party addict",
+        "artist": "kets4eki, Nosgov, kojo",
+        "query": "party addict kets4eki",
+        "energy": 0.90
+      },
+      {
+        "name": "Faster n Harder",
+        "artist": "asteria",
+        "query": "Faster n Harder asteria",
+        "energy": 0.95
+      },
+      {
+        "name": "GMFU",
+        "artist": "odetari, 6arelyhuman",
+        "query": "GMFU odetari",
+        "energy": 0.88
+      },
+      {
+        "name": "Hands up!",
+        "artist": "6arelyhuman, kets4eki",
+        "query": "Hands up 6arelyhuman",
+        "energy": 0.91
+      }
+    ],
+    "chill": [
+      {
+        "name": "promienie słońca",
+        "artist": "hubithekid",
+        "query": "promienie słońca hubithekid",
+        "energy": 0.45
+      }
+    ],
+    "general": [
+      {
+        "name": "warsaw",
+        "artist": "eclipse, 2504, asteria",
+        "query": "warsaw eclipse"
+      },
+      {
+        "name": "party addict",
+        "artist": "kets4eki, Nosgov, kojo",
+        "query": "party addict kets4eki"
+      },
+      {
+        "name": "promienie słońca",
+        "artist": "hubithekid",
+        "query": "promienie słońca hubithekid"
+      },
+      {
+        "name": "Faster n Harder",
+        "artist": "asteria",
+        "query": "Faster n Harder asteria"
+      }
+    ]
+  },
+  "recently_played": []
+}

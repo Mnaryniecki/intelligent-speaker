@@ -94,7 +94,11 @@ To connect your Spotify account and enable multi-device playback:
         "user-modify-playback-state "
         "user-read-playback-state "
         "user-read-currently-playing "
-        "user-read-playback-position"
+        "user-read-playback-position "
+        "user-read-recently-played "
+        "user-top-read "
+        "user-library-read "
+        "playlist-read-private"
     )
 
     headless = is_headless()
@@ -108,8 +112,17 @@ To connect your Spotify account and enable multi-device playback:
         open_browser=not headless,
     )
 
-    # Check if existing token in cache is already valid
-    token_info = auth_manager.validate_token(auth_manager.cache_handler.get_cached_token())
+    # Check if existing token in cache is already valid and includes all requested scopes
+    cached_token = auth_manager.cache_handler.get_cached_token()
+    token_info = auth_manager.validate_token(cached_token)
+    if token_info:
+        req_scopes = set(scope.split())
+        cached_scopes = set(token_info.get("scope", "").split())
+        if not req_scopes.issubset(cached_scopes):
+            missing = req_scopes - cached_scopes
+            print(f"\n⚠️ Existing Spotify authorization lacks newly requested scopes: {', '.join(missing)}")
+            print("👉 Re-authorizing to grant listening history and top tracks permissions...")
+            token_info = None
 
     if not token_info:
         auth_url = auth_manager.get_authorize_url()
