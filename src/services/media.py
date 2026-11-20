@@ -44,6 +44,14 @@ class MediaService:
         """Stop audio playback."""
         return self.spotify.stop()
 
+    def next_track(self) -> Dict[str, Any]:
+        """Skip to next audio track."""
+        return self.spotify.next_track()
+
+    def previous_track(self) -> Dict[str, Any]:
+        """Return to previous audio track."""
+        return self.spotify.previous_track()
+
     def set_volume(self, level: int) -> Dict[str, Any]:
         """Set playback volume (0-100%)."""
         self.volume = max(0, min(100, int(level)))

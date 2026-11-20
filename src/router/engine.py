@@ -23,6 +23,12 @@ try:
 except ImportError:
     HAS_OLLAMA = False
 
+try:
+    from ..audio.tts import stop_speaking
+except Exception:
+    def stop_speaking():
+        pass
+
 
 
 def _clean_str_arg(val: Any, default: str = "") -> str:
@@ -239,6 +245,22 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "next_track",
+                    "description": "Skip to the next audio track",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "previous_track",
+                    "description": "Return to the previous audio track",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "set_volume",
                     "description": "Set speaker audio playback volume percentage (0 to 100)",
                     "parameters": {
@@ -418,6 +440,12 @@ class HybridRouter:
             elif name in ("stop_music", "stop_audio"):
                 res = self.services.media.stop()
                 return res.get("message", "Stopped audio playback.")
+            elif name in ("next_track", "skip_track"):
+                res = self.services.media.next_track()
+                return res.get("message", "Skipped to next track.")
+            elif name in ("previous_track", "prev_track"):
+                res = self.services.media.previous_track()
+                return res.get("message", "Returned to previous track.")
             elif name in ("set_volume", "volume"):
                 lvl = _clean_int_arg(args.get("level", 70), default=70)
                 res = self.services.media.set_volume(lvl)
@@ -494,7 +522,6 @@ class HybridRouter:
         # 1. Native Speaker Controls
         if match.intent == "STOP_SPEECH":
             try:
-                from src.audio.tts import stop_speaking
                 stop_speaking()
             except Exception:
                 pass
@@ -519,6 +546,16 @@ class HybridRouter:
             res = self.services.media.stop()
             ctx.response_text = res.get("message", "Audio playback stopped.")
             ctx.execution_success = True
+
+        elif match.intent == "MEDIA_NEXT":
+            res = self.services.media.next_track()
+            ctx.response_text = res.get("message", "Skipped to next track.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "MEDIA_PREV":
+            res = self.services.media.previous_track()
+            ctx.response_text = res.get("message", "Returned to previous track.")
+            ctx.execution_success = res.get("success", False)
 
         elif match.intent == "MEDIA_PLAY":
             raw_q = match.params.get("query", "")
@@ -689,8 +726,8 @@ class HybridRouter:
                 return False
             return True
 
-        if fn_name in ("pause_music", "pause_audio", "resume_music", "resume_audio", "stop_music", "stop_audio"):
-            return any(cue in p_lower for cue in ("pause", "resume", "stop", "unpause", "mute", "music", "playback", "audio"))
+        if fn_name in ("pause_music", "pause_audio", "resume_music", "resume_audio", "stop_music", "stop_audio", "next_track", "previous_track", "skip_track"):
+            return any(cue in p_lower for cue in ("pause", "resume", "stop", "unpause", "mute", "music", "playback", "audio", "next", "skip", "prev", "previous", "track", "song"))
 
         if fn_name in ("set_volume", "volume"):
             return any(cue in p_lower for cue in ("volume", "loud", "quiet", "sound", "level", "percent", "%"))
@@ -752,7 +789,8 @@ class HybridRouter:
             "   g) `move_cartesian(x=20.0, y=-8.0, z=8.5)` [lower block directly onto target block]\n"
             "   h) `set_gripper(state=True)` [release claw to stack]\n"
             "   i) `move_cartesian(x=20.0, y=-8.0, z=20.0)` [retract arm safely]\n"
-            "4. For conversational questions, humor, or explanations, reply directly with spoken text without calling tools."
+            "4. For conversational questions, humor, or explanations, reply directly with spoken text without calling tools.\n"
+            "5. Media Controls & Smart Speaker Tools: When the user commands playing, pausing, resuming, or stopping music, skipping tracks, adjusting volume, or timers/calendar, call the appropriate tool immediately (`play_music`, `pause_music`, `resume_music`, `stop_music`, `next_track`, `previous_track`, `set_volume`, `set_timer`, etc.). Never answer with conversational text alone when a media or physical action is requested."
         )
 
     def _execute_tier2_lan(self, prompt: str, ctx: QueryContext) -> bool:
@@ -813,7 +851,7 @@ class HybridRouter:
             known_tools = (
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
-                "play_music", "pause_music", "resume_music", "stop_music", "set_volume", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)

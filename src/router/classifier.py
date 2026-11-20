@@ -54,15 +54,23 @@ class DeterministicClassifier:
 
         # 2. Smart Speaker Native Media Patterns
         self.media_stop_pattern = re.compile(
-            r"(?:stop\s+(?:the\s+)?(?:music|playback|audio|song|track)|cancel\s+playback)$",
+            r"^(?:stop\s+(?:playing(?:\s+the)?\s+|the\s+)?(?:music|playback|audio|song|track)|cancel\s+playback)[.!?]*$",
             re.IGNORECASE
         )
         self.media_pause_pattern = re.compile(
-            r"^(?:pause(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|mute(?:\s+music)?)$",
+            r"^(?:pause(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|mute(?:\s+music)?)[.!?]*$",
             re.IGNORECASE
         )
         self.media_resume_pattern = re.compile(
-            r"^(?:resume(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|unpause)$",
+            r"^(?:(?:resume|unpause|continue)(?:\s+(?:playing(?:\s+the)?\s+|the\s+)?(?:music|playback|audio|song|track))?|continue\s+playing|keep\s+playing)[.!?]*$",
+            re.IGNORECASE
+        )
+        self.media_next_pattern = re.compile(
+            r"^(?:(?:skip|next)(?:\s+(?:the\s+|this\s+)?(?:music|playback|audio|song|track))?|skip\s+this\s+song)[.!?]*$",
+            re.IGNORECASE
+        )
+        self.media_prev_pattern = re.compile(
+            r"^(?:(?:previous|prev|back)(?:\s+(?:the\s+|this\s+)?(?:music|playback|audio|song|track))?|go\s+back|last\s+song)[.!?]*$",
             re.IGNORECASE
         )
         self.media_play_pattern = re.compile(
@@ -124,6 +132,9 @@ class DeterministicClassifier:
 
     def classify(self, text: str) -> Optional[IntentMatch]:
         clean_text = text.strip()
+        if (clean_text.startswith('"') and clean_text.endswith('"')) or (clean_text.startswith("'") and clean_text.endswith("'")):
+            clean_text = clean_text[1:-1].strip()
+        clean_text = re.sub(r"[.!?,;:\"'\s]+$", "", clean_text).strip()
         if not clean_text:
             return None
 
@@ -136,7 +147,7 @@ class DeterministicClassifier:
                 params={}
             )
 
-        # 1. Media Stop / Pause / Resume (Check before generic emergency stop to avoid collision)
+        # 1. Media Stop / Pause / Resume / Skip (Check before generic emergency stop to avoid collision)
         if self.media_stop_pattern.search(clean_text):
             return IntentMatch(
                 intent="MEDIA_STOP",
@@ -154,6 +165,20 @@ class DeterministicClassifier:
         if self.media_resume_pattern.search(clean_text):
             return IntentMatch(
                 intent="MEDIA_RESUME",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+        if self.media_next_pattern.search(clean_text):
+            return IntentMatch(
+                intent="MEDIA_NEXT",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+        if self.media_prev_pattern.search(clean_text):
+            return IntentMatch(
+                intent="MEDIA_PREV",
                 tier="EDGE",
                 confidence=1.0,
                 params={}

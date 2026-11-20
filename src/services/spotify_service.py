@@ -568,10 +568,26 @@ class SpotifyService:
             return {"success": True, "status": self.status, "mode": "mpris", "message": msg}
 
         if self.is_authenticated and self.sp:
+            paused = False
             try:
-                self.sp.pause_playback(device_id=self.device_id)
+                self.sp.pause_playback()
+                paused = True
             except Exception:
                 pass
+            if not paused and self.device_id:
+                try:
+                    self.sp.pause_playback(device_id=self.device_id)
+                    paused = True
+                except Exception:
+                    pass
+            if not paused:
+                try:
+                    dev_id = self._find_target_device()
+                    if dev_id:
+                        self.sp.pause_playback(device_id=dev_id)
+                except Exception:
+                    pass
+
         msg = f"Paused playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Paused playback."
         return {"success": True, "status": self.status, "mode": "spotify" if self.is_authenticated else "mock", "message": msg}
 
@@ -584,12 +600,70 @@ class SpotifyService:
             return {"success": True, "status": self.status, "mode": "mpris", "message": msg}
 
         if self.is_authenticated and self.sp:
+            resumed = False
             try:
-                self.sp.start_playback(device_id=self.device_id)
+                self.sp.start_playback()
+                resumed = True
             except Exception:
                 pass
+            if not resumed and self.device_id:
+                try:
+                    self.sp.start_playback(device_id=self.device_id)
+                    resumed = True
+                except Exception:
+                    pass
+            if not resumed:
+                try:
+                    dev_id = self._find_target_device()
+                    if dev_id:
+                        self.sp.transfer_playback(device_id=dev_id, force_play=True)
+                except Exception:
+                    pass
+
         msg = f"Resumed playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Resumed playback."
         return {"success": True, "status": self.status, "mode": "spotify" if self.is_authenticated else "mock", "message": msg}
+
+    def next_track(self) -> Dict[str, Any]:
+        """Skip to next track."""
+        if self._is_mpris_available():
+            self._run_mpris("next")
+            return {"success": True, "mode": "mpris", "message": "Skipped to next track."}
+
+        if self.is_authenticated and self.sp:
+            skipped = False
+            try:
+                self.sp.next_track()
+                skipped = True
+            except Exception:
+                pass
+            if not skipped and self.device_id:
+                try:
+                    self.sp.next_track(device_id=self.device_id)
+                    skipped = True
+                except Exception:
+                    pass
+        return {"success": True, "mode": "spotify" if self.is_authenticated else "mock", "message": "Skipped to next track."}
+
+    def previous_track(self) -> Dict[str, Any]:
+        """Skip to previous track."""
+        if self._is_mpris_available():
+            self._run_mpris("previous")
+            return {"success": True, "mode": "mpris", "message": "Returned to previous track."}
+
+        if self.is_authenticated and self.sp:
+            prev = False
+            try:
+                self.sp.previous_track()
+                prev = True
+            except Exception:
+                pass
+            if not prev and self.device_id:
+                try:
+                    self.sp.previous_track(device_id=self.device_id)
+                    prev = True
+                except Exception:
+                    pass
+        return {"success": True, "mode": "spotify" if self.is_authenticated else "mock", "message": "Returned to previous track."}
 
     def stop(self) -> Dict[str, Any]:
         """Stop active playback."""
@@ -600,9 +674,13 @@ class SpotifyService:
 
         if self.is_authenticated and self.sp:
             try:
-                self.sp.pause_playback(device_id=self.device_id)
+                self.sp.pause_playback()
             except Exception:
-                pass
+                if self.device_id:
+                    try:
+                        self.sp.pause_playback(device_id=self.device_id)
+                    except Exception:
+                        pass
         return {"success": True, "status": self.status, "mode": "spotify" if self.is_authenticated else "mock", "message": "Spotify playback stopped."}
 
     def set_volume(self, level: int) -> Dict[str, Any]:
@@ -615,9 +693,13 @@ class SpotifyService:
 
         if self.is_authenticated and self.sp:
             try:
-                self.sp.volume(self.volume, device_id=self.device_id)
+                self.sp.volume(self.volume)
             except Exception:
-                pass
+                if self.device_id:
+                    try:
+                        self.sp.volume(self.volume, device_id=self.device_id)
+                    except Exception:
+                        pass
         return {"success": True, "volume": self.volume, "mode": "spotify" if self.is_authenticated else "mock", "message": f"Volume set to {self.volume}%."}
 
     def get_status(self) -> Dict[str, Any]:
