@@ -101,6 +101,14 @@ def main():
     decimation = capture_rate // 16000 if capture_rate >= 16000 else 1
     block_size = 1280 * decimation
 
+    # Initialize WebRTC Noise Suppression & Auto Gain Control
+    try:
+        from webrtc_noise_gain import AudioProcessor
+        cleaner = AudioProcessor(auto_gain=15, noise_suppression=3)
+        print("🛡️ Hardware Audio Processor: WebRTC Noise Suppression (Level 3) + Auto-Gain (+15 dB)")
+    except Exception:
+        cleaner = None
+
     def input_callback(indata, frames, time_info, status):
         # Extract channel 0 (Left / Mic) if multichannel
         if indata.ndim > 1:
@@ -114,6 +122,18 @@ def main():
         else:
             ch0_16k = ch0
             
+        # Clean audio with WebRTC Noise Suppression + Auto Gain Control
+        if cleaner is not None:
+            pcm16 = (np.clip(ch0_16k, -1.0, 1.0) * 32767).astype(np.int16)
+            raw_b = pcm16.tobytes()
+            clean_b = []
+            for off in range(0, len(raw_b), 320):
+                sl = raw_b[off : off + 320]
+                if len(sl) == 320:
+                    clean_b.append(cleaner.Process10ms(sl).audio)
+            clean_i16 = np.frombuffer(b"".join(clean_b), dtype=np.int16)
+            ch0_16k = clean_i16.astype(np.float32) / 32768.0
+
         audio_q.put(ch0_16k.copy())
 
     chime_audio = generate_chime(sample_rate=16000)
