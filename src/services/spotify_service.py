@@ -904,6 +904,44 @@ class SpotifyService:
         fav_str = ", ".join(fav_energetic) if fav_energetic else "warsaw, party addict"
         return f"Top Artists: {art_str}; Frequent Genres: {genre_str}; Key Favorites: {fav_str}."
 
+    def get_top_tracks(self, limit: int = 10, time_range: str = "short_term") -> Dict[str, Any]:
+        """
+        Retrieves the user's top tracks for the specified time range.
+        Falls back to local user taste profile if Spotify API lacks user-top-read scope.
+        """
+        tracks = []
+        if self.is_authenticated and self.sp:
+            try:
+                res = self.sp.current_user_top_tracks(limit=limit, time_range=time_range)
+                for item in res.get("items", []):
+                    name = item.get("name")
+                    artists = ", ".join(a.get("name") for a in item.get("artists", []))
+                    tracks.append({"name": name, "artist": artists, "uri": item.get("uri")})
+            except Exception as e:
+                logger.debug(f"Could not fetch top tracks from Spotify API: {e}")
+
+        if not tracks:
+            self.load_user_taste_profile()
+            curated = (
+                self.taste_profile.get("mood_tracks", {}).get("energetic", []) +
+                self.taste_profile.get("mood_tracks", {}).get("chill", []) +
+                self.taste_profile.get("mood_tracks", {}).get("general", [])
+            )
+            seen = set()
+            for t in curated:
+                if t["name"] not in seen:
+                    seen.add(t["name"])
+                    tracks.append(t)
+                    if len(tracks) >= limit:
+                        break
+
+        if tracks:
+            lines = [f"{i+1}. '{t['name']}' by {t['artist']}" for i, t in enumerate(tracks[:limit])]
+            msg = f"Your top {len(lines)} songs this month are: {', '.join(lines)}."
+            return {"success": True, "tracks": tracks[:limit], "message": msg}
+
+        return {"success": False, "tracks": [], "message": "I couldn't retrieve your top tracks at this time."}
+
     def play_user_favorites(self, mood: Optional[str] = "general", preferred_device: Optional[str] = None) -> Dict[str, Any]:
         """
         Plays music tailored to the user's taste profile and mood.

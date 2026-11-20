@@ -290,6 +290,19 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "get_top_tracks",
+                    "description": "Retrieve the user's top songs listened to over the month or short term",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "limit": {"type": "integer", "description": "Number of tracks to return (e.g. 5, 10)", "default": 10}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "transfer_playback",
                     "description": "Transfer music playback to a specific target device ('cachyos', 'pc', 'tablet', 'phone')",
                     "parameters": {
@@ -498,6 +511,10 @@ class HybridRouter:
                 return res.get("message", f"Playing {mood} music from your favorites.")
             elif name in ("get_listening_history", "get_user_taste"):
                 return self.services.media.get_taste_summary()
+            elif name in ("get_top_tracks", "get_top_songs"):
+                limit = _clean_int_arg(args.get("limit", 10), default=10)
+                res = self.services.media.get_top_tracks(limit=limit)
+                return res.get("message", "No top tracks found.")
             elif name in ("transfer_playback", "switch_device"):
                 dev = _clean_str_arg(args.get("device", ""), default="pc")
                 res = self.services.media.spotify.transfer_playback(dev)
@@ -628,6 +645,12 @@ class HybridRouter:
             mood = match.params.get("mood", "general")
             res = self.services.media.play_user_favorites(mood=mood)
             ctx.response_text = res.get("message", "Playing music from your favorites.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "GET_TOP_TRACKS":
+            limit = match.params.get("limit", 10)
+            res = self.services.media.get_top_tracks(limit=limit)
+            ctx.response_text = res.get("message", "Could not retrieve top tracks.")
             ctx.execution_success = res.get("success", False)
 
         elif match.intent == "SET_VOLUME":
@@ -799,8 +822,8 @@ class HybridRouter:
         if fn_name in ("get_current_song", "get_current_track", "get_playback_status"):
             return any(cue in p_lower for cue in ("song", "track", "music", "artist", "playing", "current", "was", "what"))
 
-        if fn_name in ("play_user_favorites", "play_favorites", "play_taste_music", "get_listening_history", "get_user_taste"):
-            return any(cue in p_lower for cue in ("play", "music", "song", "track", "favorite", "favorites", "taste", "history", "like", "listen", "energetic", "chill", "before"))
+        if fn_name in ("play_user_favorites", "play_favorites", "play_taste_music", "get_listening_history", "get_user_taste", "get_top_tracks", "get_top_songs"):
+            return any(cue in p_lower for cue in ("play", "music", "song", "track", "favorite", "favorites", "taste", "history", "like", "listen", "energetic", "chill", "before", "top", "songs", "tracks"))
 
         if fn_name in ("transfer_playback", "switch_device"):
             return any(cue in p_lower for cue in ("transfer", "switch", "move", "play on", "cast", "device", "pc", "cachyos", "tablet", "phone"))
@@ -944,7 +967,7 @@ class HybridRouter:
             known_tools = (
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
-                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "transfer_playback", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)

@@ -96,6 +96,10 @@ class DeterministicClassifier:
             r"^(?:play|put\s+on|start|listen\s+to|stream)\s+(?:(?:my\s+)?favorites|something\s+i\s+like|(?:some\s+)?music\s+i\s+like|my\s+recently\s+played|my\s+top\s+(?:songs|tracks))[.!?]*$",
             re.IGNORECASE
         )
+        self.top_tracks_pattern = re.compile(
+            r"^(?:(?:can\s+you\s+)?(?:tell\s+me|give\s+me)|what\s+are|list|show\s+me)?\s*(?:my\s+)?top\s*(\d+)?\s*(?:songs?|tracks?)(?:\s+(?:i\s+)?(?:listened\s+to|heard|played))?(?:\s+(?:this\s+month|recently|this\s+week|this\s+year|of\s+all\s+time))?[.!?]*$",
+            re.IGNORECASE
+        )
         self.volume_pattern = re.compile(
             r"(?:set\s+)?volume\s+(?:to\s+)?(\d+)\s*%?",
             re.IGNORECASE
@@ -266,6 +270,17 @@ class DeterministicClassifier:
                 tier="EDGE",
                 confidence=0.99,
                 params={"mood": "general"}
+            )
+
+        top_match = self.top_tracks_pattern.match(clean_text)
+        if top_match:
+            limit_str = top_match.group(1)
+            limit_val = int(limit_str) if limit_str else 10
+            return IntentMatch(
+                intent="GET_TOP_TRACKS",
+                tier="EDGE",
+                confidence=0.99,
+                params={"limit": limit_val, "time_range": "short_term"}
             )
 
         play_match = self.media_play_pattern.match(clean_text)

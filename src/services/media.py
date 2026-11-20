@@ -76,3 +76,7 @@ class MediaService:
     def get_taste_summary(self) -> str:
         """Get concise summary of user musical taste for prompts."""
         return self.spotify.get_taste_summary()
+
+    def get_top_tracks(self, limit: int = 10, time_range: str = "short_term") -> Dict[str, Any]:
+        """Retrieve user top tracks."""
+        return self.spotify.get_top_tracks(limit=limit, time_range=time_range)

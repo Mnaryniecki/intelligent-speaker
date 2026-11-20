@@ -173,6 +173,12 @@ def create_mcp_server(robot: BaseRobot) -> MCPServer:
         return services.media.get_taste_summary()
 
     @server.tool()
+    def get_top_tracks(limit: int = 10, time_range: str = "short_term") -> str:
+        """Retrieve user's top songs listened to over the month or short term."""
+        res = services.media.get_top_tracks(limit=limit, time_range=time_range)
+        return res.get("message", "No top tracks found.")
+
+    @server.tool()
     def sync_spotify_taste() -> str:
         """Force synchronization of Spotify listening history and top tracks into local profile."""
         res = services.media.sync_user_taste(force=True)
