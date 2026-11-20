@@ -571,7 +571,7 @@ def play_speech_with_barge_in(
     sample_rate: int,
     detector=None,
     audio_q=None,
-    wake_threshold: float = 0.55,
+    wake_threshold: float = 0.75,
     allow_keyboard_interrupt: bool = True,
     volume_scale: float = 0.25,
 ) -> Dict[str, Any]:
@@ -580,17 +580,38 @@ def play_speech_with_barge_in(
     1. Wake-word barge-in ("Hey Jarvis" spoken by user during speech).
     2. Keyboard barge-in (user presses any key or Ctrl+C in terminal).
 
-    If barge-in is detected, playback is cut off immediately (<25ms) and
-    the function returns {"interrupted": True, "barge_in": True, ...}.
+    Requires 2 consecutive chunks (160ms) exceeding wake_threshold (default 0.75)
+    to confirm genuine human speech and prevent any transient/echo false triggers.
     """
     if samples is None or len(samples) == 0:
         return {"interrupted": False, "barge_in": False}
 
-    # Stop any residual playback
+    # 1. Stop any residual playback
     stop_speaking()
 
-    # Start non-blocking playback
+    # 2. Flush audio_q completely to eliminate stale chunks from recording / LLM latency
+    if audio_q is not None:
+        while not audio_q.empty():
+            try:
+                audio_q.get_nowait()
+            except Exception:
+                break
+
+    # 3. Thoroughly purge detector sliding window and prediction buffers
+    if detector is not None:
+        detector.reset(cooldown_seconds=0.0)
+
+    # 4. Start non-blocking playback
     _universal_audio_play(samples, sample_rate, blocking=False, volume_scale=volume_scale)
+
+    # 5. Brief grace period (150ms) to allow audio output pipeline to establish
+    time.sleep(0.15)
+    if audio_q is not None:
+        while not audio_q.empty():
+            try:
+                audio_q.get_nowait()
+            except Exception:
+                break
 
     class NonBlockingKeyReader:
         def __init__(self):
@@ -628,6 +649,8 @@ def play_speech_with_barge_in(
                 pass
             return None
 
+    consecutive_hits = 0
+
     with NonBlockingKeyReader() as key_reader:
         try:
             while is_speaking():
@@ -648,9 +671,13 @@ def play_speech_with_barge_in(
                             break
                         is_det, name, score = detector.is_detected(chunk, threshold=wake_threshold)
                         if is_det:
-                            stop_speaking()
-                            print(f"\n\n🚨 >>> WAKE-WORD BARGE-IN! ('{name}', confidence: {score:.3f}) <<<")
-                            return {"interrupted": True, "barge_in": True, "wake_word": name, "score": score}
+                            consecutive_hits += 1
+                            if consecutive_hits >= 2:
+                                stop_speaking()
+                                print(f"\n\n🚨 >>> WAKE-WORD BARGE-IN! ('{name}', confidence: {score:.3f}) <<<")
+                                return {"interrupted": True, "barge_in": True, "wake_word": name, "score": score}
+                        else:
+                            consecutive_hits = 0
 
                 time.sleep(0.015)
         except KeyboardInterrupt:

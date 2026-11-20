@@ -176,6 +176,9 @@ def main():
                 else:
                     pending_barge_in = False
 
+                # Immediately clear detector and purge queue
+                detector.reset(cooldown_seconds=0.0)
+
                 # Play acknowledgment chime
                 try:
                     from src.audio.tts import _universal_audio_play
@@ -208,6 +211,13 @@ def main():
                     on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording: {el:4.1f}s ...   "),
                 )
 
+                # Purge any residual chunks recorded while VAD was finishing
+                while not audio_q.empty():
+                    try:
+                        audio_q.get_nowait()
+                    except Exception:
+                        break
+
                 print()
                 if recorded_speech is not None:
                     duration = len(recorded_speech) / 16000
@@ -234,7 +244,7 @@ def main():
                                     sr,
                                     detector=detector,
                                     audio_q=audio_q,
-                                    wake_threshold=0.55,
+                                    wake_threshold=0.75,
                                     allow_keyboard_interrupt=True,
                                 )
                                 if barge_res.get("barge_in"):

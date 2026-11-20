@@ -86,9 +86,8 @@ class WakeWordDetector:
         sig = inspect.signature(Model.__init__)
         model_kwargs = {
             "vad_threshold": self.vad_threshold,
+            "inference_framework": "onnx",
         }
-        if "inference_framework" in sig.parameters:
-            model_kwargs["inference_framework"] = "onnx"
 
         if "wakeword_model_paths" in sig.parameters:
             model_kwargs["wakeword_model_paths"] = model_arg
