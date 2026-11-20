@@ -39,3 +39,15 @@ audio:
   tts_language: "english"
   tts_device: "cuda"
 
+wakeword:
+  enabled: true
+  model_name: "hey_jarvis"
+  models_dir: "models/openwakeword"
+  threshold: 0.50
+  debounce_seconds: 1.5
+  inference_framework: "onnx"
+  vad_threshold: 0.40
+  silence_timeout_s: 1.2
+  max_speech_s: 10.0
+
+

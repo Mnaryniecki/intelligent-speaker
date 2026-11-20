@@ -47,6 +47,7 @@ def main():
     parser.add_argument("--web", action="store_true", help="Launch J.A.R.V.I.S. Web Dashboard on http://localhost:8000")
     parser.add_argument("--port", type=int, default=8000, help="Port for Web Dashboard (default: 8000)")
     parser.add_argument("--speak", action="store_true", help="Speak assistant responses out loud using neural voice (Piper / Qwen)")
+    parser.add_argument("--voice", action="store_true", help="Continuous hands-free voice loop activated by 'Hey Jarvis' wake-word")
     parser.add_argument("--tier", type=str, default="auto", choices=["auto", "lan", "cloud"],
                         help="Arbitration tier preference (auto: Edge -> LAN -> Cloud fallback, lan: LAN only, cloud: direct OmniRoute/Cloud)")
     args = parser.parse_args()
@@ -75,6 +76,12 @@ def main():
     router = HybridRouter(robot=robot, tier_preference=args.tier)
 
     print(f"🕹️  Initial Robot State:  {robot.get_state_summary()}\n")
+
+    # If --voice is enabled, launch the autonomous hands-free loop
+    if args.voice:
+        from src.audio.voice_loop import run_voice_loop
+        run_voice_loop(router=router, speak=args.speak or True)
+        return
 
     while True:
         try:

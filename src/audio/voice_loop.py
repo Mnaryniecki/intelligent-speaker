@@ -1,0 +1,185 @@
+"""
+Autonomous Voice Loop for Hands-Free Human-Robot Interaction.
+Continuously runs:
+  openWakeWord ("Hey Jarvis") -> Silero VAD Recording -> Whisper STT -> Hybrid Router -> Piper TTS
+Includes echo/feedback self-trigger suppression during TTS playback.
+"""
+
+import sys
+import time
+import queue
+import logging
+import numpy as np
+from pathlib import Path
+from typing import Optional
+
+logger = logging.getLogger("voice_loop")
+
+
+def generate_chime(sample_rate: int = 16000, freq: float = 880.0, duration: float = 0.12) -> np.ndarray:
+    """Generate subtle acknowledgment tone."""
+    t = np.linspace(0, duration, int(sample_rate * duration), endpoint=False)
+    sine = np.sin(2 * np.pi * freq * t)
+    envelope = np.exp(-t * 25.0)
+    return (sine * envelope * 0.20).astype(np.float32)
+
+
+def run_voice_loop(
+    router,
+    speak: bool = True,
+    device: Optional[str] = None,
+    rate: int = 16000,
+    threshold: float = 0.50,
+):
+    """
+    Runs the blocking, continuous voice assistant loop.
+    """
+    try:
+        import sounddevice as sd
+    except ImportError:
+        import os
+        os.system(f"{sys.executable} -m pip install sounddevice")
+        import sounddevice as sd
+
+    from src.audio.wakeword import WakeWordDetector, SpeechRecorder
+    from src.audio.stt import get_whisper_transcriber
+    from src.audio.tts import get_tts_engine
+
+    print("\n" + "=" * 68)
+    print("      🎙️  J.A.R.V.I.S. AUTONOMOUS CONTINUOUS VOICE LOOP")
+    print("=" * 68)
+    print("⚡ Initializing on-device audio stack...")
+    print(f"  • Wake-Word Engine : openWakeWord ('Hey Jarvis', ONNX, threshold={threshold:.2f})")
+    print(f"  • VAD Engine       : Silero VAD (ONNX, 1.2s silence timeout)")
+    print(f"  • Speech-To-Text   : faster-whisper (local int8/float16)")
+    if speak:
+        print(f"  • Text-To-Speech   : Piper Neural Voice (en_US-ryan-medium)")
+
+    detector = WakeWordDetector(threshold=threshold, debounce_seconds=1.5)
+    recorder = SpeechRecorder(silence_timeout_s=1.2, max_duration_s=8.0)
+    stt = get_whisper_transcriber()
+    tts = get_tts_engine() if speak else None
+
+    audio_q: queue.Queue = queue.Queue()
+    block_size = 1280  # 80ms at 16kHz
+    chime_audio = generate_chime(sample_rate=rate)
+
+    def input_callback(indata, frames, time_info, status):
+        # Extract channel 0 (Left / Mic) if stereo
+        if indata.ndim > 1:
+            ch0 = indata[:, 0]
+        else:
+            ch0 = indata.flatten()
+        audio_q.put(ch0.copy())
+
+    # Resolve device
+    target_dev = None
+    if device is not None:
+        try:
+            target_dev = int(device)
+        except ValueError:
+            target_dev = device
+
+    print("=" * 68)
+    print("👂 Listening for 'Hey Jarvis' ... (Press Ctrl+C to stop)\n")
+
+    pre_roll_chunks = []
+    max_pre_roll = 4  # keep ~320ms before wake word
+
+    try:
+        with sd.InputStream(
+            samplerate=rate,
+            blocksize=block_size,
+            device=target_dev,
+            channels=1 if target_dev is None else 2,
+            dtype="float32",
+            callback=input_callback,
+        ):
+            while True:
+                chunk = audio_q.get()
+
+                pre_roll_chunks.append(chunk)
+                if len(pre_roll_chunks) > max_pre_roll:
+                    pre_roll_chunks.pop(0)
+
+                is_detected, name, score = detector.is_detected(chunk)
+
+                # Live terminal indicator
+                bar_len = int(min(1.0, score) * 16)
+                score_bar = "█" * bar_len + "░" * (16 - bar_len)
+                sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
+                sys.stdout.flush()
+
+                if is_detected:
+                    print(f"\n\n🚨 >>> WAKE-WORD DETECTED ('Hey Jarvis', score: {score:.3f}) <<<")
+
+                    # Play acknowledgment chime
+                    try:
+                        sd.play(chime_audio, samplerate=rate)
+                        sd.wait()
+                    except Exception:
+                        pass
+
+                    print("🎙️ Listening to command...")
+
+                    def stream_generator():
+                        while True:
+                            try:
+                                yield audio_q.get(timeout=2.0)
+                            except queue.Empty:
+                                break
+
+                    recorded_speech = recorder.record_until_silence(
+                        stream_generator(),
+                        pre_roll_chunks=pre_roll_chunks,
+                        on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   "),
+                    )
+
+                    print()
+                    if recorded_speech is None or len(recorded_speech) < int(rate * 0.4):
+                        print("⚠️ No command detected or speech was too brief.")
+                    else:
+                        duration = len(recorded_speech) / rate
+                        print(f"⚡ Transcribing ({duration:.2f}s audio)...")
+                        t0 = time.perf_counter()
+                        user_text = stt.transcribe(recorded_speech)
+                        stt_latency = (time.perf_counter() - t0) * 1000.0
+
+                        if not user_text or user_text.strip() in (".", "..", "...", "...."):
+                            print("⚠️ Unintelligible speech captured.")
+                        else:
+                            print(f"\n🗣️  User Query: \"{user_text}\" (STT latency: {stt_latency:.0f}ms)")
+
+                            # Route query through Cognitive Router
+                            ctx = router.process_query(user_text)
+
+                            tier_badge = f"[{ctx.selected_tier}]"
+                            print(f"⚡ Router Tier:   {tier_badge:<8} (Reason: {ctx.routing_reason})")
+                            print(f"⏱️  Latency:       Total: {ctx.total_latency_ms:.2f} ms | "
+                                  f"Decision: {ctx.routing_latency_ms:.3f} ms | "
+                                  f"Execution: {ctx.inference_latency_ms:.2f} ms")
+                            if ctx.action_dispatched and ctx.action_dispatched != "NONE":
+                                print(f"⚙️  Action Executed: {ctx.action_dispatched}")
+                            if ctx.actuator_state:
+                                print(f"🕹️  Actuator State:  {ctx.actuator_state}")
+                            print(f"🤖 Response:      \"{ctx.response_text}\"\n")
+
+                            # Synthesize and speak
+                            if speak and tts and ctx.response_text:
+                                try:
+                                    samples, sr = tts.synthesize(ctx.response_text)
+                                    tts.play(samples, sr, blocking=True)
+                                except Exception as tts_err:
+                                    print(f"⚠️ TTS error: {tts_err}")
+
+                    # Purge buffer and cooldown to prevent hearing self
+                    time.sleep(0.1)
+                    while not audio_q.empty():
+                        audio_q.get_nowait()
+                    pre_roll_chunks.clear()
+                    detector.reset()
+                    print("-" * 50)
+                    print("👂 Listening for 'Hey Jarvis'...\n")
+
+    except KeyboardInterrupt:
+        print("\n\n👋 Voice loop stopped.")

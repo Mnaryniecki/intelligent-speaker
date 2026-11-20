@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""
+Interactive Wake-Word & Voice Command Tester (openWakeWord + VAD + Whisper).
+Monitors the microphone in real time for "Hey Jarvis", sounds an acknowledgment chime,
+records the spoken query with Silero VAD, and transcribes it locally with Whisper.
+"""
+
+import sys
+import time
+import argparse
+import queue
+import numpy as np
+from pathlib import Path
+
+# Add project root to sys.path
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.audio.wakeword import WakeWordDetector, SpeechRecorder
+from src.audio.stt import get_whisper_transcriber
+
+try:
+    import sounddevice as sd
+except ImportError:
+    import os
+    os.system(f"{sys.executable} -m pip install sounddevice")
+    import sounddevice as sd
+
+
+def generate_chime(sample_rate: int = 16000, freq: float = 880.0, duration: float = 0.12) -> np.ndarray:
+    """Generate a gentle acknowledgment sine beep with exponential decay."""
+    t = np.linspace(0, duration, int(sample_rate * duration), endpoint=False)
+    sine = np.sin(2 * np.pi * freq * t)
+    envelope = np.exp(-t * 25.0)
+    return (sine * envelope * 0.25).astype(np.float32)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Real-Time Wake-Word & VAD Tester")
+    parser.add_argument("--threshold", type=float, default=0.50, help="Wake-word trigger threshold (default: 0.50)")
+    parser.add_argument("--device", type=str, default=None, help="Input audio device name or index (default: system default)")
+    parser.add_argument("--stt", action="store_true", default=True, help="Transcribe recorded speech with Whisper (default: True)")
+    parser.add_argument("--rate", type=int, default=16000, help="Microphone sampling rate (default: 16000)")
+    args = parser.parse_args()
+
+    print("=" * 70)
+    print("      🎙️  J.A.R.V.I.S. OPENWAKEWORD & VAD VOICE LOOP TESTER")
+    print("=" * 70)
+    print(f"Target Wake-Word : 'Hey Jarvis'")
+    print(f"Trigger Threshold: {args.threshold:.2f}")
+    print(f"Sampling Rate    : {args.rate} Hz")
+    print(f"STT Engine       : faster-whisper (local int8/float16)")
+    print("-" * 70)
+
+    # 1. Initialize WakeWordDetector and SpeechRecorder
+    print("⏳ Initializing openWakeWord ONNX engine and Silero VAD...")
+    detector = WakeWordDetector(threshold=args.threshold, debounce_seconds=1.5)
+    recorder = SpeechRecorder(silence_timeout_s=1.2, max_duration_s=8.0)
+
+    if args.stt:
+        print("⏳ Loading Whisper STT model...")
+        stt = get_whisper_transcriber()
+    else:
+        stt = None
+
+    print("\n✅ Ready! Speak 'Hey Jarvis' into the microphone...")
+    print("Press Ctrl+C to terminate.\n")
+
+    audio_q: queue.Queue = queue.Queue()
+    block_size = 1280  # 80ms at 16kHz
+
+    def input_callback(indata, frames, time_info, status):
+        # Extract channel 0 if multichannel
+        if indata.ndim > 1:
+            ch0 = indata[:, 0]
+        else:
+            ch0 = indata.flatten()
+        audio_q.put(ch0.copy())
+
+    # Resolve device
+    target_dev = None
+    if args.device:
+        try:
+            target_dev = int(args.device)
+        except ValueError:
+            target_dev = args.device
+
+    chime_audio = generate_chime(sample_rate=args.rate)
+
+    try:
+        with sd.InputStream(
+            samplerate=args.rate,
+            blocksize=block_size,
+            device=target_dev,
+            channels=1 if target_dev is None else 2,
+            dtype="float32",
+            callback=input_callback,
+        ):
+            pre_roll_chunks = []
+            max_pre_roll = 4  # keep ~320ms before wake word
+
+            while True:
+                chunk = audio_q.get()
+
+                # Maintain pre-roll buffer
+                pre_roll_chunks.append(chunk)
+                if len(pre_roll_chunks) > max_pre_roll:
+                    pre_roll_chunks.pop(0)
+
+                # Check wake-word score
+                is_detected, name, score = detector.is_detected(chunk)
+
+                # Visual VU & score bar
+                bar_len = int(min(1.0, score) * 20)
+                score_bar = "█" * bar_len + "░" * (20 - bar_len)
+                sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
+                sys.stdout.flush()
+
+                if is_detected:
+                    print(f"\n\n🚨 >>> WAKE-WORD TRIGGERED! ('{name}', confidence: {score:.3f}) <<<")
+
+                    # Play acknowledgment chime
+                    try:
+                        sd.play(chime_audio, samplerate=args.rate)
+                        sd.wait()
+                    except Exception:
+                        pass
+
+                    print("🎙️ Listening to command (speak now)...")
+
+                    def stream_generator():
+                        while True:
+                            try:
+                                yield audio_q.get(timeout=2.0)
+                            except queue.Empty:
+                                break
+
+                    # Record until user stops speaking
+                    recorded_speech = recorder.record_until_silence(
+                        stream_generator(),
+                        pre_roll_chunks=pre_roll_chunks,
+                        on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording: {el:4.1f}s ...   "),
+                    )
+
+                    print()
+                    if recorded_speech is not None:
+                        duration = len(recorded_speech) / args.rate
+                        print(f"✅ Speech captured: {duration:.2f} seconds.")
+
+                        if stt:
+                            print("⚡ Transcribing locally with Whisper...")
+                            t0 = time.perf_counter()
+                            text = stt.transcribe(recorded_speech)
+                            latency_ms = (time.perf_counter() - t0) * 1000.0
+                            print(f"\n📝 TRANSCRIBED ({latency_ms:.0f}ms): \"{text}\"\n")
+                        else:
+                            print("✅ Speech captured (STT disabled).")
+                    else:
+                        print("⚠️ No command detected or speech was too brief.")
+
+                    # Clear queue & reset detector
+                    while not audio_q.empty():
+                        audio_q.get_nowait()
+                    pre_roll_chunks.clear()
+                    detector.reset()
+                    print("-" * 50)
+                    print("👂 Listening for 'Hey Jarvis'...\n")
+
+    except KeyboardInterrupt:
+        print("\n\n👋 Wake-word tester stopped.")
+
+
+if __name__ == "__main__":
+    main()
