@@ -18,6 +18,8 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.audio.wakeword import WakeWordDetector, SpeechRecorder
 from src.audio.stt import get_whisper_transcriber
+from src.audio.tts import get_tts_engine
+from src.router.engine import HybridRouter
 
 try:
     import sounddevice as sd
@@ -62,6 +64,10 @@ def main():
         stt = get_whisper_transcriber()
     else:
         stt = None
+
+    print("⏳ Initializing HybridRouter & OmniRoute (Tier 3 Cloud)...")
+    router = HybridRouter(tier_preference="cloud")
+    tts = get_tts_engine()
 
     print("\n✅ Ready! Speak 'Hey Jarvis' into the microphone...")
     print("Press Ctrl+C to terminate.\n")
@@ -177,7 +183,17 @@ def main():
                             t0 = time.perf_counter()
                             text = stt.transcribe(recorded_speech)
                             latency_ms = (time.perf_counter() - t0) * 1000.0
-                            print(f"\n📝 TRANSCRIBED ({latency_ms:.0f}ms): \"{text}\"\n")
+                            print(f"\n📝 TRANSCRIBED ({latency_ms:.0f}ms): \"{text}\"")
+                            if text and text.strip() not in (".", "..", "...", "...."):
+                                print("⚡ Querying OmniRoute (Tier 3 Cloud)...")
+                                ctx = router.process_query(text)
+                                print(f"⏱️ Total Latency: {ctx.total_latency_ms:.1f}ms [{ctx.selected_tier}]")
+                                if ctx.action_dispatched and ctx.action_dispatched != "NONE":
+                                    print(f"⚙️ Action: {ctx.action_dispatched}")
+                                print(f"🤖 Response: \"{ctx.response_text}\"\n")
+                                if ctx.response_text:
+                                    samples, sr = tts.synthesize(ctx.response_text)
+                                    tts.play(samples, sr, blocking=True)
                         else:
                             print("✅ Speech captured (STT disabled).")
                     else:

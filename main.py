@@ -48,8 +48,8 @@ def main():
     parser.add_argument("--port", type=int, default=8000, help="Port for Web Dashboard (default: 8000)")
     parser.add_argument("--speak", action="store_true", help="Speak assistant responses out loud using neural voice (Piper / Qwen)")
     parser.add_argument("--voice", action="store_true", help="Continuous hands-free voice loop activated by 'Hey Jarvis' wake-word")
-    parser.add_argument("--tier", type=str, default="auto", choices=["auto", "lan", "cloud"],
-                        help="Arbitration tier preference (auto: Edge -> LAN -> Cloud fallback, lan: LAN only, cloud: direct OmniRoute/Cloud)")
+    parser.add_argument("--tier", type=str, default="cloud", choices=["auto", "lan", "cloud"],
+                        help="Arbitration tier preference (cloud: direct OmniRoute/Gemini Cloud, lan: LAN only, auto: Edge -> LAN -> Cloud fallback)")
     args = parser.parse_args()
 
     # Launch Web Dashboard if flag is passed

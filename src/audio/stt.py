@@ -94,7 +94,12 @@ class WhisperTranscriber:
         target_beam = beam_size or getattr(self, "default_beam_size", 5)
 
         try:
-            if isinstance(audio_input, (bytes, bytearray)):
+            import numpy as np
+
+            if isinstance(audio_input, np.ndarray):
+                # Directly pass float32 numpy array to faster-whisper without temp file
+                input_source = audio_input.astype(np.float32)
+            elif isinstance(audio_input, (bytes, bytearray)):
                 # Write in-memory bytes to temporary file for PyAV stream parsing
                 with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
                     tmp.write(audio_input)
