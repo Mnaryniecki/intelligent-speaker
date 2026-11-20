@@ -84,6 +84,11 @@ class DeterministicClassifier:
             r"^(?:(?:previous|prev|back)(?:\s+(?:the\s+|this\s+)?(?:music|playback|audio|song|track))?|go\s+back|last\s+song)[.!?]*$",
             re.IGNORECASE
         )
+        self.play_playlist_pattern = re.compile(
+            r"^(?:play|put\s+on|start|listen\s+to|stream)\s+(?:(?:the|my)\s+)?playlist\s+(?:called\s+)?(.+?)(?:\s+on\s+spotify)?[.!?]*$|"
+            r"^(?:play|put\s+on|start|listen\s+to|stream)\s+(?:my\s+)?(.+?)\s+playlist(?:\s+on\s+spotify)?[.!?]*$",
+            re.IGNORECASE
+        )
         self.media_play_pattern = re.compile(
             r"^(?:play|put\s+on|start|listen\s+to|stream)\s+(?:the\s+)?(?:music|song|track|artist\s+)?(.+)$",
             re.IGNORECASE
@@ -252,6 +257,19 @@ class DeterministicClassifier:
                 confidence=1.0,
                 params={"action": act}
             )
+
+        for c in candidates:
+            pl_match = self.play_playlist_pattern.match(c)
+            if pl_match:
+                pl_target = (pl_match.group(1) or pl_match.group(2) or "").strip()
+                pl_target = re.sub(r"\bsingle[- ]long\b", "sing along", pl_target, flags=re.IGNORECASE)
+                pl_target = re.sub(r"\bsingle[- ]song\b", "sing along", pl_target, flags=re.IGNORECASE)
+                return IntentMatch(
+                    intent="PLAY_PLAYLIST",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"name": pl_target}
+                )
 
         taste_match = self.media_taste_pattern.match(clean_text)
         if taste_match:

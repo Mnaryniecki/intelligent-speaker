@@ -184,10 +184,10 @@ class WakeWordDetector:
                 pass
 
         # Enforce debounce cooldown
-        if cooldown_seconds is not None:
+        if cooldown_seconds is not None and cooldown_seconds > 0:
             self._last_trigger_time = time.time() - (self.debounce_seconds - cooldown_seconds)
         else:
-            self._last_trigger_time = time.time()
+            self._last_trigger_time = 0.0
 
 
 class SpeechRecorder:

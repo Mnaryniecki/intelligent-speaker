@@ -32,6 +32,10 @@ class MediaService:
         """Start or change audio playback (dispatches to Spotify backend with radio detection)."""
         return self.spotify.play(query)
 
+    def play_playlist(self, name: str) -> Dict[str, Any]:
+        """Play a specific Spotify playlist by name."""
+        return self.spotify.play_playlist(name)
+
     def pause(self) -> Dict[str, Any]:
         """Pause currently playing audio."""
         return self.spotify.pause()

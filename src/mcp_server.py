@@ -159,6 +159,12 @@ def create_mcp_server(robot: BaseRobot) -> MCPServer:
         return res.get("message", f"Transferred playback to {device}.")
 
     @server.tool()
+    def play_playlist(playlist_name: str) -> str:
+        """Play a specific Spotify playlist by name (e.g. 'Mindless Sing Along')."""
+        res = services.media.play_playlist(playlist_name)
+        return res.get("message", f"Playing playlist '{playlist_name}'.")
+
+    @server.tool()
     def play_user_favorites(mood: str = "general") -> str:
         """
         Play music tailored to the user's taste profile and mood ('energetic', 'chill', 'general')

@@ -24,10 +24,12 @@ except ImportError:
     HAS_OLLAMA = False
 
 try:
-    from ..audio.tts import stop_speaking
+    from ..audio.tts import stop_speaking, is_speaking
 except Exception:
     def stop_speaking():
         pass
+    def is_speaking():
+        return False
 
 
 
@@ -145,9 +147,12 @@ def _format_jarvis_action_speech(prompt: str, valid_actions: list, model_content
         return "Positioning the arm as commanded."
     if first_fn in ("drive", "navigate"):
         return "Navigating to position."
+    if first_fn in ("play_playlist", "start_playlist"):
+        pl = valid_actions[0][1].get("playlist_name", valid_actions[0][1].get("name", valid_actions[0][1].get("query", "playlist")))
+        return f"Playing playlist '{pl}' on Spotify."
     if first_fn in ("play_music", "play_audio", "play_track"):
         q = valid_actions[0][1].get("query", "music")
-        return f"Starting playback of {q} on Spotify."
+        return f"Starting playback of '{q}' on Spotify."
 
     return "Executing your command now."
 
@@ -250,6 +255,20 @@ class HybridRouter:
         """Standard JSON schema of callable robot actuation and smart speaker functions for Ollama."""
         return [
             # 1. Smart Speaker Native Tools
+            {
+                "type": "function",
+                "function": {
+                    "name": "play_playlist",
+                    "description": "Play a specific playlist from Spotify by name (e.g. 'Mindless Sing Along', 'Discover Weekly'). Call this whenever the user asks to play a playlist.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "playlist_name": {"type": "string", "description": "The title or name of the playlist"}
+                        },
+                        "required": ["playlist_name"]
+                    }
+                }
+            },
             {
                 "type": "function",
                 "function": {
@@ -527,7 +546,11 @@ class HybridRouter:
 
         try:
             # 1. Native Smart Speaker Tools
-            if name in ("play_music", "play_audio", "play_track"):
+            if name in ("play_playlist", "start_playlist"):
+                pl_name = _clean_str_arg(args.get("playlist_name", args.get("name", args.get("query", ""))), default="Mindless sing along")
+                res = self.services.media.play_playlist(pl_name)
+                return res.get("message", f"Playing playlist '{pl_name}'.")
+            elif name in ("play_music", "play_audio", "play_track"):
                 query = _clean_str_arg(args.get("query"), "Daily Ambient Radio")
                 is_radio = _clean_bool_arg(args.get("radio", args.get("is_radio", False)))
                 if is_radio and not query.lower().endswith("radio"):
@@ -653,6 +676,11 @@ class HybridRouter:
             ctx.execution_success = True
 
         elif match.intent == "MEDIA_PAUSE":
+            if is_speaking():
+                try:
+                    stop_speaking()
+                except Exception:
+                    pass
             res = self.services.media.pause()
             ctx.response_text = res.get("message", "Paused playback.")
             ctx.execution_success = res.get("success", False)
@@ -686,6 +714,12 @@ class HybridRouter:
             raw_q = match.params.get("query", "")
             res = self.services.media.play(raw_q)
             ctx.response_text = res.get("message", f"Playing {raw_q}.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "PLAY_PLAYLIST":
+            pl_name = match.params.get("name", "")
+            res = self.services.media.play_playlist(pl_name)
+            ctx.response_text = res.get("message", f"Playing playlist '{pl_name}'.")
             ctx.execution_success = res.get("success", False)
 
         elif match.intent == "PLAY_USER_FAVORITES":
@@ -854,6 +888,9 @@ class HybridRouter:
             return False
 
         # 2. Media tools: guard against hallucinated play_music calls
+        if fn_name in ("play_playlist", "start_playlist"):
+            return any(cue in p_lower for cue in ("play", "playlist", "listen", "stream", "music", "spotify", "it", "yes", "sure", "along", "long", "song", "track"))
+
         if fn_name in ("play_music", "play_audio", "play_track"):
             media_cues = ("play", "music", "song", "track", "audio", "radio", "spotify", "listen", "playlist", "station", "stream", "tune", "tunes")
             if not any(cue in p_lower for cue in media_cues):
@@ -915,8 +952,7 @@ class HybridRouter:
             "for robotics and smart speaker Human-Robot Interaction (HRI).\n\n"
             "## Persona & Conversational Style:\n"
             "- Speak with natural intelligence, charm, and dry British wit (like Tony Stark's J.A.R.V.I.S.).\n"
-            "- Keep spoken answers strictly under 25 words: concise, elegant, and punchy for Text-to-Speech (1 to 2 sentences).\n"
-            "- NEVER drone on or read long lists of items or featured artists; summarize the top highlights in a single punchy sentence.\n"
+            "- Keep conversational responses concise, elegant, and punchy (1 to 2 sentences). When explicitly asked to list items (e.g. top tracks, devices, calendar), provide the requested list clearly and directly.\n"
             "- NEVER use canned sycophantic fillers like 'Online and ready, sir', 'Systems nominal', 'Standing by', or robotic clichés.\n"
             "- If the user makes an exclamation, joke, greeting, or philosophical remark, respond with genuine personality, humor, and intellectual engagement.\n\n"
             f"## Robot Platform Context:\n"
@@ -946,7 +982,8 @@ class HybridRouter:
             "   i) `move_cartesian(x=20.0, y=-8.0, z=20.0)` [retract arm safely]\n"
             "4. For conversational questions, humor, or explanations, reply directly with spoken text without calling tools.\n"
             "5. Media Controls & Smart Speaker Tools: When the user commands playing, pausing, resuming, or stopping music, skipping tracks, querying the current song, transferring playback, or setting timers/calendar, call the appropriate tool immediately (`play_music`, `pause_music`, `resume_music`, `stop_music`, `next_track`, `previous_track`, `get_current_song`, `transfer_playback`, `set_volume`, `set_timer`, etc.). Never claim you cannot check playback when `get_current_song` is available.\n"
-            "6. Direct Action & Listening History Policy: When the user asks for their top songs, top artists, or listening history (e.g. 'tell me my top 10 songs I listen to this month', 'what are my top tracks'), ALWAYS call `get_top_tracks` or `get_listening_history` immediately. NEVER ask for permission, confirmation, or clarification (e.g. NEVER say 'Please confirm if you are ready to proceed' or 'What genre do you like?'). Execute the tool and output the list directly."
+            "6. Direct Action & Listening History Policy: When the user asks for their top songs, top artists, or listening history (e.g. 'tell me my top 10 songs I listen to this month', 'what are my top tracks'), ALWAYS call `get_top_tracks` or `get_listening_history` immediately. NEVER ask for permission, confirmation, or clarification (e.g. NEVER say 'Please confirm if you are ready to proceed' or 'What genre do you like?'). Execute the tool and output the list directly.\n"
+            "7. ZERO HALLUCINATED ACTIONS: NEVER output conversational text claiming you have started playing music, changed playback, moved an actuator, or performed an action (e.g. 'Playing X on Spotify', 'Resumed playback', 'Moving arm') unless you actually invoke the corresponding tool (`play_music`, `play_playlist`, `move_cartesian`, etc.)! If you intend to play a playlist or song, YOU MUST EMIT THE TOOL CALL."
         )
 
     def _execute_tier2_lan(self, prompt: str, ctx: QueryContext) -> bool:
@@ -1121,27 +1158,67 @@ class HybridRouter:
 
                 ctx.response_text = _format_jarvis_action_speech(prompt, valid_actions, content)
             else:
-                # No valid actions. If content is empty (because the model emitted an invalid tool call)
-                # or content was solely raw JSON/tool syntax, query the LLM for a natural conversational reply
-                clean_content = content.strip()
-                is_raw_tool = any(t in clean_content for t in known_tools) and (
-                    clean_content.startswith("{") or clean_content.startswith("[") or "(" in clean_content
+                # Intercept hallucinated playback confirmations without tool invocation
+                play_hallucination = re.search(
+                    r'\b(?:playing|started playback of|streaming)\s+(?:the\s+playlist\s+|playlist\s+)?["\']?([^"\'.\n]+)["\']?',
+                    content,
+                    re.IGNORECASE
                 )
-                if not clean_content or is_raw_tool:
-                    try:
-                        followup = client.chat(
-                            model=self.lan_model,
-                            messages=[
-                                {"role": "system", "content": system_msg},
-                                {"role": "user", "content": prompt}
-                            ],
-                            options={"temperature": 0.5},
-                            keep_alive=self.lan_keep_alive
-                        )
-                        clean_content = followup.get("message", {}).get("content", "").strip()
-                    except Exception:
-                        clean_content = "All systems operational. How can I assist you?"
-                ctx.response_text = clean_content if clean_content else "All systems operational. How can I assist you?"
+                if play_hallucination and not any(w in play_hallucination.group(1).lower() for w in ("role", "game", "part", "with")):
+                    inferred_target = play_hallucination.group(1).strip()
+                    inferred_target = re.sub(r"\s+(?:by|on\s+spotify)\b.*$", "", inferred_target, flags=re.IGNORECASE).strip()
+                    inferred_target = re.sub(r"^['\"]+|['\"]+$", "", inferred_target).strip()
+                    if inferred_target:
+                        logger.info(f"Intercepted LLM text hallucination without tool call! Executing playback for '{inferred_target}'")
+                        if "playlist" in prompt.lower() or "playlist" in content.lower():
+                            action_msg = self.services.media.play_playlist(inferred_target)
+                            ctx.action_dispatched = "play_playlist"
+                        else:
+                            action_msg = self.services.media.play(inferred_target)
+                            ctx.action_dispatched = "play_music"
+                        ctx.response_text = action_msg.get("message", f"Playing '{inferred_target}'.")
+                        valid_actions.append((ctx.action_dispatched, {"query": inferred_target}))
+
+                # Follow-up turn where user confirmed playback (e.g. "Yes, play it", "Play it", "I wanted you to play it")
+                if not valid_actions and any(cue in prompt.lower() for cue in ("play it", "play that", "wanted you to play it", "yes, play", "yes play")):
+                    history = self.get_recent_history()
+                    for past_msg in reversed(history):
+                        past_text = past_msg.get("content", "")
+                        m = re.search(r'(?:playlist\s+(?:called\s+)?|play\s+(?:my\s+)?)["\']?([^"\'.\n,]+?)["\']?(?:\s+(?:and|that|which|but|needed|on|to)\b|[.!?,\n]|$)', past_text, re.IGNORECASE)
+                        if m:
+                            inferred_target = m.group(1).strip()
+                            inferred_target = re.sub(r"\b(?:playlist|on\s+spotify)\b", "", inferred_target, flags=re.IGNORECASE).strip()
+                            inferred_target = re.sub(r"^['\"]+|['\"]+$", "", inferred_target).strip()
+                            if inferred_target and inferred_target.lower() not in ("it", "music", "song", "track"):
+                                logger.info(f"Resolved follow-up play target from conversation history: '{inferred_target}'")
+                                action_msg = self.services.media.play_playlist(inferred_target)
+                                ctx.action_dispatched = "play_playlist"
+                                ctx.response_text = action_msg.get("message", f"Playing playlist '{inferred_target}'.")
+                                valid_actions.append(("play_playlist", {"playlist_name": inferred_target}))
+                                break
+
+                if not valid_actions:
+                    # No valid actions. If content is empty (because the model emitted an invalid tool call)
+                    # or content was solely raw JSON/tool syntax, query the LLM for a natural conversational reply
+                    clean_content = content.strip()
+                    is_raw_tool = any(t in clean_content for t in known_tools) and (
+                        clean_content.startswith("{") or clean_content.startswith("[") or "(" in clean_content
+                    )
+                    if not clean_content or is_raw_tool:
+                        try:
+                            followup = client.chat(
+                                model=self.lan_model,
+                                messages=[
+                                    {"role": "system", "content": system_msg},
+                                    {"role": "user", "content": prompt}
+                                ],
+                                options={"temperature": 0.5},
+                                keep_alive=self.lan_keep_alive
+                            )
+                            clean_content = followup.get("message", {}).get("content", "").strip()
+                        except Exception:
+                            clean_content = "All systems operational. How can I assist you?"
+                    ctx.response_text = clean_content if clean_content else "All systems operational. How can I assist you?"
 
         except Exception:
             ctx.response_text = "Processed request successfully."
@@ -1299,7 +1376,28 @@ class HybridRouter:
 
                 ctx.response_text = _format_jarvis_action_speech(prompt, valid_actions, content)
             else:
-                ctx.response_text = content if content else "All systems operational. How can I assist you?"
+                # Intercept hallucinated playback confirmations without tool invocation
+                play_hallucination = re.search(
+                    r'\b(?:playing|started playback of|streaming)\s+(?:the\s+playlist\s+|playlist\s+)?["\']?([^"\'.\n]+)["\']?',
+                    content,
+                    re.IGNORECASE
+                )
+                if play_hallucination and not any(w in play_hallucination.group(1).lower() for w in ("role", "game", "part", "with")):
+                    inferred_target = play_hallucination.group(1).strip()
+                    inferred_target = re.sub(r"\s+(?:by|on\s+spotify)\b.*$", "", inferred_target, flags=re.IGNORECASE).strip()
+                    inferred_target = re.sub(r"^['\"]+|['\"]+$", "", inferred_target).strip()
+                    if inferred_target:
+                        if "playlist" in prompt.lower() or "playlist" in content.lower():
+                            action_msg = self.services.media.play_playlist(inferred_target)
+                            ctx.action_dispatched = "play_playlist"
+                        else:
+                            action_msg = self.services.media.play(inferred_target)
+                            ctx.action_dispatched = "play_music"
+                        ctx.response_text = action_msg.get("message", f"Playing '{inferred_target}'.")
+                        valid_actions.append((ctx.action_dispatched, {"query": inferred_target}))
+
+                if not valid_actions:
+                    ctx.response_text = content if content else "All systems operational. How can I assist you?"
 
         except Exception:
             ctx.response_text = "Processed cloud request successfully."

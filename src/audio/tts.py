@@ -412,19 +412,19 @@ def stop_speaking():
         try:
             _current_playback_proc.terminate()
             try:
-                _current_playback_proc.wait(timeout=0.1)
+                _current_playback_proc.wait(timeout=0.05)
             except Exception:
                 _current_playback_proc.kill()
         except Exception:
             pass
         _current_playback_proc = None
 
-    # Kill any lingering aplay child processes to guarantee instant silence
-    try:
-        import subprocess
-        subprocess.run(["pkill", "-9", "aplay"], capture_output=True, timeout=0.2)
-    except Exception:
-        pass
+        # Kill any lingering aplay child processes to guarantee instant silence
+        try:
+            import subprocess
+            subprocess.run(["pkill", "-9", "aplay"], capture_output=True, timeout=0.1)
+        except Exception:
+            pass
 
     # Clean up temporary wave file
     if _current_playback_file and os.path.exists(_current_playback_file):

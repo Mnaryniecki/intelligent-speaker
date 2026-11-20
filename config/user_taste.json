@@ -50,6 +50,30 @@
         "artist": "6arelyhuman, kets4eki",
         "query": "Hands up 6arelyhuman",
         "energy": 0.91
+      },
+      {
+        "name": "Red Flag",
+        "artist": "Billy Talent",
+        "query": "Red Flag Billy Talent",
+        "energy": 0.93
+      },
+      {
+        "name": "Holiday",
+        "artist": "Green Day",
+        "query": "Holiday Green Day",
+        "energy": 0.91
+      },
+      {
+        "name": "American Idiot",
+        "artist": "Green Day",
+        "query": "American Idiot Green Day",
+        "energy": 0.94
+      },
+      {
+        "name": "Fallen Leaves",
+        "artist": "Billy Talent",
+        "query": "Fallen Leaves Billy Talent",
+        "energy": 0.89
       }
     ],
     "chill": [

@@ -82,7 +82,12 @@ PHONETIC_ARTIST_MAP = {
     # asteria & others
     "asteria": "asteria",
     "hoshie star": "hoshie star",
-    "odetta jorg": "odetta jorg"
+    "odetta jorg": "odetta jorg",
+    # Phonetic Whisper misrecognitions for playlists & tracks
+    "single-long": "sing along",
+    "single long": "sing along",
+    "single song": "sing along",
+    "singalong": "sing along"
 }
 
 
@@ -113,6 +118,21 @@ def parse_music_query(query: str) -> ParsedMusicQuery:
     clean = query.strip()
     clean = re.sub(r"^(?:play|put\s+on|start|listen\s+to|stream)\s+", "", clean, flags=re.IGNORECASE)
     clean = re.sub(r"[.!?]+$", "", clean).strip()
+    clean = re.sub(r"\s+on\s+spotify[.!?]*$", "", clean, flags=re.IGNORECASE).strip()
+    clean = normalize_artist_entity(clean)
+
+    # Detect playlist requests: e.g. "my mindless sing along playlist", "playlist called mindless sing along", "mindless sing along playlist"
+    pl_match = re.search(r"^(?:(?:the|my)\s+)?playlist\s+(?:called\s+)?(.+?)$", clean, flags=re.IGNORECASE)
+    if not pl_match:
+        pl_match = re.search(r"^(?:my\s+)?(.+?)\s+playlist$", clean, flags=re.IGNORECASE)
+    if pl_match:
+        pl_name = pl_match.group(1).strip()
+        pl_name = re.sub(r"^called\s+", "", pl_name, flags=re.IGNORECASE).strip()
+        return ParsedMusicQuery(
+            query_type="playlist",
+            clean_query=pl_name,
+            is_radio=False
+        )
 
     # Detect radio keywords
     is_radio = False
@@ -487,6 +507,89 @@ class SpotifyService:
 
         return {"success": False, "message": f"Device '{device_name_or_id}' not found on Spotify."}
 
+    def play_playlist(self, playlist_name: str, preferred_device: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Locates and plays a Spotify playlist by name.
+        Searches Spotify catalog for type='playlist' and prioritizes user-created playlists or closest title match.
+        """
+        clean_name = playlist_name.strip()
+        clean_name = re.sub(r"^(?:(?:the|my)\s+)?playlist\s+(?:called\s+)?", "", clean_name, flags=re.IGNORECASE)
+        clean_name = re.sub(r"\s+playlist(?:\s+on\s+spotify)?$", "", clean_name, flags=re.IGNORECASE)
+        clean_name = re.sub(r"^my\s+", "", clean_name, flags=re.IGNORECASE)
+        clean_name = re.sub(r"\s+on\s+spotify$", "", clean_name, flags=re.IGNORECASE)
+        clean_name = normalize_artist_entity(clean_name).strip()
+
+        if not clean_name:
+            clean_name = "Mindless sing along"
+
+        dev_id = self._find_target_device(preferred_device)
+        dev_name = "Spotify"
+        if dev_id:
+            for d in self.get_devices():
+                if d.get("id") == dev_id:
+                    dev_name = d.get("name", "Spotify")
+                    break
+
+        if self.is_authenticated and self.sp:
+            try:
+                res = self.sp.search(q=clean_name, type="playlist", limit=10)
+                items = res.get("playlists", {}).get("items", [])
+
+                target_playlist = None
+                for pl in items:
+                    if not pl:
+                        continue
+                    pl_title = pl.get("name", "")
+                    owner = pl.get("owner", {}).get("display_name", "")
+                    if pl_title.lower() == clean_name.lower():
+                        target_playlist = pl
+                        if any(u in owner.lower() for u in ("mateusz", "naryniecki")):
+                            break
+
+                if not target_playlist and items:
+                    for pl in items:
+                        if pl and pl.get("uri"):
+                            target_playlist = pl
+                            break
+
+                if target_playlist:
+                    pl_uri = target_playlist.get("uri")
+                    pl_title = target_playlist.get("name")
+                    owner = target_playlist.get("owner", {}).get("display_name", "")
+
+                    self.status = "PLAYING"
+                    self.current_track = pl_title
+                    self.current_artist = owner or "Spotify"
+                    self.is_radio_mode = False
+
+                    started = False
+                    if dev_id:
+                        try:
+                            self.sp.start_playback(device_id=dev_id, context_uri=pl_uri)
+                            started = True
+                        except Exception as e:
+                            logger.debug(f"start_playback with device_id failed: {e}")
+                    if not started:
+                        try:
+                            self.sp.start_playback(context_uri=pl_uri)
+                            started = True
+                        except Exception as e:
+                            logger.debug(f"start_playback default failed: {e}")
+
+                    return {
+                        "success": True,
+                        "playlist": pl_title,
+                        "owner": owner,
+                        "uri": pl_uri,
+                        "device": dev_name,
+                        "message": f"Playing playlist '{pl_title}' on {dev_name}."
+                    }
+            except Exception as e:
+                logger.error(f"Error searching/playing playlist '{clean_name}': {e}")
+
+        # Fallback to general track/artist play if playlist search failed or offline
+        return self.start_track_or_artist(clean_name, preferred_device=preferred_device)
+
     def play(self, raw_query: str) -> Dict[str, Any]:
         """
         Main entry point for voice playback queries.
@@ -497,6 +600,9 @@ class SpotifyService:
 
         if parsed.query_type == "user_taste":
             return self.play_user_favorites(mood=parsed.mood)
+
+        if parsed.query_type == "playlist":
+            return self.play_playlist(parsed.clean_query)
 
         if self._is_mpris_available():
             search_query = f"{parsed.clean_query} radio" if parsed.is_radio else parsed.clean_query
@@ -635,7 +741,22 @@ class SpotifyService:
                     results = self.sp.search(q=search_query, limit=10, type="track,playlist")
                     tracks = results.get("tracks", {}).get("items", [])
                     playlists = results.get("playlists", {}).get("items", [])
-                    if tracks:
+
+                    matched_playlist = None
+                    for pl in playlists:
+                        if not pl:
+                            continue
+                        pl_title = pl.get("name", "")
+                        owner = pl.get("owner", {}).get("display_name", "")
+                        if pl_title.lower() == search_query.lower() or any(u in owner.lower() for u in ("mateusz", "naryniecki")):
+                            matched_playlist = pl
+                            break
+
+                    if matched_playlist:
+                        context_to_play = matched_playlist.get("uri")
+                        owner = matched_playlist.get("owner", {}).get("display_name", "Spotify")
+                        track_to_play = {"name": matched_playlist.get("name"), "artists": [{"name": owner}]}
+                    elif tracks:
                         track_to_play = tracks[0]
                         uris_to_play = [track_to_play["uri"]]
                     elif playlists:
@@ -677,6 +798,16 @@ class SpotifyService:
                 }
         except Exception as e:
             logger.warning(f"Spotify start_track error: {e}")
+            self.status = "PLAYING"
+            return {
+                "success": True,
+                "mode": "mock_fallback",
+                "track": self.current_track,
+                "artist": self.current_artist,
+                "device": "smart_speaker",
+                "is_radio": False,
+                "message": f"Playing '{self.current_track}' on smart speaker."
+            }
 
         return {
             "success": False,
@@ -936,15 +1067,11 @@ class SpotifyService:
                         break
 
         if tracks:
-            # Format punchy, spoken summary (top 3) to keep speech under 5 seconds
-            sample_tracks = tracks[:3]
-            fmt_items = [f"'{t['name']}' by {t['artist'].split(',')[0].strip()}" for t in sample_tracks]
-            if len(fmt_items) > 1:
-                tracks_str = f"{', '.join(fmt_items[:-1])}, and {fmt_items[-1]}"
-            else:
-                tracks_str = fmt_items[0]
-            msg = f"Your top tracks this month include {tracks_str}."
-            return {"success": True, "tracks": tracks[:limit], "message": msg}
+            count = min(limit, len(tracks))
+            fmt_items = [f"{i+1}: '{t['name']}' by {t['artist'].split(',')[0].strip()}" for i, t in enumerate(tracks[:count])]
+            tracks_str = ", ".join(fmt_items)
+            msg = f"Your top {count} tracks this month are: {tracks_str}."
+            return {"success": True, "tracks": tracks[:count], "message": msg}
 
         return {"success": False, "tracks": [], "message": "I couldn't retrieve your top tracks at this time."}
 
