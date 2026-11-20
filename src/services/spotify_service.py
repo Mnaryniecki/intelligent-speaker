@@ -149,6 +149,12 @@ class SpotifyService:
                 except Exception:
                     pass
 
+        cache_file = Path(__file__).resolve().parent.parent.parent / ".cache_spotify"
+        if not cache_file.exists():
+            alt_cache = Path(__file__).resolve().parent.parent.parent / ".cache"
+            if alt_cache.exists():
+                cache_file = alt_cache
+
         if HAS_SPOTIPY and c_id and c_secret:
             try:
                 scope = "user-modify-playback-state user-read-playback-state user-read-currently-playing"
@@ -157,11 +163,17 @@ class SpotifyService:
                     client_secret=c_secret,
                     redirect_uri=r_uri,
                     scope=scope,
+                    cache_path=str(cache_file),
                     open_browser=False
                 )
-                self.sp = spotipy.Spotify(auth_manager=auth_manager)
-                self.is_authenticated = True
-                self._find_target_device()
+                token_info = auth_manager.validate_token(auth_manager.cache_handler.get_cached_token())
+                if token_info:
+                    self.sp = spotipy.Spotify(auth_manager=auth_manager)
+                    self.is_authenticated = True
+                    self._find_target_device()
+                else:
+                    self.is_authenticated = False
+                    self.sp = None
             except Exception:
                 self.is_authenticated = False
                 self.sp = None

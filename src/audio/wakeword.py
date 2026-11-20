@@ -83,11 +83,16 @@ class WakeWordDetector:
             f"debounce={self.debounce_seconds}s)..."
         )
 
+        from openwakeword.utils import AudioFeatures
+        af_sig = inspect.signature(AudioFeatures.__init__)
         sig = inspect.signature(Model.__init__)
+
         model_kwargs = {
             "vad_threshold": self.vad_threshold,
-            "inference_framework": "onnx",
         }
+        # Only pass inference_framework if AudioFeatures supports it (openWakeWord >=0.6.x)
+        if "inference_framework" in af_sig.parameters:
+            model_kwargs["inference_framework"] = "onnx"
 
         if "wakeword_model_paths" in sig.parameters:
             model_kwargs["wakeword_model_paths"] = model_arg
