@@ -85,11 +85,17 @@ def main():
 
     while True:
         try:
+            from src.audio.tts import stop_speaking, is_speaking
             user_input = input("🗣️  User Query > ").strip()
+            # If previous speech is still playing when user enters new input, stop it immediately
+            if is_speaking():
+                stop_speaking()
+
             if not user_input:
                 continue
 
             if user_input.lower() in ("exit", "quit", "q"):
+                stop_speaking()
                 print("👋 Shutting down intelligent speaker session. Goodbye!")
                 break
 
@@ -107,7 +113,8 @@ def main():
                 print(f"⚙️  Action Executed: {ctx.action_dispatched}")
             if ctx.actuator_state:
                 print(f"🕹️  Actuator State:  {ctx.actuator_state}")
-            print(f"🤖 Response:      \"{ctx.response_text}\"\n")
+            if ctx.response_text:
+                print(f"🤖 Response:      \"{ctx.response_text}\"\n")
 
             if args.speak and ctx.response_text:
                 try:
@@ -119,7 +126,15 @@ def main():
                 except Exception as tts_err:
                     print(f"⚠️ TTS playback warning: {tts_err}")
 
-        except (KeyboardInterrupt, EOFError):
+        except KeyboardInterrupt:
+            from src.audio.tts import stop_speaking, is_speaking
+            if is_speaking():
+                stop_speaking()
+                print("\n🛑 Speech stopped.")
+                continue
+            print("\nSession closed. Exiting...")
+            break
+        except EOFError:
             print("\nSession closed. Exiting...")
             break
         except Exception as e:

@@ -23,6 +23,10 @@ class DeterministicClassifier:
 
     def __init__(self):
         # 1. Robotics & Safety Patterns
+        self.speech_stop_pattern = re.compile(
+            r"^(?:stop(?:\s+(?:talking|speaking|saying(?:\s+anything)?|it|noise|voice|reading))?|shut(?:\s+the\s+fuck)?\s+up|be\s+quiet|quiet(?:\s+please)?|silence|mute(?:\s+speech|\s+voice)?|hush|cancel)$",
+            re.IGNORECASE
+        )
         self.servo_pattern = re.compile(
             r"(?:turn|rotate|move|set)\s+(?:(?:the\s+)?servo\s*(?:channel\s*)?(\d+)?\s+)?(?:to\s+)?(\d+(?:\.\d+)?)\s*(?:deg|degrees)?",
             re.IGNORECASE
@@ -100,6 +104,15 @@ class DeterministicClassifier:
         clean_text = text.strip()
         if not clean_text:
             return None
+
+        # 0. Instant Speech Halt / Be Quiet (Highest priority instant mute)
+        if self.speech_stop_pattern.match(clean_text):
+            return IntentMatch(
+                intent="STOP_SPEECH",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
 
         # 1. Media Stop / Pause / Resume (Check before generic emergency stop to avoid collision)
         if self.media_stop_pattern.search(clean_text):

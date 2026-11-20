@@ -149,92 +149,113 @@ def main():
         ):
             pre_roll_chunks = []
             max_pre_roll = 4  # keep ~320ms before wake word
+            pending_barge_in = False
 
             while True:
-                chunk = audio_q.get()
+                if not pending_barge_in:
+                    chunk = audio_q.get()
 
-                # Maintain pre-roll buffer
-                pre_roll_chunks.append(chunk)
-                if len(pre_roll_chunks) > max_pre_roll:
-                    pre_roll_chunks.pop(0)
+                    # Maintain pre-roll buffer
+                    pre_roll_chunks.append(chunk)
+                    if len(pre_roll_chunks) > max_pre_roll:
+                        pre_roll_chunks.pop(0)
 
-                # Check wake-word score
-                is_detected, name, score = detector.is_detected(chunk)
+                    # Check wake-word score
+                    is_detected, name, score = detector.is_detected(chunk)
 
-                # Visual VU & score bar
-                bar_len = int(min(1.0, score) * 20)
-                score_bar = "█" * bar_len + "░" * (20 - bar_len)
-                sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
-                sys.stdout.flush()
+                    # Visual VU & score bar
+                    bar_len = int(min(1.0, score) * 20)
+                    score_bar = "█" * bar_len + "░" * (20 - bar_len)
+                    sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
+                    sys.stdout.flush()
 
-                if is_detected:
+                    if not is_detected:
+                        continue
+
                     print(f"\n\n🚨 >>> WAKE-WORD TRIGGERED! ('{name}', confidence: {score:.3f}) <<<")
+                else:
+                    pending_barge_in = False
 
-                    # Play acknowledgment chime
+                # Play acknowledgment chime
+                try:
+                    from src.audio.tts import _universal_audio_play
+                    _universal_audio_play(chime_audio, 16000, blocking=True)
+                except Exception:
+                    pass
+
+                # Purge any chime audio or residual wake-phrase from the queue
+                time.sleep(0.05)
+                while not audio_q.empty():
                     try:
-                        from src.audio.tts import _universal_audio_play
-                        _universal_audio_play(chime_audio, 16000, blocking=True)
-                    except Exception:
-                        pass
-
-                    # Purge any chime audio or residual wake-phrase from the queue
-                    time.sleep(0.05)
-                    while not audio_q.empty():
-                        try:
-                            audio_q.get_nowait()
-                        except Exception:
-                            break
-                    pre_roll_chunks.clear()
-
-                    print("🎙️ Listening to command (speak now)...")
-
-                    def stream_generator():
-                        while True:
-                            try:
-                                yield audio_q.get(timeout=2.0)
-                            except queue.Empty:
-                                break
-
-                    # Record until user stops speaking
-                    recorded_speech = recorder.record_until_silence(
-                        stream_generator(),
-                        pre_roll_chunks=None,
-                        on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording: {el:4.1f}s ...   "),
-                    )
-
-                    print()
-                    if recorded_speech is not None:
-                        duration = len(recorded_speech) / 16000
-                        print(f"✅ Speech captured: {duration:.2f} seconds.")
-
-                        if stt:
-                            print("⚡ Transcribing locally with Whisper...")
-                            t0 = time.perf_counter()
-                            text = stt.transcribe(recorded_speech)
-                            latency_ms = (time.perf_counter() - t0) * 1000.0
-                            print(f"\n📝 TRANSCRIBED ({latency_ms:.0f}ms): \"{text}\"")
-                            if text and text.strip() not in (".", "..", "...", "...."):
-                                print("⚡ Querying OmniRoute (Tier 3 Cloud)...")
-                                ctx = router.process_query(text)
-                                print(f"⏱️ Total Latency: {ctx.total_latency_ms:.1f}ms [{ctx.selected_tier}]")
-                                if ctx.action_dispatched and ctx.action_dispatched != "NONE":
-                                    print(f"⚙️ Action: {ctx.action_dispatched}")
-                                print(f"🤖 Response: \"{ctx.response_text}\"\n")
-                                if ctx.response_text:
-                                    samples, sr = tts.synthesize(ctx.response_text)
-                                    tts.play(samples, sr, blocking=True)
-                        else:
-                            print("✅ Speech captured (STT disabled).")
-                    else:
-                        print("⚠️ No command detected or speech was too brief.")
-
-                    # Clear queue & reset detector
-                    while not audio_q.empty():
                         audio_q.get_nowait()
-                    pre_roll_chunks.clear()
-                    detector.reset()
-                    print("-" * 50)
-                    print("👂 Listening for 'Hey Jarvis'...\n")
+                    except Exception:
+                        break
+                pre_roll_chunks.clear()
+
+                print("🎙️ Listening to command (speak now)...")
+
+                def stream_generator():
+                    while True:
+                        try:
+                            yield audio_q.get(timeout=2.0)
+                        except queue.Empty:
+                            break
+
+                # Record until user stops speaking
+                recorded_speech = recorder.record_until_silence(
+                    stream_generator(),
+                    pre_roll_chunks=None,
+                    on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording: {el:4.1f}s ...   "),
+                )
+
+                print()
+                if recorded_speech is not None:
+                    duration = len(recorded_speech) / 16000
+                    print(f"✅ Speech captured: {duration:.2f} seconds.")
+
+                    if stt:
+                        print("⚡ Transcribing locally with Whisper...")
+                        t0 = time.perf_counter()
+                        text = stt.transcribe(recorded_speech)
+                        latency_ms = (time.perf_counter() - t0) * 1000.0
+                        print(f"\n📝 TRANSCRIBED ({latency_ms:.0f}ms): \"{text}\"")
+                        if text and text.strip() not in (".", "..", "...", "...."):
+                            print("⚡ Querying OmniRoute (Tier 3 Cloud)...")
+                            ctx = router.process_query(text)
+                            print(f"⏱️ Total Latency: {ctx.total_latency_ms:.1f}ms [{ctx.selected_tier}]")
+                            if ctx.action_dispatched and ctx.action_dispatched != "NONE":
+                                print(f"⚙️ Action: {ctx.action_dispatched}")
+                            if ctx.response_text:
+                                print(f"🤖 Response: \"{ctx.response_text}\"\n")
+                                from src.audio.tts import play_speech_with_barge_in
+                                samples, sr = tts.synthesize(ctx.response_text)
+                                barge_res = play_speech_with_barge_in(
+                                    samples,
+                                    sr,
+                                    detector=detector,
+                                    audio_q=audio_q,
+                                    wake_threshold=0.55,
+                                    allow_keyboard_interrupt=True,
+                                )
+                                if barge_res.get("barge_in"):
+                                    # User spoke 'Hey Jarvis' during speech: immediately start next turn
+                                    pending_barge_in = True
+                                    continue
+                            else:
+                                if ctx.action_dispatched == "STOP_SPEECH":
+                                    print("🤫 J.A.R.V.I.S. silenced as requested.\n")
+                    else:
+                        print("✅ Speech captured (STT disabled).")
+                else:
+                    print("⚠️ No command detected or speech was too brief.")
+
+                # Clear queue & reset detector
+                while not audio_q.empty():
+                    audio_q.get_nowait()
+                pre_roll_chunks.clear()
+                detector.reset()
+                print("-" * 50)
+                print("👂 Listening for 'Hey Jarvis'...\n")
 
     except KeyboardInterrupt:
         print("\n\n👋 Wake-word tester stopped.")

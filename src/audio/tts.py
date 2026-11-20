@@ -5,10 +5,13 @@ Supports both built-in neural speaker profiles (CustomVoice) and zero-shot voice
 """
 
 import os
+import sys
 import re
 import glob
 import time
 import io
+import queue
+import threading
 import logging
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, Union
@@ -388,15 +391,102 @@ def apply_audio_dsp_effects(
     return x.astype(np.float32)
 
 
+# Playback Tracking & Barge-in Controls
+_current_playback_proc: Optional[Any] = None
+_current_playback_file: Optional[str] = None
+_is_speaking_flag: bool = False
+_stop_event = threading.Event()
+
+
+def stop_speaking():
+    """
+    Instantly stops all speech playback on hardware (aplay and sounddevice).
+    Thread-safe and callable from any thread, signal handler, or interrupt.
+    """
+    global _current_playback_proc, _current_playback_file, _is_speaking_flag, _stop_event
+    _stop_event.set()
+    _is_speaking_flag = False
+
+    # 1. Terminate active aplay process
+    if _current_playback_proc is not None:
+        try:
+            _current_playback_proc.terminate()
+            try:
+                _current_playback_proc.wait(timeout=0.1)
+            except Exception:
+                _current_playback_proc.kill()
+        except Exception:
+            pass
+        _current_playback_proc = None
+
+    # Kill any lingering aplay child processes to guarantee instant silence
+    try:
+        import subprocess
+        subprocess.run(["pkill", "-9", "aplay"], capture_output=True, timeout=0.2)
+    except Exception:
+        pass
+
+    # Clean up temporary wave file
+    if _current_playback_file and os.path.exists(_current_playback_file):
+        try:
+            os.remove(_current_playback_file)
+        except Exception:
+            pass
+        _current_playback_file = None
+
+    # 2. Stop sounddevice
+    try:
+        import sounddevice as sd
+        sd.stop()
+    except Exception:
+        pass
+
+
+def is_speaking() -> bool:
+    """Returns True if speech audio is currently playing."""
+    global _current_playback_proc, _current_playback_file, _is_speaking_flag
+    if _current_playback_proc is not None:
+        if _current_playback_proc.poll() is None:
+            return True
+        else:
+            _current_playback_proc = None
+            _is_speaking_flag = False
+            if _current_playback_file and os.path.exists(_current_playback_file):
+                try:
+                    os.remove(_current_playback_file)
+                except Exception:
+                    pass
+                _current_playback_file = None
+            return False
+
+    if _is_speaking_flag:
+        try:
+            import sounddevice as sd
+            s = sd.get_stream()
+            if s and s.active:
+                return True
+            else:
+                _is_speaking_flag = False
+        except Exception:
+            _is_speaking_flag = False
+
+    return _is_speaking_flag
+
+
 def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, volume_scale: float = 0.25):
     """
     Universal speaker playback helper:
     1. Attenuates volume to 25% to prevent MAX98357A amplifier square-wave clipping.
     2. On Raspberry Pi (I2S voicehat), routes via ALSA plughw:0,0 to guarantee clean stereo playback.
     3. Falls back to sounddevice on desktop.
+    Supports instant interruption via stop_speaking().
     """
+    global _current_playback_proc, _current_playback_file, _is_speaking_flag, _stop_event
     if len(samples) == 0:
         return
+
+    _stop_event.clear()
+    _is_speaking_flag = True
 
     scaled = np.clip(samples * volume_scale, -1.0, 1.0)
     s16 = (scaled * 32767).astype(np.int16)
@@ -404,15 +494,14 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
     import os
     import shutil
     import subprocess
+    import tempfile
+    import wave
 
     played_via_alsa = False
     if shutil.which("aplay"):
         try:
             res = subprocess.run(["aplay", "-l"], capture_output=True, text=True, timeout=1.0)
             if "sndrpigooglevoi" in res.stdout or "voicehat" in res.stdout:
-                import tempfile
-                import wave
-
                 stereo = np.empty((len(s16) * 2,), dtype=np.int16)
                 stereo[0::2] = s16
                 stereo[1::2] = s16
@@ -426,15 +515,33 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
                     wf.setframerate(sr)
                     wf.writeframes(stereo.tobytes())
 
+                _current_playback_file = tmp_path
                 cmd = ["aplay", "-D", "plughw:0,0", "-q", tmp_path]
+                proc = subprocess.Popen(cmd)
+                _current_playback_proc = proc
+
                 if blocking:
-                    subprocess.run(cmd, timeout=30.0)
                     try:
-                        os.remove(tmp_path)
-                    except Exception:
-                        pass
-                else:
-                    subprocess.Popen(f"aplay -D plughw:0,0 -q {tmp_path} && rm -f {tmp_path}", shell=True)
+                        while proc.poll() is None:
+                            if _stop_event.is_set():
+                                proc.terminate()
+                                try:
+                                    proc.wait(timeout=0.1)
+                                except Exception:
+                                    proc.kill()
+                                break
+                            time.sleep(0.015)
+                    except KeyboardInterrupt:
+                        stop_speaking()
+                    finally:
+                        _is_speaking_flag = False
+                        _current_playback_proc = None
+                        if os.path.exists(tmp_path):
+                            try:
+                                os.remove(tmp_path)
+                            except Exception:
+                                pass
+                        _current_playback_file = None
                 played_via_alsa = True
         except Exception as e:
             logger.debug(f"ALSA playback check failed: {e}")
@@ -444,9 +551,115 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
             import sounddevice as sd
             sd.play(scaled, samplerate=sr)
             if blocking:
-                sd.wait()
+                try:
+                    while is_speaking():
+                        if _stop_event.is_set():
+                            sd.stop()
+                            break
+                        time.sleep(0.015)
+                except KeyboardInterrupt:
+                    stop_speaking()
+                finally:
+                    _is_speaking_flag = False
         except Exception as e:
             logger.warning(f"Audio playback error: {e}")
+            _is_speaking_flag = False
+
+
+def play_speech_with_barge_in(
+    samples: np.ndarray,
+    sample_rate: int,
+    detector=None,
+    audio_q=None,
+    wake_threshold: float = 0.55,
+    allow_keyboard_interrupt: bool = True,
+    volume_scale: float = 0.25,
+) -> Dict[str, Any]:
+    """
+    Plays speech waveform while continuously monitoring for:
+    1. Wake-word barge-in ("Hey Jarvis" spoken by user during speech).
+    2. Keyboard barge-in (user presses any key or Ctrl+C in terminal).
+
+    If barge-in is detected, playback is cut off immediately (<25ms) and
+    the function returns {"interrupted": True, "barge_in": True, ...}.
+    """
+    if samples is None or len(samples) == 0:
+        return {"interrupted": False, "barge_in": False}
+
+    # Stop any residual playback
+    stop_speaking()
+
+    # Start non-blocking playback
+    _universal_audio_play(samples, sample_rate, blocking=False, volume_scale=volume_scale)
+
+    class NonBlockingKeyReader:
+        def __init__(self):
+            self.is_tty = sys.stdin.isatty() if hasattr(sys.stdin, "isatty") else False
+            self.old_settings = None
+
+        def __enter__(self):
+            if self.is_tty:
+                try:
+                    import termios
+                    import tty
+                    self.old_settings = termios.tcgetattr(sys.stdin)
+                    tty.setcbreak(sys.stdin.fileno())
+                except Exception:
+                    self.old_settings = None
+            return self
+
+        def __exit__(self, exc_type, exc_val, exc_tb):
+            if self.old_settings is not None:
+                try:
+                    import termios
+                    termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self.old_settings)
+                except Exception:
+                    pass
+
+        def check_key(self):
+            if not self.is_tty:
+                return None
+            try:
+                import select
+                r, _, _ = select.select([sys.stdin], [], [], 0)
+                if r:
+                    return sys.stdin.read(1)
+            except Exception:
+                pass
+            return None
+
+    with NonBlockingKeyReader() as key_reader:
+        try:
+            while is_speaking():
+                # 1. Check keyboard interrupt (Space, Enter, q, etc.)
+                if allow_keyboard_interrupt:
+                    key = key_reader.check_key()
+                    if key is not None:
+                        stop_speaking()
+                        print("\n🛑 Speech stopped by user.")
+                        return {"interrupted": True, "barge_in": False, "key": key}
+
+                # 2. Check wake-word barge-in from mic queue
+                if audio_q is not None and detector is not None:
+                    while not audio_q.empty():
+                        try:
+                            chunk = audio_q.get_nowait()
+                        except queue.Empty:
+                            break
+                        is_det, name, score = detector.is_detected(chunk, threshold=wake_threshold)
+                        if is_det:
+                            stop_speaking()
+                            print(f"\n\n🚨 >>> WAKE-WORD BARGE-IN! ('{name}', confidence: {score:.3f}) <<<")
+                            return {"interrupted": True, "barge_in": True, "wake_word": name, "score": score}
+
+                time.sleep(0.015)
+        except KeyboardInterrupt:
+            stop_speaking()
+            print("\n🛑 Speech interrupted by user.")
+            return {"interrupted": True, "barge_in": False, "key": "ctrl-c"}
+
+    stop_speaking()
+    return {"interrupted": False, "barge_in": False}
 
 
 class QwenTTS:
@@ -657,6 +870,14 @@ class QwenTTS:
         """Plays synthesized speech waveform out through the speaker device."""
         _universal_audio_play(samples, sample_rate, blocking=blocking)
 
+    def stop(self):
+        """Immediately stops active speech playback."""
+        stop_speaking()
+
+    def play_barge_in(self, samples: np.ndarray, sample_rate: int = 24000, detector=None, audio_q=None, wake_threshold: float = 0.55):
+        """Plays synthesized speech with real-time wake-word and keyboard barge-in monitoring."""
+        return play_speech_with_barge_in(samples, sample_rate, detector=detector, audio_q=audio_q, wake_threshold=wake_threshold)
+
 
 class PiperTTS:
     """
@@ -835,6 +1056,15 @@ class PiperTTS:
         """Plays synthesized speech waveform out through the speaker device."""
         sr = sample_rate or self.sample_rate
         _universal_audio_play(samples, sr, blocking=blocking)
+
+    def stop(self):
+        """Immediately stops active speech playback."""
+        stop_speaking()
+
+    def play_barge_in(self, samples: np.ndarray, sample_rate: Optional[int] = None, detector=None, audio_q=None, wake_threshold: float = 0.55):
+        """Plays synthesized speech with real-time wake-word and keyboard barge-in monitoring."""
+        sr = sample_rate or self.sample_rate
+        return play_speech_with_barge_in(samples, sr, detector=detector, audio_q=audio_q, wake_threshold=wake_threshold)
 
 
 # Global Singleton Instances

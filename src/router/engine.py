@@ -489,7 +489,20 @@ class HybridRouter:
         inference_start = time.perf_counter()
 
         # 1. Native Speaker Controls
-        if match.intent == "MEDIA_PAUSE":
+        if match.intent == "STOP_SPEECH":
+            try:
+                from src.audio.tts import stop_speaking
+                stop_speaking()
+            except Exception:
+                pass
+            if self.services and hasattr(self.services, "media"):
+                self.services.media.stop()
+            if self.robot and hasattr(self.robot, "emergency_stop"):
+                self.robot.emergency_stop()
+            ctx.response_text = ""
+            ctx.execution_success = True
+
+        elif match.intent == "MEDIA_PAUSE":
             res = self.services.media.pause()
             ctx.response_text = res.get("message", "Paused playback.")
             ctx.execution_success = res.get("success", False)

@@ -121,7 +121,7 @@ class WakeWordDetector:
 
         return self._model.predict(chunk_int16)
 
-    def is_detected(self, chunk: np.ndarray) -> Tuple[bool, Optional[str], float]:
+    def is_detected(self, chunk: np.ndarray, threshold: Optional[float] = None) -> Tuple[bool, Optional[str], float]:
         """
         Processes audio chunk and checks if wake-word confidence meets threshold
         while enforcing debounce cooldown.
@@ -131,9 +131,10 @@ class WakeWordDetector:
         """
         scores = self.predict(chunk)
         now = time.time()
+        active_threshold = self.threshold if threshold is None else threshold
 
         for key, score in scores.items():
-            if score >= self.threshold:
+            if score >= active_threshold:
                 if (now - self._last_trigger_time) >= self.debounce_seconds:
                     self._last_trigger_time = now
                     logger.info(f"Wake word detected: '{key}' with confidence {score:.3f}")
@@ -178,8 +179,11 @@ class WakeWordDetector:
             except Exception:
                 pass
 
-        # Enforce debounce cooldown: do not allow re-triggering for at least debounce_seconds
-        self._last_trigger_time = time.time()
+        # Enforce debounce cooldown
+        if cooldown_seconds is not None:
+            self._last_trigger_time = time.time() - (self.debounce_seconds - cooldown_seconds)
+        else:
+            self._last_trigger_time = time.time()
 
 
 class SpeechRecorder:

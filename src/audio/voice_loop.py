@@ -138,100 +138,124 @@ def run_voice_loop(
             dtype="float32",
             callback=input_callback,
         ):
+            pre_roll_chunks = []
+            max_pre_roll = 4  # keep ~320ms before wake word
+            pending_barge_in = False
+
             while True:
-                chunk = audio_q.get()
+                if not pending_barge_in:
+                    chunk = audio_q.get()
 
-                pre_roll_chunks.append(chunk)
-                if len(pre_roll_chunks) > max_pre_roll:
-                    pre_roll_chunks.pop(0)
+                    pre_roll_chunks.append(chunk)
+                    if len(pre_roll_chunks) > max_pre_roll:
+                        pre_roll_chunks.pop(0)
 
-                is_detected, name, score = detector.is_detected(chunk)
+                    is_detected, name, score = detector.is_detected(chunk)
 
-                # Live terminal indicator
-                bar_len = int(min(1.0, score) * 16)
-                score_bar = "█" * bar_len + "░" * (16 - bar_len)
-                sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
-                sys.stdout.flush()
+                    # Live terminal indicator
+                    bar_len = int(min(1.0, score) * 16)
+                    score_bar = "█" * bar_len + "░" * (16 - bar_len)
+                    sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
+                    sys.stdout.flush()
 
-                if is_detected:
+                    if not is_detected:
+                        continue
+
                     print(f"\n\n🚨 >>> WAKE-WORD DETECTED ('Hey Jarvis', score: {score:.3f}) <<<")
+                else:
+                    pending_barge_in = False
 
-                    # Play acknowledgment chime
+                # Play acknowledgment chime
+                try:
+                    from src.audio.tts import _universal_audio_play
+                    _universal_audio_play(chime_audio, 16000, blocking=True)
+                except Exception:
+                    pass
+
+                # Purge chime audio and wake-phrase from queue before recording command
+                time.sleep(0.05)
+                while not audio_q.empty():
                     try:
-                        from src.audio.tts import _universal_audio_play
-                        _universal_audio_play(chime_audio, 16000, blocking=True)
+                        audio_q.get_nowait()
                     except Exception:
-                        pass
+                        break
+                pre_roll_chunks.clear()
 
-                    # Purge chime audio and wake-phrase from queue before recording command
-                    time.sleep(0.05)
-                    while not audio_q.empty():
+                print("🎙️ Listening to command...")
+
+                def stream_generator():
+                    while True:
                         try:
-                            audio_q.get_nowait()
-                        except Exception:
+                            yield audio_q.get(timeout=2.0)
+                        except queue.Empty:
                             break
-                    pre_roll_chunks.clear()
 
-                    print("🎙️ Listening to command...")
+                recorded_speech = recorder.record_until_silence(
+                    stream_generator(),
+                    pre_roll_chunks=None,
+                    on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   "),
+                )
 
-                    def stream_generator():
-                        while True:
-                            try:
-                                yield audio_q.get(timeout=2.0)
-                            except queue.Empty:
-                                break
+                print()
+                if recorded_speech is None or len(recorded_speech) < int(16000 * 0.4):
+                    print("⚠️ No command detected or speech was too brief.")
+                else:
+                    duration = len(recorded_speech) / 16000
+                    print(f"⚡ Transcribing ({duration:.2f}s audio)...")
+                    t0 = time.perf_counter()
+                    user_text = stt.transcribe(recorded_speech)
+                    stt_latency = (time.perf_counter() - t0) * 1000.0
 
-                    recorded_speech = recorder.record_until_silence(
-                        stream_generator(),
-                        pre_roll_chunks=None,
-                        on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   "),
-                    )
-
-                    print()
-                    if recorded_speech is None or len(recorded_speech) < int(16000 * 0.4):
-                        print("⚠️ No command detected or speech was too brief.")
+                    if not user_text or user_text.strip() in (".", "..", "...", "...."):
+                        print("⚠️ Unintelligible speech captured.")
                     else:
-                        duration = len(recorded_speech) / 16000
-                        print(f"⚡ Transcribing ({duration:.2f}s audio)...")
-                        t0 = time.perf_counter()
-                        user_text = stt.transcribe(recorded_speech)
-                        stt_latency = (time.perf_counter() - t0) * 1000.0
+                        print(f"\n🗣️  User Query: \"{user_text}\" (STT latency: {stt_latency:.0f}ms)")
 
-                        if not user_text or user_text.strip() in (".", "..", "...", "...."):
-                            print("⚠️ Unintelligible speech captured.")
-                        else:
-                            print(f"\n🗣️  User Query: \"{user_text}\" (STT latency: {stt_latency:.0f}ms)")
+                        # Route query through Cognitive Router
+                        ctx = router.process_query(user_text)
 
-                            # Route query through Cognitive Router
-                            ctx = router.process_query(user_text)
-
-                            tier_badge = f"[{ctx.selected_tier}]"
-                            print(f"⚡ Router Tier:   {tier_badge:<8} (Reason: {ctx.routing_reason})")
-                            print(f"⏱️  Latency:       Total: {ctx.total_latency_ms:.2f} ms | "
-                                  f"Decision: {ctx.routing_latency_ms:.3f} ms | "
-                                  f"Execution: {ctx.inference_latency_ms:.2f} ms")
-                            if ctx.action_dispatched and ctx.action_dispatched != "NONE":
-                                print(f"⚙️  Action Executed: {ctx.action_dispatched}")
-                            if ctx.actuator_state:
-                                print(f"🕹️  Actuator State:  {ctx.actuator_state}")
+                        tier_badge = f"[{ctx.selected_tier}]"
+                        print(f"⚡ Router Tier:   {tier_badge:<8} (Reason: {ctx.routing_reason})")
+                        print(f"⏱️  Latency:       Total: {ctx.total_latency_ms:.2f} ms | "
+                              f"Decision: {ctx.routing_latency_ms:.3f} ms | "
+                              f"Execution: {ctx.inference_latency_ms:.2f} ms")
+                        if ctx.action_dispatched and ctx.action_dispatched != "NONE":
+                            print(f"⚙️  Action Executed: {ctx.action_dispatched}")
+                        if ctx.actuator_state:
+                            print(f"🕹️  Actuator State:  {ctx.actuator_state}")
+                        if ctx.response_text:
                             print(f"🤖 Response:      \"{ctx.response_text}\"\n")
 
-                            # Synthesize and speak
-                            if speak and tts and ctx.response_text:
+                            # Synthesize and speak with full barge-in monitoring
+                            if speak and tts:
                                 try:
+                                    from src.audio.tts import play_speech_with_barge_in
                                     samples, sr = tts.synthesize(ctx.response_text)
-                                    tts.play(samples, sr, blocking=True)
+                                    barge_res = play_speech_with_barge_in(
+                                        samples,
+                                        sr,
+                                        detector=detector,
+                                        audio_q=audio_q,
+                                        wake_threshold=0.55,
+                                        allow_keyboard_interrupt=True,
+                                    )
+                                    if barge_res.get("barge_in"):
+                                        pending_barge_in = True
+                                        continue
                                 except Exception as tts_err:
                                     print(f"⚠️ TTS error: {tts_err}")
+                        else:
+                            if ctx.action_dispatched == "STOP_SPEECH":
+                                print("🤫 J.A.R.V.I.S. silenced as requested.\n")
 
-                    # Purge buffer and cooldown to prevent hearing self
-                    time.sleep(0.1)
-                    while not audio_q.empty():
-                        audio_q.get_nowait()
-                    pre_roll_chunks.clear()
-                    detector.reset()
-                    print("-" * 50)
-                    print("👂 Listening for 'Hey Jarvis'...\n")
+                # Purge buffer and cooldown to prevent hearing self
+                time.sleep(0.1)
+                while not audio_q.empty():
+                    audio_q.get_nowait()
+                pre_roll_chunks.clear()
+                detector.reset()
+                print("-" * 50)
+                print("👂 Listening for 'Hey Jarvis'...\n")
 
     except KeyboardInterrupt:
         print("\n\n👋 Voice loop stopped.")
