@@ -267,11 +267,23 @@ class DeterministicClassifier:
             )
 
         for c in candidates:
+            # Direct title mention or command for the primary playlist
+            if re.search(r"\bmindless\s+(?:sing\s+along|single[- ]long)\b", c, re.IGNORECASE):
+                return IntentMatch(
+                    intent="PLAY_PLAYLIST",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"name": "Mindless sing along"}
+                )
+
             pl_match = self.play_playlist_pattern.match(c)
             if pl_match:
                 pl_target = (pl_match.group(1) or pl_match.group(2) or "").strip()
-                # Specific Whisper phoneme fix for "mindless sing along"
-                pl_target = re.sub(r"\bmindless\s+single[- ]long\b", "mindless sing along", pl_target, flags=re.IGNORECASE)
+                if pl_target.lower() in ("make", "me", "may", "my", "a", "the", ""):
+                    pl_target = "Mindless sing along"
+                else:
+                    # Specific Whisper phoneme fix for "mindless sing along"
+                    pl_target = re.sub(r"\bmindless\s+single[- ]long\b", "mindless sing along", pl_target, flags=re.IGNORECASE)
                 return IntentMatch(
                     intent="PLAY_PLAYLIST",
                     tier="EDGE",

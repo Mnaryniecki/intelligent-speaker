@@ -1092,6 +1092,7 @@ class HybridRouter:
             known_tools = (
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
+                "play_playlist", "start_playlist",
                 "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
@@ -1149,7 +1150,7 @@ class HybridRouter:
             if not parsed_actions and enable_tools and any(t in content for t in known_tools):
                 import ast
                 fn_regex = re.compile(
-                    r"\b(move_cartesian|set_gripper|step_servo|set_servo_angle|drive|trace_circle|emergency_stop)\s*\(([^)]*)\)",
+                    r"\b(play_playlist|play_music|move_cartesian|set_gripper|step_servo|set_servo_angle|drive|trace_circle|emergency_stop)\s*\(([^)]*)\)",
                     re.IGNORECASE
                 )
                 for m in fn_regex.finditer(content):

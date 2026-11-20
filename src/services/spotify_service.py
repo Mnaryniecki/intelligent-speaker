@@ -556,7 +556,7 @@ class SpotifyService:
         clean_name = re.sub(r"\s+on\s+spotify$", "", clean_name, flags=re.IGNORECASE)
         clean_name = normalize_artist_entity(clean_name).strip()
 
-        if not clean_name:
+        if not clean_name or clean_name.lower() in ("make", "me", "may", "my", "a", "the", "playlist"):
             clean_name = "Mindless sing along"
 
         dev_id = self._find_target_device(preferred_device)
@@ -608,7 +608,11 @@ class SpotifyService:
 
                 if not target_playlist and items:
                     for pl in items:
-                        if pl and pl.get("uri"):
+                        if not pl or not pl.get("uri"):
+                            continue
+                        pl_title = pl.get("name", "").lower()
+                        c_lower = clean_name.lower()
+                        if c_lower in pl_title or all(w in pl_title for w in c_lower.split()):
                             target_playlist = pl
                             break
             except Exception as e:
