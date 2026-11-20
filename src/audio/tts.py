@@ -388,6 +388,67 @@ def apply_audio_dsp_effects(
     return x.astype(np.float32)
 
 
+def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, volume_scale: float = 0.25):
+    """
+    Universal speaker playback helper:
+    1. Attenuates volume to 25% to prevent MAX98357A amplifier square-wave clipping.
+    2. On Raspberry Pi (I2S voicehat), routes via ALSA plughw:0,0 to guarantee clean stereo playback.
+    3. Falls back to sounddevice on desktop.
+    """
+    if len(samples) == 0:
+        return
+
+    scaled = np.clip(samples * volume_scale, -1.0, 1.0)
+    s16 = (scaled * 32767).astype(np.int16)
+
+    import os
+    import shutil
+    import subprocess
+
+    played_via_alsa = False
+    if shutil.which("aplay"):
+        try:
+            res = subprocess.run(["aplay", "-l"], capture_output=True, text=True, timeout=1.0)
+            if "sndrpigooglevoi" in res.stdout or "voicehat" in res.stdout:
+                import tempfile
+                import wave
+
+                stereo = np.empty((len(s16) * 2,), dtype=np.int16)
+                stereo[0::2] = s16
+                stereo[1::2] = s16
+
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                    tmp_path = tmp.name
+
+                with wave.open(tmp_path, "wb") as wf:
+                    wf.setnchannels(2)
+                    wf.setsampwidth(2)
+                    wf.setframerate(sr)
+                    wf.writeframes(stereo.tobytes())
+
+                cmd = ["aplay", "-D", "plughw:0,0", "-q", tmp_path]
+                if blocking:
+                    subprocess.run(cmd, timeout=30.0)
+                    try:
+                        os.remove(tmp_path)
+                    except Exception:
+                        pass
+                else:
+                    subprocess.Popen(f"aplay -D plughw:0,0 -q {tmp_path} && rm -f {tmp_path}", shell=True)
+                played_via_alsa = True
+        except Exception as e:
+            logger.debug(f"ALSA playback check failed: {e}")
+
+    if not played_via_alsa:
+        try:
+            import sounddevice as sd
+            sd.play(scaled, samplerate=sr)
+            if blocking:
+                sd.wait()
+        except Exception as e:
+            logger.warning(f"Audio playback error: {e}")
+
+
 class QwenTTS:
     """Wraps Qwen3TTSModel for autonomous voice assistant response speech."""
 
@@ -592,17 +653,9 @@ class QwenTTS:
         sf.write(buf, samples, sr, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
-    def play(self, samples: np.ndarray, sample_rate: int = 24000, blocking: bool = False):
+    def play(self, samples: np.ndarray, sample_rate: int = 24000, blocking: bool = True):
         """Plays synthesized speech waveform out through the speaker device."""
-        if len(samples) == 0:
-            return
-        try:
-            import sounddevice as sd
-            sd.play(samples, samplerate=sample_rate)
-            if blocking:
-                sd.wait()
-        except Exception as e:
-            logger.warning(f"Failed to play via sounddevice: {e}")
+        _universal_audio_play(samples, sample_rate, blocking=blocking)
 
 
 class PiperTTS:
@@ -778,18 +831,10 @@ class PiperTTS:
         audio_data, _, _, _ = compress_audio_transparent(samples, sr, target_pct=effective_size)
         return audio_data
 
-    def play(self, samples: np.ndarray, sample_rate: Optional[int] = None, blocking: bool = False):
+    def play(self, samples: np.ndarray, sample_rate: Optional[int] = None, blocking: bool = True):
         """Plays synthesized speech waveform out through the speaker device."""
-        if len(samples) == 0:
-            return
         sr = sample_rate or self.sample_rate
-        try:
-            import sounddevice as sd
-            sd.play(samples, samplerate=sr)
-            if blocking:
-                sd.wait()
-        except Exception as e:
-            logger.warning(f"Failed to play via sounddevice: {e}")
+        _universal_audio_play(samples, sr, blocking=blocking)
 
 
 # Global Singleton Instances

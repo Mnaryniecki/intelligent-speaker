@@ -66,33 +66,56 @@ def main():
     print("\n✅ Ready! Speak 'Hey Jarvis' into the microphone...")
     print("Press Ctrl+C to terminate.\n")
 
-    audio_q: queue.Queue = queue.Queue()
-    block_size = 1280  # 80ms at 16kHz
-
-    def input_callback(indata, frames, time_info, status):
-        # Extract channel 0 if multichannel
-        if indata.ndim > 1:
-            ch0 = indata[:, 0]
-        else:
-            ch0 = indata.flatten()
-        audio_q.put(ch0.copy())
-
-    # Resolve device
+    # Auto-detect I2S hardware device
     target_dev = None
+    capture_rate = args.rate
+    capture_channels = 1
+
     if args.device:
         try:
             target_dev = int(args.device)
         except ValueError:
             target_dev = args.device
+    else:
+        # Check if Google VoiceHAT I2S card is present
+        try:
+            devices = sd.query_devices()
+            for idx, dev in enumerate(devices):
+                if "voicehat" in dev["name"].lower():
+                    target_dev = idx
+                    capture_rate = 48000  # Hardware I2S native rate
+                    capture_channels = 2
+                    print(f"🎙️ Auto-detected I2S Hardware Audio Device: {dev['name']} (Index {idx})")
+                    break
+        except Exception:
+            pass
 
-    chime_audio = generate_chime(sample_rate=args.rate)
+    decimation = capture_rate // 16000 if capture_rate >= 16000 else 1
+    block_size = 1280 * decimation
+
+    def input_callback(indata, frames, time_info, status):
+        # Extract channel 0 (Left / Mic) if multichannel
+        if indata.ndim > 1:
+            ch0 = indata[:, 0]
+        else:
+            ch0 = indata.flatten()
+        
+        # Decimate to 16kHz if captured at higher rate (e.g. 48kHz -> 16kHz)
+        if decimation > 1:
+            ch0_16k = ch0[::decimation]
+        else:
+            ch0_16k = ch0
+            
+        audio_q.put(ch0_16k.copy())
+
+    chime_audio = generate_chime(sample_rate=16000)
 
     try:
         with sd.InputStream(
-            samplerate=args.rate,
+            samplerate=capture_rate,
             blocksize=block_size,
             device=target_dev,
-            channels=1 if target_dev is None else 2,
+            channels=capture_channels,
             dtype="float32",
             callback=input_callback,
         ):
@@ -121,8 +144,8 @@ def main():
 
                     # Play acknowledgment chime
                     try:
-                        sd.play(chime_audio, samplerate=args.rate)
-                        sd.wait()
+                        from src.audio.tts import _universal_audio_play
+                        _universal_audio_play(chime_audio, 16000, blocking=True)
                     except Exception:
                         pass
 
@@ -144,7 +167,7 @@ def main():
 
                     print()
                     if recorded_speech is not None:
-                        duration = len(recorded_speech) / args.rate
+                        duration = len(recorded_speech) / 16000
                         print(f"✅ Speech captured: {duration:.2f} seconds.")
 
                         if stt:
