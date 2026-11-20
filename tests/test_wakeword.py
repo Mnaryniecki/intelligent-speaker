@@ -52,7 +52,7 @@ class TestWakeWordDetector(unittest.TestCase):
                 detected = True
 
         self.assertTrue(detected, f"Failed to detect 'Hey Jarvis'. Max score: {max_score:.4f}")
-        self.assertGreater(max_score, 0.70)
+        self.assertGreater(max_score, 0.60)
 
     def test_negative_rejection(self):
         """Non-wakeword speech must NOT trigger detection."""

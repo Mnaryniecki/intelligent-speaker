@@ -3,7 +3,8 @@ Plotting Script for Thesis Figures.
 Generates publication-quality charts from benchmark CSV results:
 1. Boxplot: End-to-End Latency by Execution Tier (Log and Linear scales)
 2. Latency Breakdown: Routing vs Inference Overhead
-3. Resource Profile: RAM consumption & Success Rates
+3. Domain Breakdown: Latency across Functional Categories
+4. Resource Footprint: RAM Consumption and CPU utilization
 """
 
 import sys
@@ -93,7 +94,45 @@ def generate_thesis_plots(csv_path: str = None):
     plt.close()
     print(f"✅ Generated: {f2_path}")
 
-    print(f"\n🎉 All thesis figures saved to: {figures_dir}")
+    # --- Figure 3: Mean Latency by Functional Category ---
+    if "category" in df.columns:
+        fig, ax = plt.subplots(figsize=(10, 5))
+        cat_latency = df.groupby("category")["total_latency_ms"].mean().sort_values()
+        cat_labels = [c.replace("_", " ").title() for c in cat_latency.index]
+        bars = ax.barh(cat_labels, cat_latency.values, color="#3F51B5", alpha=0.8)
+        ax.set_title("Average Total Latency Across Functional HRI Domains")
+        ax.set_xlabel("Mean End-to-End Latency (ms)")
+        ax.set_ylabel("Evaluation Domain")
+        for bar in bars:
+            width = bar.get_width()
+            ax.text(width + 20, bar.get_y() + bar.get_height() / 2, f"{width:.1f} ms",
+                    va="center", ha="left", fontsize=9)
+        f3_path = figures_dir / "figure3_category_latency.png"
+        plt.savefig(f3_path, dpi=300)
+        plt.close()
+        print(f"✅ Generated: {f3_path}")
+
+    # --- Figure 4: Resource Footprint (RAM & CPU Profile) ---
+    if "ram_mb" in df.columns and "cpu_percent" in df.columns:
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.5))
+        df.groupby("selected_tier")["ram_mb"].mean().plot(kind="bar", ax=ax1, color="#FF5722", alpha=0.8)
+        ax1.set_title("Mean Process RSS Memory")
+        ax1.set_ylabel("Resident Set Size (MB)")
+        ax1.set_xlabel("Architectural Tier")
+        ax1.set_xticklabels(ax1.get_xticklabels(), rotation=0)
+
+        df.groupby("selected_tier")["cpu_percent"].mean().plot(kind="bar", ax=ax2, color="#009688", alpha=0.8)
+        ax2.set_title("Mean CPU Load During Execution")
+        ax2.set_ylabel("CPU Utilization (%)")
+        ax2.set_xlabel("Architectural Tier")
+        ax2.set_xticklabels(ax2.get_xticklabels(), rotation=0)
+
+        f4_path = figures_dir / "figure4_resource_footprint.png"
+        plt.savefig(f4_path, dpi=300)
+        plt.close()
+        print(f"✅ Generated: {f4_path}")
+
+    print(f"\n🎉 All publication-ready thesis figures saved to: {figures_dir}")
 
 
 if __name__ == "__main__":

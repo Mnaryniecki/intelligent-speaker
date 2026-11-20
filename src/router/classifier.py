@@ -43,7 +43,7 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.gripper_pattern = re.compile(
-            r"^(?:(open|close|release|grip|clamp)\s+(?:the\s+)?(?:gripper|claw|hand|fingers?)|(?:gripper|claw|hand)\s+(open|close))$",
+            r"^(?:(open|close|release|grip|clamp)\s+(?:the\s+)?(?:gripper|claw|hand|fingers?|held\s+item|item|object)|(?:gripper|claw|hand)\s+(open|close))$",
             re.IGNORECASE
         )
         self.cartesian_pattern = re.compile(
@@ -77,7 +77,7 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.media_next_pattern = re.compile(
-            r"^(?:(?:skip|next)(?:\s+(?:the\s+|this\s+)?(?:music|playback|audio|song|track))?|skip\s+this\s+song)[.!?]*$",
+            r"^(?:(?:skip|next)(?:\s+(?:to\s+)?(?:the\s+|this\s+)?(?:next\s+)?(?:music|playback|audio|song|track))?|skip\s+this\s+song)[.!?]*$",
             re.IGNORECASE
         )
         self.media_prev_pattern = re.compile(
@@ -110,7 +110,7 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.current_song_pattern = re.compile(
-            r"^(?:(?:what(?:'s|\s+is|\s+was)?|was)(?:\s+the)?\s+(?:current\s+)?(?:song|track|music|artist|playing)|what\s+song\s+is\s+(?:this|playing)|what\s+is\s+playing|current\s+(?:song|track)|what\s+are\s+we\s+listening\s+to)[.!?]*$",
+            r"^(?:(?:what(?:'s|\s+is|\s+was)?|was)(?:\s+the)?\s+(?:current\s+)?(?:song|track|music|artist|playing)|what\s+song\s+is\s+(?:this|playing)|what\s+is\s+playing|current\s+(?:song|track)|what\s+are\s+we\s+listening\s+to)(?:\s+(?:right\s+)?now)?[.!?]*$",
             re.IGNORECASE
         )
 
@@ -125,6 +125,14 @@ class DeterministicClassifier:
         )
         self.timers_pattern = re.compile(
             r"(?:check\s+(?:active\s+)?timers?|active\s+timers?|how\s+much\s+time\s+(?:is\s+)?left(?:\s+on\s+timer)?|timer\s+status)",
+            re.IGNORECASE
+        )
+        self.set_timer_pattern = re.compile(
+            r"^(?:set(?:\s+a)?\s+timer\s+for\s+(\d+)\s*(minutes?|mins?|seconds?|secs?|hours?)|timer\s+(\d+)\s*(minutes?|mins?|seconds?|secs?|hours?))[.!?]*$",
+            re.IGNORECASE
+        )
+        self.stop_timer_pattern = re.compile(
+            r"^(?:stop|cancel|clear|delete)\s+(?:the\s+)?(?:timer|alarm)[.!?]*$",
             re.IGNORECASE
         )
         self.calendar_summary_pattern = re.compile(
@@ -356,7 +364,7 @@ class DeterministicClassifier:
             )
 
         # 3c. Cartesian Positioning
-        if clean_text.lower() in ("move to origin", "move to home", "home", "origin", "go home"):
+        if clean_text.lower() in ("move to origin", "move to home", "home", "origin", "go home", "return arm to home position", "return to home", "arm to home"):
             return IntentMatch(
                 intent="MOVE_CARTESIAN",
                 tier="EDGE",
@@ -422,6 +430,28 @@ class DeterministicClassifier:
                 intent="CHECK_TIMERS",
                 tier="EDGE",
                 confidence=0.95,
+                params={}
+            )
+        set_tm = self.set_timer_pattern.match(clean_text)
+        if set_tm:
+            num = int(set_tm.group(1) or set_tm.group(3))
+            unit = (set_tm.group(2) or set_tm.group(4) or "minutes").lower()
+            multiplier = 60
+            if "sec" in unit:
+                multiplier = 1
+            elif "hour" in unit:
+                multiplier = 3600
+            return IntentMatch(
+                intent="SET_TIMER",
+                tier="EDGE",
+                confidence=1.0,
+                params={"duration_seconds": num * multiplier, "label": f"{num} {unit}"}
+            )
+        if self.stop_timer_pattern.match(clean_text):
+            return IntentMatch(
+                intent="STOP_TIMER",
+                tier="EDGE",
+                confidence=1.0,
                 params={}
             )
         if self.calendar_summary_pattern.search(clean_text):

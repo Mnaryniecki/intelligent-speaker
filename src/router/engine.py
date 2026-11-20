@@ -752,6 +752,18 @@ class HybridRouter:
             ctx.response_text = self.services.timer.get_summary()
             ctx.execution_success = True
 
+        elif match.intent == "SET_TIMER":
+            dur = match.params.get("duration_seconds", 60)
+            lbl = match.params.get("label", "timer")
+            res = self.services.timer.set_timer(dur, lbl)
+            ctx.response_text = res.get("message", f"Set timer for {dur} seconds.")
+            ctx.execution_success = True
+
+        elif match.intent == "STOP_TIMER":
+            res = self.services.timer.cancel_timer()
+            ctx.response_text = res.get("message", "Timer stopped.")
+            ctx.execution_success = True
+
         elif match.intent == "CHECK_CALENDAR":
             target_date = match.params.get("date", "today")
             ctx.response_text = self.services.calendar.get_summary(target_date)

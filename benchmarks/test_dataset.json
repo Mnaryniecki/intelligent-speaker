@@ -1,9 +1,11 @@
 {
   "description": "Standardized evaluation dataset for the 3-tier hybrid autonomous voice assistant benchmark.",
   "metadata": {
-    "total_queries": 50,
+    "total_queries": 70,
     "categories": [
       "realtime_robot_commands",
+      "smart_speaker_media",
+      "cartesian_robotics_manipulation",
       "diagnostic_reasoning",
       "open_conversational"
     ]
@@ -29,6 +31,28 @@
     {"id": "CMD_18", "category": "realtime_robot_commands", "expected_tier": "EDGE", "text": "kill power to actuators"},
     {"id": "CMD_19", "category": "realtime_robot_commands", "expected_tier": "EDGE", "text": "get recent logs"},
     {"id": "CMD_20", "category": "realtime_robot_commands", "expected_tier": "EDGE", "text": "rotate servo 15 degrees"},
+
+    {"id": "MED_01", "category": "smart_speaker_media", "expected_tier": "EDGE", "text": "pause playback"},
+    {"id": "MED_02", "category": "smart_speaker_media", "expected_tier": "EDGE", "text": "resume the music"},
+    {"id": "MED_03", "category": "smart_speaker_media", "expected_tier": "EDGE", "text": "what song is playing right now"},
+    {"id": "MED_04", "category": "smart_speaker_media", "expected_tier": "EDGE", "text": "play my mindless single-long playlist on Spotify"},
+    {"id": "MED_05", "category": "smart_speaker_media", "expected_tier": "EDGE", "text": "Can you tell me top 10 songs I listened to this month"},
+    {"id": "MED_06", "category": "smart_speaker_media", "expected_tier": "EDGE", "text": "skip to the next track"},
+    {"id": "MED_07", "category": "smart_speaker_media", "expected_tier": "EDGE", "text": "set volume to 80 percent"},
+    {"id": "MED_08", "category": "smart_speaker_media", "expected_tier": "EDGE", "text": "set a timer for 10 minutes"},
+    {"id": "MED_09", "category": "smart_speaker_media", "expected_tier": "EDGE", "text": "what is on my calendar for today"},
+    {"id": "MED_10", "category": "smart_speaker_media", "expected_tier": "EDGE", "text": "stop the timer"},
+
+    {"id": "ROB_01", "category": "cartesian_robotics_manipulation", "expected_tier": "LAN", "text": "pick up the red block"},
+    {"id": "ROB_02", "category": "cartesian_robotics_manipulation", "expected_tier": "LAN", "text": "stack red block on blue block"},
+    {"id": "ROB_03", "category": "cartesian_robotics_manipulation", "expected_tier": "EDGE", "text": "open the gripper"},
+    {"id": "ROB_04", "category": "cartesian_robotics_manipulation", "expected_tier": "EDGE", "text": "close the claw"},
+    {"id": "ROB_05", "category": "cartesian_robotics_manipulation", "expected_tier": "LAN", "text": "move the robotic arm to coordinates 20 10 15"},
+    {"id": "ROB_06", "category": "cartesian_robotics_manipulation", "expected_tier": "LAN", "text": "grab the green cylinder"},
+    {"id": "ROB_07", "category": "cartesian_robotics_manipulation", "expected_tier": "EDGE", "text": "return arm to home position"},
+    {"id": "ROB_08", "category": "cartesian_robotics_manipulation", "expected_tier": "LAN", "text": "descend arm to table height"},
+    {"id": "ROB_09", "category": "cartesian_robotics_manipulation", "expected_tier": "LAN", "text": "lift the object by 10 centimeters"},
+    {"id": "ROB_10", "category": "cartesian_robotics_manipulation", "expected_tier": "EDGE", "text": "release the held item"},
 
     {"id": "DIAG_01", "category": "diagnostic_reasoning", "expected_tier": "LAN", "text": "Explain why the motor current spiked to 1.8 amps in the last cycle"},
     {"id": "DIAG_02", "category": "diagnostic_reasoning", "expected_tier": "LAN", "text": "Analyze the serial log for fault code 0x4B"},

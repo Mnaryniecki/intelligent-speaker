@@ -35,13 +35,11 @@ def run_benchmark():
     print(f"📂 Output Directory: {results_dir}")
     print("=" * 70)
 
-    # Initialize router with mock robot interface
+    # Initialize router with mock robot interface and settings.yaml network configuration
     robot = load_robot()
     router = HybridRouter(
         robot=robot,
-        lan_ollama_host="http://localhost:11434",
-        lan_model="qwen2.5-coder:3b",
-        lan_timeout_s=3.5
+        lan_timeout_s=15.0
     )
 
     records = []
