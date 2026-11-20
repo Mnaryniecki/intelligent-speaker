@@ -133,7 +133,7 @@ class SpotifyService:
         # Try to load credentials from parameters, env, or config/secrets.yaml
         c_id = client_id or os.getenv("SPOTIPY_CLIENT_ID")
         c_secret = client_secret or os.getenv("SPOTIPY_CLIENT_SECRET")
-        r_uri = redirect_uri or os.getenv("SPOTIPY_REDIRECT_URI", "http://localhost:8888/callback")
+        r_uri = redirect_uri or os.getenv("SPOTIPY_REDIRECT_URI", "http://127.0.0.1:8888/callback")
 
         if not (c_id and c_secret):
             secrets_path = Path(__file__).resolve().parent.parent.parent / "config" / "secrets.yaml"
@@ -145,7 +145,7 @@ class SpotifyService:
                         sp_sec = secrets.get("spotify", {})
                         c_id = c_id or sp_sec.get("client_id")
                         c_secret = c_secret or sp_sec.get("client_secret")
-                        r_uri = r_uri or sp_sec.get("redirect_uri", "http://localhost:8888/callback")
+                        r_uri = r_uri or sp_sec.get("redirect_uri", "http://127.0.0.1:8888/callback")
                 except Exception:
                     pass
 

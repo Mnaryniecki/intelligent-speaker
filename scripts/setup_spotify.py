@@ -52,9 +52,9 @@ def main():
 To connect your Spotify account and enable multi-device playback:
 1. Open the Spotify Developer Dashboard in your browser:
    👉 https://developer.spotify.com/dashboard
-2. Click 'Create app':
+2. Click 'Create app' (or edit your existing app):
    • App name    : JARVIS Assistant
-   • Redirect URI: http://localhost:8888/callback
+   • Redirect URI: http://127.0.0.1:8888/callback (use 127.0.0.1, not localhost!)
    • APIs used   : Web API
 3. Click 'Settings' in your app and copy 'Client ID' & 'Client Secret'.
 ----------------------------------------------------------------------
@@ -62,7 +62,7 @@ To connect your Spotify account and enable multi-device playback:
 
     existing_id = ""
     existing_secret = ""
-    existing_redirect = "http://localhost:8888/callback"
+    existing_redirect = "http://127.0.0.1:8888/callback"
 
     if SECRETS_FILE.is_file():
         try:
@@ -77,7 +77,14 @@ To connect your Spotify account and enable multi-device playback:
 
     client_id = input(f"Enter Spotify Client ID [{existing_id[:8]}...]: ").strip() or existing_id
     client_secret = input(f"Enter Spotify Client Secret [{existing_secret[:4]}...]: ").strip() or existing_secret
-    redirect_uri = input(f"Enter Redirect URI [{existing_redirect}]: ").strip() or existing_redirect
+    raw_redirect = input(f"Enter Redirect URI [{existing_redirect}]: ").strip()
+
+    import re
+    if raw_redirect:
+        url_match = re.search(r"https?://[^\s]+", raw_redirect)
+        redirect_uri = url_match.group(0) if url_match else raw_redirect.split()[0]
+    else:
+        redirect_uri = existing_redirect
 
     if not client_id or not client_secret:
         print("\n❌ Error: Both Client ID and Client Secret are required.")
@@ -113,11 +120,13 @@ To connect your Spotify account and enable multi-device playback:
             print(f"\n{auth_url}\n")
             print("-" * 70)
             print("👉 Log in and click 'Agree'.")
-            print("👉 Spotify will redirect you to: http://localhost:8888/callback?code=...")
+            print(f"👉 Spotify will redirect you to: {redirect_uri}?code=...")
             print("   (Note: It is completely normal if the page says 'Unable to connect'!)")
             print("👉 Copy the ENTIRE redirected URL from your browser's address bar.\n")
 
-            redirected_url = input("📋 Paste the redirected URL here: ").strip()
+            raw_paste = input("📋 Paste the redirected URL here: ").strip()
+            url_match = re.search(r"https?://[^\s\"']+", raw_paste)
+            redirected_url = url_match.group(0) if url_match else raw_paste
             if not redirected_url:
                 print("❌ No URL entered. Aborted.")
                 sys.exit(1)
