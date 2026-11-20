@@ -100,6 +100,28 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
 
+        # 4. KDE Connect & PC Workstation Control Patterns
+        self.ring_device_pattern = re.compile(
+            r"^(?:ring|find|locate)\s+(?:my\s+)?(phone|tablet|ipad|mobile|galaxy|iphone)$",
+            re.IGNORECASE
+        )
+        self.lock_pc_pattern = re.compile(
+            r"^(?:lock(?:\s+up)?)\s+(?:the\s+|my\s+)?(?:pc|computer|workstation|screen|desktop)$",
+            re.IGNORECASE
+        )
+        self.list_devices_pattern = re.compile(
+            r"^(?:(?:list|check|show)\s+(?:all\s+)?(?:connected\s+|available\s+|paired\s+)?devices|what\s+devices\s+are\s+(?:connected|available|paired))$",
+            re.IGNORECASE
+        )
+        self.transfer_playback_pattern = re.compile(
+            r"^(?:(?:transfer|switch|move|route)\s+(?:the\s+)?(?:music|playback|audio|song)\s+to\s+(?:the\s+|my\s+)?(.+)|(?:play|cast)\s+(?:this|music|playback)?\s*on\s+(?:the\s+|my\s+)?(.+))$",
+            re.IGNORECASE
+        )
+        self.pc_media_pattern = re.compile(
+            r"^(?:(next|skip|previous|prev|pause|resume|stop)\s+(?:(?:the\s+)?(?:song|track|music)\s+)?on\s+(?:the\s+|my\s+)?pc)$",
+            re.IGNORECASE
+        )
+
     def classify(self, text: str) -> Optional[IntentMatch]:
         clean_text = text.strip()
         if not clean_text:
@@ -135,6 +157,27 @@ class DeterministicClassifier:
                 tier="EDGE",
                 confidence=1.0,
                 params={}
+            )
+
+        # Device playback transfer & PC media (prioritize over generic playback search)
+        transfer_m = self.transfer_playback_pattern.match(clean_text)
+        if transfer_m:
+            dev_target = (transfer_m.group(1) or transfer_m.group(2) or "").strip()
+            return IntentMatch(
+                intent="TRANSFER_PLAYBACK",
+                tier="EDGE",
+                confidence=1.0,
+                params={"device": dev_target}
+            )
+
+        pc_med_m = self.pc_media_pattern.match(clean_text)
+        if pc_med_m:
+            act = pc_med_m.group(1).strip()
+            return IntentMatch(
+                intent="PC_MEDIA",
+                tier="EDGE",
+                confidence=1.0,
+                params={"action": act}
             )
 
         play_match = self.media_play_pattern.match(clean_text)
@@ -277,6 +320,33 @@ class DeterministicClassifier:
         if self.greeting_pattern.search(clean_text):
             return IntentMatch(
                 intent="SYSTEM_GREETING",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+
+        # 7. KDE Connect & PC Workstation Controls
+        ring_m = self.ring_device_pattern.match(clean_text)
+        if ring_m:
+            target = ring_m.group(1).strip()
+            return IntentMatch(
+                intent="RING_DEVICE",
+                tier="EDGE",
+                confidence=1.0,
+                params={"target": target}
+            )
+
+        if self.lock_pc_pattern.match(clean_text):
+            return IntentMatch(
+                intent="LOCK_PC",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+
+        if self.list_devices_pattern.match(clean_text):
+            return IntentMatch(
+                intent="LIST_DEVICES",
                 tier="EDGE",
                 confidence=1.0,
                 params={}

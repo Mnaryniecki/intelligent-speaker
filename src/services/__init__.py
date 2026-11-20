@@ -11,6 +11,7 @@ from .media import MediaService
 from .spotify_service import SpotifyService, normalize_artist_entity, parse_music_query
 from .calendar import CalendarService
 from .timer import TimerService
+from .device_control import DeviceControlService
 
 
 class SpeakerServices:
@@ -20,11 +21,13 @@ class SpeakerServices:
         self,
         media: Optional[MediaService] = None,
         calendar: Optional[CalendarService] = None,
-        timer: Optional[TimerService] = None
+        timer: Optional[TimerService] = None,
+        device: Optional[DeviceControlService] = None
     ):
         self.media = media or MediaService()
         self.calendar = calendar or CalendarService()
         self.timer = timer or TimerService()
+        self.device = device or DeviceControlService()
 
 
 # Singleton instance for easy shared access

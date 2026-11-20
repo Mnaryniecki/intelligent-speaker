@@ -554,6 +554,39 @@ class HybridRouter:
             ctx.response_text = "Hello! J.A.R.V.I.S. is online and ready to assist."
             ctx.execution_success = True
 
+        # 1c. KDE Connect & PC Workstation Controls
+        elif match.intent == "RING_DEVICE":
+            target = match.params.get("target", "phone")
+            res = self.services.device.ring_device(target)
+            ctx.response_text = res.get("message", f"Ringing {target}.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "LOCK_PC":
+            res = self.services.device.lock_pc()
+            ctx.response_text = res.get("message", "Workstation locked.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "LIST_DEVICES":
+            devs = self.services.device.list_devices()
+            if devs:
+                dev_names = [f"{d['name']} ({'online' if d['reachable'] else 'paired'})" for d in devs]
+                ctx.response_text = f"Connected devices: {', '.join(dev_names)}."
+            else:
+                ctx.response_text = "No paired KDE Connect devices found."
+            ctx.execution_success = True
+
+        elif match.intent == "TRANSFER_PLAYBACK":
+            target_dev = match.params.get("device", "pc")
+            res = self.services.media.spotify.transfer_playback(target_dev)
+            ctx.response_text = res.get("message", f"Switched playback to {target_dev}.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "PC_MEDIA":
+            act = match.params.get("action", "play-pause")
+            res = self.services.device.pc_media_action(act)
+            ctx.response_text = res.get("message", f"Command {act} sent to PC.")
+            ctx.execution_success = res.get("success", False)
+
         # 2. Robot Actuation & Diagnostics
         elif match.intent == "SET_SERVO_ANGLE":
             channel = match.params.get("channel", 0)

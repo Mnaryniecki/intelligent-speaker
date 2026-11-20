@@ -252,6 +252,73 @@ class SpotifyService:
             pass
         return None
 
+    def get_devices(self) -> List[Dict[str, Any]]:
+        """Returns all discovered Spotify Connect devices."""
+        if not self.is_authenticated or not self.sp:
+            return []
+        try:
+            res = self.sp.devices()
+            return res.get("devices", [])
+        except Exception as e:
+            logger.warning(f"Failed to fetch Spotify devices: {e}")
+            return []
+
+    def transfer_playback(self, device_name_or_id: str) -> Dict[str, Any]:
+        """Transfers Spotify audio playback to the specified target device."""
+        if not self.is_authenticated or not self.sp:
+            return {"success": False, "message": "Spotify Web API not authenticated."}
+
+        target = device_name_or_id.lower().strip()
+        devices = self.get_devices()
+        matched = None
+        for d in devices:
+            d_name = d.get("name", "").lower()
+            d_type = d.get("type", "").lower()
+            if target == d.get("id") or target in d_name or target in d_type:
+                matched = d
+                break
+
+        # Aliases
+        if not matched:
+            if target in ("pc", "computer", "desktop", "laptop", "workstation"):
+                for d in devices:
+                    if d.get("type", "").lower() in ("computer",):
+                        matched = d
+                        break
+            elif target in ("speaker", "pi", "smart speaker", "raspotify"):
+                for d in devices:
+                    if d.get("type", "").lower() in ("speaker", "castvideo", "avr") or "raspotify" in d.get("name", "").lower():
+                        matched = d
+                        break
+            elif target in ("phone", "iphone", "android", "mobile"):
+                for d in devices:
+                    if d.get("type", "").lower() in ("smartphone",):
+                        matched = d
+                        break
+            elif target in ("tablet", "s9", "ipad", "galaxy"):
+                for d in devices:
+                    if "tablet" in d.get("type", "").lower() or "tab" in d.get("name", "").lower():
+                        matched = d
+                        break
+
+        if not matched and devices:
+            matched = devices[0]
+
+        if matched:
+            try:
+                self.sp.transfer_playback(device_id=matched["id"], force_play=True)
+                self.device_id = matched["id"]
+                return {
+                    "success": True,
+                    "device": matched.get("name"),
+                    "type": matched.get("type"),
+                    "message": f"Transferred playback to {matched.get('name')}."
+                }
+            except Exception as e:
+                return {"success": False, "message": f"Failed to transfer playback: {e}"}
+
+        return {"success": False, "message": f"Device '{device_name_or_id}' not found on Spotify."}
+
     def play(self, raw_query: str) -> Dict[str, Any]:
         """
         Main entry point for voice playback queries.

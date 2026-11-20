@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""
+Interactive Spotify Connect Setup & Authentication Helper for J.A.R.V.I.S.
+Authenticates Spotify Web API using OAuth, saves credentials to config/secrets.yaml,
+and inspects all available Spotify Connect target devices on your account.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+# Add project root to sys.path
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT))
+
+try:
+    import yaml
+except ImportError:
+    import subprocess
+    subprocess.run([sys.executable, "-m", "pip", "install", "pyyaml"])
+    import yaml
+
+try:
+    import spotipy
+    from spotipy.oauth2 import SpotifyOAuth
+except ImportError:
+    import subprocess
+    subprocess.run([sys.executable, "-m", "pip", "install", "spotipy"])
+    import spotipy
+    from spotipy.oauth2 import SpotifyOAuth
+
+
+SECRETS_FILE = PROJECT_ROOT / "config" / "secrets.yaml"
+
+
+def main():
+    print("""
+======================================================================
+         🎵  J.A.R.V.I.S. SPOTIFY CONNECT SETUP WIZARD
+======================================================================
+To connect Spotify to J.A.R.V.I.S. and control playback across devices:
+1. Go to Spotify Developer Dashboard: https://developer.spotify.com/dashboard
+2. Log in and click 'Create app':
+   • App name   : JARVIS Assistant
+   • Description: Autonomous Smart Speaker HRI Core
+   • Redirect URI: http://localhost:8888/callback
+   • APIs used  : Web API
+3. Open your new app -> Click 'Settings' -> Copy 'Client ID' & 'Client Secret'
+----------------------------------------------------------------------
+""")
+
+    existing_id = ""
+    existing_secret = ""
+    existing_redirect = "http://localhost:8888/callback"
+
+    if SECRETS_FILE.is_file():
+        try:
+            with open(SECRETS_FILE, "r", encoding="utf-8") as f:
+                data = yaml.safe_load(f) or {}
+                sp = data.get("spotify", {})
+                existing_id = sp.get("client_id", "")
+                existing_secret = sp.get("client_secret", "")
+                existing_redirect = sp.get("redirect_uri", existing_redirect)
+        except Exception:
+            pass
+
+    client_id = input(f"Enter Spotify Client ID [{existing_id[:8]}...]: ").strip() or existing_id
+    client_secret = input(f"Enter Spotify Client Secret [{existing_secret[:4]}...]: ").strip() or existing_secret
+    redirect_uri = input(f"Enter Redirect URI [{existing_redirect}]: ").strip() or existing_redirect
+
+    if not client_id or not client_secret:
+        print("\n❌ Error: Both Client ID and Client Secret are required.")
+        sys.exit(1)
+
+    print("\n⏳ Authorizing with Spotify OAuth...")
+    scope = (
+        "user-modify-playback-state "
+        "user-read-playback-state "
+        "user-read-currently-playing "
+        "user-read-playback-position"
+    )
+
+    cache_path = PROJECT_ROOT / ".cache_spotify"
+
+    try:
+        auth_manager = SpotifyOAuth(
+            client_id=client_id,
+            client_secret=client_secret,
+            redirect_uri=redirect_uri,
+            scope=scope,
+            cache_path=str(cache_path),
+            open_browser=True,
+        )
+
+        sp = spotipy.Spotify(auth_manager=auth_manager)
+        user_info = sp.current_user()
+        user_name = user_info.get("display_name") or user_info.get("id")
+        print(f"✅ Successfully authenticated as: {user_name}!")
+
+        # Save credentials to config/secrets.yaml
+        secrets_data = {}
+        if SECRETS_FILE.is_file():
+            try:
+                with open(SECRETS_FILE, "r", encoding="utf-8") as f:
+                    secrets_data = yaml.safe_load(f) or {}
+            except Exception:
+                secrets_data = {}
+
+        secrets_data["spotify"] = {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": redirect_uri,
+        }
+
+        SECRETS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(SECRETS_FILE, "w", encoding="utf-8") as f:
+            yaml.safe_dump(secrets_data, f)
+        print(f"💾 Saved Spotify credentials to {SECRETS_FILE.relative_to(PROJECT_ROOT)}")
+
+        # List available Spotify Connect devices
+        print("\n🔍 Scanning for Spotify Connect devices on your account...")
+        devices = sp.devices().get("devices", [])
+        if devices:
+            print(f"📱 Discovered {len(devices)} device(s):")
+            for idx, d in enumerate(devices, 1):
+                active = "🟢 (Active)" if d.get("is_active") else "⚪"
+                print(f"   {idx}. {d.get('name')} [{d.get('type')}] - ID: {d.get('id')} {active}")
+        else:
+            print("⚠️ No active Spotify devices currently detected.")
+            print("   👉 Open Spotify on your PC, Phone, or Raspberry Pi to make them discoverable.")
+
+        print("\n🎉 Spotify Connect setup complete! J.A.R.V.I.S. can now control playback across all devices.")
+
+    except Exception as e:
+        print(f"\n❌ Authorization failed: {e}")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
