@@ -262,8 +262,8 @@ class DeterministicClassifier:
             pl_match = self.play_playlist_pattern.match(c)
             if pl_match:
                 pl_target = (pl_match.group(1) or pl_match.group(2) or "").strip()
-                pl_target = re.sub(r"\bsingle[- ]long\b", "sing along", pl_target, flags=re.IGNORECASE)
-                pl_target = re.sub(r"\bsingle[- ]song\b", "sing along", pl_target, flags=re.IGNORECASE)
+                # Specific Whisper phoneme fix for "mindless sing along"
+                pl_target = re.sub(r"\bmindless\s+single[- ]long\b", "mindless sing along", pl_target, flags=re.IGNORECASE)
                 return IntentMatch(
                     intent="PLAY_PLAYLIST",
                     tier="EDGE",

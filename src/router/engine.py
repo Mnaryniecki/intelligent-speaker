@@ -934,6 +934,7 @@ class HybridRouter:
 
         media_msg = ""
         taste_msg = ""
+        playlists_msg = ""
         if hasattr(self, "services") and hasattr(self.services, "media"):
             try:
                 media_info = self.services.media.get_current_playback_info()
@@ -946,6 +947,13 @@ class HybridRouter:
                     taste_msg = f"- User Spotify Taste Profile: {taste_summary}\n"
             except Exception:
                 taste_msg = ""
+            try:
+                user_pls = self.services.media.spotify.get_user_playlists(limit=10)
+                pl_titles = [f"'{p.get('name')}'" for p in user_pls if p and p.get("name")]
+                if pl_titles:
+                    playlists_msg = f"- User Saved Spotify Playlists: {', '.join(pl_titles)}\n"
+            except Exception:
+                playlists_msg = ""
 
         return (
             "You are J.A.R.V.I.S., an exceptionally witty, articulate, and scientifically brilliant AI voice assistant "
@@ -960,6 +968,7 @@ class HybridRouter:
             f"- Telemetry: Battery={telemetry.get('battery_percent', 99)}%, Actuators={current_act_state}\n"
             f"{media_msg}"
             f"{taste_msg}"
+            f"{playlists_msg}"
             "- Physical Workspace Limits: X: 15.0 to 35.0 cm, Y: -25.0 to 25.0 cm, Z: 5.0 to 30.0 cm.\n"
             "- Tabletop surface height is at Z = 5.0 cm.\n"
             "- Known Objects on the Table:\n"

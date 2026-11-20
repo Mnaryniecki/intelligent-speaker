@@ -82,12 +82,7 @@ PHONETIC_ARTIST_MAP = {
     # asteria & others
     "asteria": "asteria",
     "hoshie star": "hoshie star",
-    "odetta jorg": "odetta jorg",
-    # Phonetic Whisper misrecognitions for playlists & tracks
-    "single-long": "sing along",
-    "single long": "sing along",
-    "single song": "sing along",
-    "singalong": "sing along"
+    "odetta jorg": "odetta jorg"
 }
 
 
@@ -237,7 +232,9 @@ class SpotifyService:
         self.target_device_name = target_device_name
         self.use_mpris = use_mpris
         self.is_authenticated = False
+        self.has_taste_scope = False
         self.sp: Optional[Any] = None
+        self.taste_sp: Optional[Any] = None
         self.device_id: Optional[str] = None
 
         # Playback state
@@ -332,6 +329,34 @@ class SpotifyService:
                 self.is_authenticated = False
                 self.has_taste_scope = False
                 self.sp = None
+
+        # Check for user-top-read and library scopes from ~/.config/ipod-sync/spotify_token.json
+        ipod_token_path = Path.home() / ".config" / "ipod-sync" / "spotify_token.json"
+        ipod_cfg_path = Path.home() / ".config" / "ipod-sync" / "config.json"
+        if ipod_token_path.is_file() and ipod_cfg_path.is_file() and HAS_SPOTIPY:
+            try:
+                import json
+                with open(ipod_cfg_path, "r", encoding="utf-8") as f:
+                    ipod_cfg = json.load(f)
+                t_cid = ipod_cfg.get("client_id")
+                t_csec = ipod_cfg.get("client_secret")
+                t_uri = ipod_cfg.get("redirect_uri", "http://127.0.0.1:8888/callback")
+                if t_cid and t_csec:
+                    taste_auth = SpotifyOAuth(
+                        client_id=t_cid,
+                        client_secret=t_csec,
+                        redirect_uri=t_uri,
+                        scope="user-top-read playlist-read-private user-library-read",
+                        cache_path=str(ipod_token_path),
+                        open_browser=False
+                    )
+                    cached_taste = taste_auth.cache_handler.get_cached_token()
+                    if cached_taste and taste_auth.validate_token(cached_taste):
+                        self.taste_sp = spotipy.Spotify(auth_manager=taste_auth)
+                        self.has_taste_scope = True
+                        logger.info("Successfully loaded active user-top-read and playlist scopes from ipod-sync token.")
+            except Exception as e:
+                logger.debug(f"Could not initialize taste Spotify client: {e}")
 
     def _run_mpris(self, *args) -> Optional[subprocess.CompletedProcess]:
         """Dispatches commands directly to local Spotify desktop client via MPRIS playerctl."""
@@ -507,10 +532,22 @@ class SpotifyService:
 
         return {"success": False, "message": f"Device '{device_name_or_id}' not found on Spotify."}
 
+    def get_user_playlists(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """Fetch all user-owned and saved playlists directly from Spotify API."""
+        client = self.taste_sp or (self.sp if self.is_authenticated else None)
+        if not client:
+            return []
+        try:
+            res = client.current_user_playlists(limit=limit)
+            return res.get("items", []) or []
+        except Exception as e:
+            logger.debug(f"Could not fetch user playlists: {e}")
+            return []
+
     def play_playlist(self, playlist_name: str, preferred_device: Optional[str] = None) -> Dict[str, Any]:
         """
         Locates and plays a Spotify playlist by name.
-        Searches Spotify catalog for type='playlist' and prioritizes user-created playlists or closest title match.
+        Searches user library first (with exact and fuzzy matching), then falls back to global catalog.
         """
         clean_name = playlist_name.strip()
         clean_name = re.sub(r"^(?:(?:the|my)\s+)?playlist\s+(?:called\s+)?", "", clean_name, flags=re.IGNORECASE)
@@ -530,12 +567,35 @@ class SpotifyService:
                     dev_name = d.get("name", "Spotify")
                     break
 
-        if self.is_authenticated and self.sp:
+        target_playlist = None
+
+        # 1. Search user's own library first
+        user_playlists = self.get_user_playlists(limit=50)
+        for pl in user_playlists:
+            if not pl:
+                continue
+            pl_title = pl.get("name", "")
+            if pl_title.lower() == clean_name.lower():
+                target_playlist = pl
+                break
+
+        # 2. Fuzzy match against user's library (handles slight Whisper misrecognitions like "mindless single-long" -> "Mindless sing along")
+        if not target_playlist and user_playlists:
+            import difflib
+            pl_names = [p.get("name", "") for p in user_playlists if p]
+            close = difflib.get_close_matches(clean_name, pl_names, n=1, cutoff=0.55)
+            if close:
+                for pl in user_playlists:
+                    if pl and pl.get("name") == close[0]:
+                        target_playlist = pl
+                        break
+
+        # 3. Fallback to Spotify global catalog search if not in user's library
+        if not target_playlist and self.is_authenticated and self.sp:
             try:
                 res = self.sp.search(q=clean_name, type="playlist", limit=10)
                 items = res.get("playlists", {}).get("items", [])
 
-                target_playlist = None
                 for pl in items:
                     if not pl:
                         continue
@@ -551,41 +611,44 @@ class SpotifyService:
                         if pl and pl.get("uri"):
                             target_playlist = pl
                             break
-
-                if target_playlist:
-                    pl_uri = target_playlist.get("uri")
-                    pl_title = target_playlist.get("name")
-                    owner = target_playlist.get("owner", {}).get("display_name", "")
-
-                    self.status = "PLAYING"
-                    self.current_track = pl_title
-                    self.current_artist = owner or "Spotify"
-                    self.is_radio_mode = False
-
-                    started = False
-                    if dev_id:
-                        try:
-                            self.sp.start_playback(device_id=dev_id, context_uri=pl_uri)
-                            started = True
-                        except Exception as e:
-                            logger.debug(f"start_playback with device_id failed: {e}")
-                    if not started:
-                        try:
-                            self.sp.start_playback(context_uri=pl_uri)
-                            started = True
-                        except Exception as e:
-                            logger.debug(f"start_playback default failed: {e}")
-
-                    return {
-                        "success": True,
-                        "playlist": pl_title,
-                        "owner": owner,
-                        "uri": pl_uri,
-                        "device": dev_name,
-                        "message": f"Playing playlist '{pl_title}' on {dev_name}."
-                    }
             except Exception as e:
-                logger.error(f"Error searching/playing playlist '{clean_name}': {e}")
+                logger.error(f"Catalog playlist search error: {e}")
+
+        if target_playlist and self.is_authenticated and self.sp:
+            try:
+                pl_uri = target_playlist.get("uri")
+                pl_title = target_playlist.get("name")
+                owner = target_playlist.get("owner", {}).get("display_name", "")
+
+                self.status = "PLAYING"
+                self.current_track = pl_title
+                self.current_artist = owner or "Spotify"
+                self.is_radio_mode = False
+
+                started = False
+                if dev_id:
+                    try:
+                        self.sp.start_playback(device_id=dev_id, context_uri=pl_uri)
+                        started = True
+                    except Exception as e:
+                        logger.debug(f"start_playback with device_id failed: {e}")
+                if not started:
+                    try:
+                        self.sp.start_playback(context_uri=pl_uri)
+                        started = True
+                    except Exception as e:
+                        logger.debug(f"start_playback default failed: {e}")
+
+                return {
+                    "success": True,
+                    "playlist": pl_title,
+                    "owner": owner,
+                    "uri": pl_uri,
+                    "device": dev_name,
+                    "message": f"Playing playlist '{pl_title}' on {dev_name}."
+                }
+            except Exception as e:
+                logger.error(f"Error starting playback of playlist '{target_playlist.get('name')}': {e}")
 
         # Fallback to general track/artist play if playlist search failed or offline
         return self.start_track_or_artist(clean_name, preferred_device=preferred_device)
@@ -932,13 +995,14 @@ class SpotifyService:
         """
         Synchronizes user's Spotify listening history and top tracks into local profile.
         """
-        if not self.is_authenticated or not self.sp:
+        client = self.taste_sp or self.sp
+        if not client:
             return {"success": False, "message": "Spotify not authenticated."}
 
         try:
             recent_tracks = []
             try:
-                recent_resp = self.sp.current_user_recently_played(limit=50)
+                recent_resp = client.current_user_recently_played(limit=50)
                 seen_ids = set()
                 for it in recent_resp.get("items", []):
                     tr = it.get("track")
@@ -956,7 +1020,7 @@ class SpotifyService:
 
             top_tracks = []
             try:
-                top_resp = self.sp.current_user_top_tracks(limit=50, time_range="short_term")
+                top_resp = client.current_user_top_tracks(limit=50, time_range="short_term")
                 for tr in top_resp.get("items", []):
                     if tr and tr.get("id"):
                         top_tracks.append({
@@ -971,7 +1035,7 @@ class SpotifyService:
 
             top_artists = []
             try:
-                top_art_resp = self.sp.current_user_top_artists(limit=20, time_range="short_term")
+                top_art_resp = client.current_user_top_artists(limit=20, time_range="short_term")
                 top_artists = [a.get("name") for a in top_art_resp.get("items", [])]
             except Exception as e:
                 logger.debug(f"Top artists not accessible: {e}")
@@ -1041,9 +1105,10 @@ class SpotifyService:
         Falls back to local user taste profile if Spotify API lacks user-top-read scope.
         """
         tracks = []
-        if self.is_authenticated and self.sp:
+        client = self.taste_sp or (self.sp if self.has_taste_scope else None)
+        if client:
             try:
-                res = self.sp.current_user_top_tracks(limit=limit, time_range=time_range)
+                res = client.current_user_top_tracks(limit=limit, time_range=time_range)
                 for item in res.get("items", []):
                     name = item.get("name")
                     artists = ", ".join(a.get("name") for a in item.get("artists", []))
