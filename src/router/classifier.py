@@ -35,7 +35,7 @@ class DeterministicClassifier:
     def __init__(self):
         # 1. Robotics & Safety Patterns
         self.speech_stop_pattern = re.compile(
-            r"^(?:stop(?:\s+(?:talking|speaking|saying(?:\s+anything)?|it|noise|voice|reading))?|shut(?:\s+the\s+fuck)?\s+up|be\s+quiet|quiet(?:\s+please)?|silence|mute(?:\s+speech|\s+voice)?|hush|cancel)$",
+            r"^(?:(?:just|please|ok|okay|alright)\s+)?(?:stop(?:\s+(?:talking|speaking|saying(?:\s+anything)?|it|noise|voice|reading|already))?|shut(?:\s+the\s+fuck)?\s+up|be\s+quiet|quiet(?:\s+please)?|silence|mute(?:\s+speech|\s+voice)?|hush|cancel|enough)$",
             re.IGNORECASE
         )
         self.servo_pattern = re.compile(

@@ -173,29 +173,32 @@ def run_voice_loop(
     from src.audio.stt import get_whisper_transcriber
     from src.audio.tts import get_tts_engine
 
-    if threshold is None:
-        try:
-            import yaml
-            cfg_p = Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
-            if cfg_p.is_file():
-                with open(cfg_p, "r", encoding="utf-8") as f:
-                    c = yaml.safe_load(f) or {}
-                    threshold = float(c.get("wakeword", {}).get("threshold", 0.40))
-        except Exception:
-            threshold = 0.40
+    silence_timeout_s = 0.85
+    try:
+        import yaml
+        cfg_p = Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
+        if cfg_p.is_file():
+            with open(cfg_p, "r", encoding="utf-8") as f:
+                c = yaml.safe_load(f) or {}
+                if threshold is None:
+                    threshold = float(c.get("wakeword", {}).get("threshold", 0.35))
+                silence_timeout_s = float(c.get("wakeword", {}).get("silence_timeout_s", 0.85))
+    except Exception:
+        if threshold is None:
+            threshold = 0.35
 
     print("\n" + "=" * 68)
     print("      🎙️  J.A.R.V.I.S. AUTONOMOUS CONTINUOUS VOICE LOOP")
     print("=" * 68)
     print("⚡ Initializing on-device audio stack...")
     print(f"  • Wake-Word Engine : openWakeWord ('Hey Jarvis', ONNX, threshold={threshold:.2f})")
-    print(f"  • VAD Engine       : Silero VAD (ONNX, 1.2s silence timeout, threshold=0.30)")
+    print(f"  • VAD Engine       : Silero VAD (ONNX, {silence_timeout_s:.2f}s silence timeout, threshold=0.30)")
     print(f"  • Speech-To-Text   : faster-whisper (local int8/float16)")
     if speak:
         print(f"  • Text-To-Speech   : Piper Neural Voice (en_US-ryan-medium)")
 
     detector = WakeWordDetector(threshold=threshold, debounce_seconds=1.5)
-    recorder = SpeechRecorder(silence_timeout_s=1.2, max_duration_s=8.0, vad_speech_threshold=0.30)
+    recorder = SpeechRecorder(silence_timeout_s=silence_timeout_s, max_duration_s=8.0, vad_speech_threshold=0.30)
     stt = get_whisper_transcriber()
     tts = get_tts_engine() if speak else None
 
@@ -241,6 +244,8 @@ def run_voice_loop(
     except Exception:
         cleaner = None
 
+    latest_raw_rms = [0.0]
+
     def input_callback(indata, frames, time_info, status):
         # Extract channel 0 (Left / Mic) if multichannel
         if indata.ndim > 1:
@@ -252,6 +257,9 @@ def run_voice_loop(
             ch0_16k = ch0[::decimation]
         else:
             ch0_16k = ch0
+
+        # Capture true pre-AGC RMS so live barge-in isn't blinded by WebRTC AGC compression
+        latest_raw_rms[0] = float(np.sqrt(np.mean(np.square(ch0_16k)))) if len(ch0_16k) > 0 else 0.0
 
         # Clean audio with WebRTC Noise Suppression + Auto Gain Control
         if cleaner is not None:
@@ -469,6 +477,7 @@ def run_voice_loop(
                                         allow_keyboard_interrupt=True,
                                         vad=recorder.vad,
                                         enable_speech_barge_in=True,
+                                        raw_rms_getter=lambda: latest_raw_rms[0],
                                     )
                                     if barge_res.get("barge_in"):
                                         pending_barge_in = True
@@ -615,6 +624,7 @@ def run_voice_loop(
                                     allow_keyboard_interrupt=True,
                                     vad=recorder.vad,
                                     enable_speech_barge_in=True,
+                                    raw_rms_getter=lambda: latest_raw_rms[0],
                                 )
                                 if barge_res.get("barge_in"):
                                     pending_barge_in = True

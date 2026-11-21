@@ -1570,7 +1570,6 @@ class HybridRouter:
 
             # 2. Markdown text syntax fallback (# 2e)
             if not parsed_actions and content:
-                import re
                 import ast
                 fn_matches = re.findall(r"(move_cartesian|set_gripper|step_servo|drive|trace_circle|play_music|set_volume)\s*\((.*?)\)", content)
                 for fn_name, args_str in fn_matches:
@@ -1684,8 +1683,9 @@ class HybridRouter:
                 if not valid_actions:
                     ctx.response_text = content if content else "All systems operational. How can I assist you?"
 
-        except Exception:
-            ctx.response_text = "Processed cloud request successfully."
+        except Exception as cloud_parse_err:
+            print(f"⚠️ Cloud response parse error: {cloud_parse_err}")
+            ctx.response_text = content if ('content' in locals() and content) else "Sorry, I hit a snag processing that."
 
         ctx.actuator_state = self.robot.get_state_summary()
         ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
