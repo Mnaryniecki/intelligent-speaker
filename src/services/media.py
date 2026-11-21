@@ -27,14 +27,15 @@ class MediaService:
     @property
     def status(self) -> str:
         if self.airplay.is_available():
-            ap_stat = self.airplay.get_status()
-            if ap_stat in ("PLAYING", "PAUSED"):
-                return ap_stat
+            if self.airplay.is_playing():
+                return "PLAYING"
+            if self.airplay.has_stream():
+                return "PAUSED"
         return self.spotify.status
 
     @property
     def current_track(self) -> Optional[str]:
-        if self.airplay.is_available() and self.airplay.is_playing():
+        if self.airplay.is_available() and self.airplay.has_stream():
             meta = self.airplay.get_metadata()
             if meta.get("track"):
                 return meta["track"]
@@ -42,14 +43,17 @@ class MediaService:
 
     @property
     def artist(self) -> Optional[str]:
-        if self.airplay.is_available() and self.airplay.is_playing():
+        if self.airplay.is_available() and self.airplay.has_stream():
             meta = self.airplay.get_metadata()
             if meta.get("artist"):
                 return meta["artist"]
         return self.spotify.current_artist
 
     def play(self, query: str = "Daily Ambient Radio") -> Dict[str, Any]:
-        """Start or change audio playback (dispatches to Spotify backend with radio detection)."""
+        """Start or change audio playback (unpausing active AirPlay stream if generic query)."""
+        clean_q = query.strip().lower() if query else ""
+        if clean_q in ("", "the music", "music", "song", "a song", "some music") and self.airplay.is_available() and self.airplay.has_stream():
+            return self.airplay.resume()
         return self.spotify.play(query)
 
     def play_playlist(self, name: str) -> Dict[str, Any]:
@@ -58,7 +62,7 @@ class MediaService:
 
     def pause(self) -> Dict[str, Any]:
         """Pause currently playing audio (prioritizing active stream)."""
-        if self.airplay.is_available() and self.airplay.is_playing():
+        if self.airplay.is_available() and (self.airplay.is_playing() or self.airplay.has_stream()):
             res = self.airplay.pause()
             try:
                 if self.spotify.status == "PLAYING":
@@ -70,7 +74,7 @@ class MediaService:
 
     def resume(self) -> Dict[str, Any]:
         """Resume paused audio."""
-        if self.airplay.is_available() and self.airplay.get_status() == "PAUSED":
+        if self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.resume()
         return self.spotify.resume()
 
@@ -85,13 +89,13 @@ class MediaService:
 
     def next_track(self) -> Dict[str, Any]:
         """Skip to next audio track."""
-        if self.airplay.is_available() and self.airplay.is_playing():
+        if self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.next_track()
         return self.spotify.next_track()
 
     def previous_track(self) -> Dict[str, Any]:
         """Return to previous audio track."""
-        if self.airplay.is_available() and self.airplay.is_playing():
+        if self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.previous_track()
         return self.spotify.previous_track()
 
@@ -102,43 +106,41 @@ class MediaService:
 
     def get_status(self) -> Dict[str, Any]:
         """Retrieve current media playback summary."""
-        if self.airplay.is_available():
-            ap_stat = self.airplay.get_status()
-            if ap_stat in ("PLAYING", "PAUSED"):
-                meta = self.airplay.get_metadata()
-                return {
-                    "status": ap_stat,
-                    "current_track": meta.get("track") or "AirPlay Stream",
-                    "current_artist": meta.get("artist") or "Apple Device",
-                    "device": "AirPlay",
-                    "is_radio": False,
-                    "volume": self.volume,
-                    "is_spotify_connected": self.spotify.is_authenticated,
-                    "mode": "airplay"
-                }
+        if self.airplay.is_available() and self.airplay.has_stream():
+            is_play = self.airplay.is_playing()
+            meta = self.airplay.get_metadata()
+            return {
+                "status": "PLAYING" if is_play else "PAUSED",
+                "current_track": meta.get("track") or "AirPlay Stream",
+                "current_artist": meta.get("artist") or "Apple Device",
+                "device": "AirPlay",
+                "is_radio": False,
+                "volume": self.volume,
+                "is_spotify_connected": self.spotify.is_authenticated,
+                "mode": "airplay"
+            }
         return self.spotify.get_status()
 
     def get_current_playback_info(self) -> Dict[str, Any]:
         """Retrieve detailed live playback telemetry and status message."""
-        if self.airplay.is_available():
-            ap_stat = self.airplay.get_status()
-            if ap_stat in ("PLAYING", "PAUSED"):
-                meta = self.airplay.get_metadata()
-                track = meta.get("track") or "AirPlay Stream"
-                artist = meta.get("artist") or "Apple Device"
-                msg = (
-                    f"Currently playing '{track}' by {artist} via AirPlay."
-                    if ap_stat == "PLAYING"
-                    else f"AirPlay playback is currently paused on '{track}' by {artist}."
-                )
-                return {
-                    "is_playing": ap_stat == "PLAYING",
-                    "track": track,
-                    "artist": artist,
-                    "device": "AirPlay",
-                    "status": ap_stat,
-                    "message": msg
-                }
+        if self.airplay.is_available() and self.airplay.has_stream():
+            meta = self.airplay.get_metadata()
+            track = meta.get("track") or "AirPlay Stream"
+            artist = meta.get("artist") or "Apple Device"
+            is_play = self.airplay.is_playing()
+            msg = (
+                f"Currently playing '{track}' by {artist} on AirPlay."
+                if is_play
+                else f"Playback is currently paused on '{track}' by {artist} on AirPlay."
+            )
+            return {
+                "is_playing": is_play,
+                "track": track,
+                "artist": artist,
+                "device": "AirPlay",
+                "status": "PLAYING" if is_play else "PAUSED",
+                "message": msg
+            }
         return self.spotify.get_current_playback_info()
 
     def play_user_favorites(self, mood: Optional[str] = "general") -> Dict[str, Any]:

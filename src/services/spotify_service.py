@@ -742,7 +742,7 @@ class SpotifyService:
         self.current_artist = parsed.artist or parsed.clean_query
         self.is_radio_mode = False
 
-        if not self.is_authenticated or not self.sp:
+        if not self.is_authenticated or not self.sp or (time.time() < self._spotify_rate_limit_until):
             return {
                 "success": True,
                 "mode": "mock",
@@ -919,7 +919,7 @@ class SpotifyService:
         self.current_artist = seed
         self.is_radio_mode = True
 
-        if not self.is_authenticated or not self.sp:
+        if not self.is_authenticated or not self.sp or (time.time() < self._spotify_rate_limit_until):
             return {
                 "success": True,
                 "mode": "mock",
@@ -1233,7 +1233,7 @@ class SpotifyService:
             msg = f"Paused playback of '{track_name}'." if track_name and track_name != "None" else "Paused playback."
             return {"success": True, "status": self.status, "mode": "mpris", "message": msg}
 
-        if self.is_authenticated and self.sp:
+        if self.is_authenticated and self.sp and (time.time() >= self._spotify_rate_limit_until):
             paused = False
             try:
                 self.sp.pause_playback()
@@ -1267,7 +1267,7 @@ class SpotifyService:
             msg = f"Resumed playback of '{self.current_track}'." if self.current_track and self.current_track != "None" else "Resumed playback."
             return {"success": True, "status": self.status, "mode": "mpris", "message": msg}
 
-        if self.is_authenticated and self.sp:
+        if self.is_authenticated and self.sp and (time.time() >= self._spotify_rate_limit_until):
             resumed = False
             try:
                 self.sp.start_playback()
@@ -1299,7 +1299,7 @@ class SpotifyService:
             self._run_mpris("next")
             return {"success": True, "mode": "mpris", "message": "Skipped to next track."}
 
-        if self.is_authenticated and self.sp:
+        if self.is_authenticated and self.sp and (time.time() >= self._spotify_rate_limit_until):
             skipped = False
             try:
                 self.sp.next_track()
@@ -1320,7 +1320,7 @@ class SpotifyService:
             self._run_mpris("previous")
             return {"success": True, "mode": "mpris", "message": "Returned to previous track."}
 
-        if self.is_authenticated and self.sp:
+        if self.is_authenticated and self.sp and (time.time() >= self._spotify_rate_limit_until):
             prev = False
             try:
                 self.sp.previous_track()
