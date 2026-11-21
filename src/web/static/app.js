@@ -583,12 +583,12 @@ async function startRecording() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
       const httpsUrl = `https://${location.hostname}:8443`;
-      if (confirm(`Mobile browsers require HTTPS for microphone access.\n\nOpen ${httpsUrl}?\n(Accept the self-signed certificate in Safari to enable mic)`)) {
+      if (confirm(`Chrome & Safari block microphone on plain HTTP (http://${location.host}).\n\nSwitch to secure HTTPS (${httpsUrl}) to allow microphone?\n\n(Tip: Or enable http://${location.host} in chrome://flags/#unsafely-treat-insecure-origin-as-secure)`)) {
         location.href = httpsUrl;
         return;
       }
     }
-    alert("Microphone access is restricted by your browser. Please access via HTTPS (https://" + location.hostname + ":8443) or type in the textbox.");
+    alert("Microphone access is restricted by your browser. Please access via HTTPS (https://" + location.hostname + ":8443) or check browser permissions.");
     return;
   }
 
@@ -699,7 +699,11 @@ async function startRecording() {
     systemState = 'idle';
     micBtn.classList.remove('listening');
     systemStateLabel.textContent = 'SYSTEM ONLINE';
-    responseText.textContent = "Microphone access unavailable or denied. Please type your query in the textbox.";
+    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+      responseText.textContent = "Microphone permission blocked in Chrome. Tap the lock/tune icon in the address bar -> Permissions -> allow Microphone, then reload.";
+    } else {
+      responseText.textContent = `Microphone error (${err.message || err.name || 'Unavailable'}). Check browser permissions or type in the textbox.`;
+    }
   }
 }
 
