@@ -439,9 +439,10 @@ class SpotifyService:
                         self.device_id = d["id"]
                         return self.device_id
 
-            # 2. Check raspotify or configured target device
+            # 2. Check raspotify, jarvis, or configured target device
             for d in devices:
-                if self.target_device_name.lower() in d.get("name", "").lower():
+                d_name = d.get("name", "").lower()
+                if self.target_device_name.lower() in d_name or "raspotify" in d_name or "jarvis" in d_name:
                     self.device_id = d.get("id")
                     return self.device_id
 
