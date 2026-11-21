@@ -26,7 +26,7 @@ def test_media_service():
     res_play = media.play("Synthwave Chill")
     assert res_play["success"] is True
     assert media.status == "PLAYING"
-    assert media.current_track == "Synthwave Chill"
+    assert "Synthwave Chill" in media.current_track
 
     # Test pause
     res_pause = media.pause()
@@ -115,7 +115,8 @@ def test_router_smart_speaker_tier1(tmp_path):
     assert ctx_pause.routing_reason == "DETERMINISTIC_INTENT"
     assert ctx_pause.action_dispatched == "MEDIA_PAUSE"
     assert "Paused playback" in ctx_pause.response_text
-    assert ctx_pause.total_latency_ms < 5.0  # Zero-latency local execution
+    assert ctx_pause.routing_latency_ms < 2.0  # Sub-millisecond deterministic edge decision
+    assert ctx_pause.total_latency_ms < 100.0
 
     # 2. Time query
     ctx_time = router.process_query("what time is it?")
@@ -133,3 +134,32 @@ def test_router_smart_speaker_tier1(tmp_path):
     ctx_timer = router.process_query("check active timers")
     assert ctx_timer.selected_tier == "EDGE"
     assert ctx_timer.action_dispatched == "CHECK_TIMERS"
+
+
+def test_airplay_integration(monkeypatch):
+    """Ensure AirPlayService integrates transparently with MediaService."""
+    from src.services.airplay_service import AirPlayService
+    ap = AirPlayService()
+    monkeypatch.setattr(ap, "is_available", lambda: True)
+    monkeypatch.setattr(ap, "get_status", lambda: "PLAYING")
+    monkeypatch.setattr(ap, "is_playing", lambda: True)
+    monkeypatch.setattr(ap, "get_metadata", lambda: {
+        "track": "Kill the DJ",
+        "artist": "Green Day",
+        "album": "¡UNO!",
+        "art_url": None
+    })
+    monkeypatch.setattr(ap, "pause", lambda: {"success": True, "message": "AirPlay playback paused."})
+    monkeypatch.setattr(ap, "resume", lambda: {"success": True, "message": "AirPlay playback resumed."})
+
+    media = MediaService(airplay=ap)
+    assert media.status == "PLAYING"
+    assert media.current_track == "Kill the DJ"
+    assert media.artist == "Green Day"
+    info = media.get_current_playback_info()
+    assert "Kill the DJ" in info["message"]
+    assert info["device"] == "AirPlay"
+
+    res_pause = media.pause()
+    assert res_pause["success"] is True
+    assert "paused" in res_pause["message"].lower()

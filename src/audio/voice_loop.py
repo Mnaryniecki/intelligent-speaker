@@ -279,6 +279,18 @@ def run_voice_loop(
                 else:
                     pending_barge_in = False
 
+                # Acoustic ducking: pause any active music so mic records clean command audio
+                was_music_playing = False
+                if router and hasattr(router, "services") and hasattr(router.services, "media"):
+                    try:
+                        m_stat = router.services.media.get_status()
+                        if m_stat.get("status") in ("PLAYING", "playing"):
+                            was_music_playing = True
+                            print("🎵 Ducking music playback for voice interaction...")
+                            router.services.media.pause()
+                    except Exception as e:
+                        logger.debug(f"Failed to duck music playback: {e}")
+
                 # Immediately clear detector and purge queue
                 detector.reset(cooldown_seconds=0.0)
 
@@ -390,6 +402,12 @@ def run_voice_loop(
                         else:
                             if ctx.action_dispatched == "STOP_SPEECH":
                                 print("🤫 J.A.R.V.I.S. silenced as requested.\n")
+
+                        # If user commanded to stop or pause music, do not auto-resume
+                        if ctx.action_dispatched in ("MEDIA_PAUSE", "MEDIA_STOP", "STOP_SPEECH") or (
+                            hasattr(ctx, "selected_intent") and ctx.selected_intent in ("MEDIA_PAUSE", "MEDIA_STOP")
+                        ):
+                            was_music_playing = False
 
                 if router is not None:
                     router.voice_state = "IDLE"
@@ -536,6 +554,15 @@ def run_voice_loop(
                             pass
                         if router is not None:
                             router.voice_state = "IDLE"
+
+                # Restore music playback if ducked and not silenced by user
+                if was_music_playing and router and hasattr(router, "services") and hasattr(router.services, "media"):
+                    try:
+                        print("🎵 Resuming music playback after interaction...")
+                        router.services.media.resume()
+                    except Exception as e:
+                        logger.debug(f"Failed to resume music: {e}")
+                was_music_playing = False
 
                 # Purge buffer and cooldown to prevent hearing self
                 time.sleep(0.1)

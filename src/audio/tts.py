@@ -477,7 +477,7 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
     """
     Universal speaker playback helper:
     1. Attenuates volume to 25% to prevent MAX98357A amplifier square-wave clipping.
-    2. On Raspberry Pi (I2S voicehat), routes via ALSA plughw:0,0 to guarantee clean stereo playback.
+    2. On Raspberry Pi (I2S voicehat), routes via ALSA default (dmix mixing pipeline) to mix cleanly with media without device contention.
     3. Falls back to sounddevice on desktop.
     Supports instant interruption via stop_speaking().
     """
@@ -516,7 +516,7 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
                     wf.writeframes(stereo.tobytes())
 
                 _current_playback_file = tmp_path
-                cmd = ["aplay", "-D", "plughw:0,0", "-q", tmp_path]
+                cmd = ["aplay", "-D", "default", "-q", tmp_path]
                 proc = subprocess.Popen(cmd)
                 _current_playback_proc = proc
 

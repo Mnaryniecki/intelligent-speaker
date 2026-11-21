@@ -246,6 +246,10 @@ class SpotifyService:
         self.taste_profile: Dict[str, Any] = {}
         self.load_user_taste_profile()
 
+        self._last_playback_query = 0.0
+        self._cached_playback_info: Optional[Dict[str, Any]] = None
+        self._spotify_rate_limit_until = 0.0
+
         self._mpris_available = False
         if self.use_mpris:
             self._mpris_available = self._check_mpris_available()
@@ -300,7 +304,12 @@ class SpotifyService:
                 cached = auth_manager.cache_handler.get_cached_token()
                 token_info = auth_manager.validate_token(cached)
                 if token_info:
-                    self.sp = spotipy.Spotify(auth_manager=auth_manager)
+                    self.sp = spotipy.Spotify(
+                        auth_manager=auth_manager,
+                        retries=0,
+                        status_retries=0,
+                        requests_timeout=2.0
+                    )
                     self.is_authenticated = True
                     self.has_taste_scope = True
                     self._find_target_device()
@@ -317,7 +326,12 @@ class SpotifyService:
                     )
                     base_token = base_auth.validate_token(cached)
                     if base_token:
-                        self.sp = spotipy.Spotify(auth_manager=base_auth)
+                        self.sp = spotipy.Spotify(
+                            auth_manager=base_auth,
+                            retries=0,
+                            status_retries=0,
+                            requests_timeout=2.0
+                        )
                         self.is_authenticated = True
                         self.has_taste_scope = False
                         self._find_target_device()
@@ -352,7 +366,12 @@ class SpotifyService:
                     )
                     cached_taste = taste_auth.cache_handler.get_cached_token()
                     if cached_taste and taste_auth.validate_token(cached_taste):
-                        self.taste_sp = spotipy.Spotify(auth_manager=taste_auth)
+                        self.taste_sp = spotipy.Spotify(
+                            auth_manager=taste_auth,
+                            retries=0,
+                            status_retries=0,
+                            requests_timeout=2.0
+                        )
                         self.has_taste_scope = True
                         logger.info("Successfully loaded active user-top-read and playlist scopes from ipod-sync token.")
             except Exception as e:
@@ -470,11 +489,18 @@ class SpotifyService:
         """Returns all discovered Spotify Connect devices."""
         if not self.is_authenticated or not self.sp:
             return []
+        now = time.time()
+        if now < self._spotify_rate_limit_until:
+            return []
         try:
             res = self.sp.devices()
             return res.get("devices", [])
         except Exception as e:
-            logger.warning(f"Failed to fetch Spotify devices: {e}")
+            err_s = str(e).lower()
+            if "429" in err_s or "rate" in err_s:
+                self._spotify_rate_limit_until = time.time() + 60.0
+                logger.warning("Spotify API rate-limited in get_devices; pausing requests for 60s.")
+            logger.debug(f"Failed to fetch Spotify devices: {e}")
             return []
 
     def transfer_playback(self, device_name_or_id: str) -> Dict[str, Any]:
@@ -1348,10 +1374,14 @@ class SpotifyService:
 
     def get_current_playback_info(self) -> Dict[str, Any]:
         """Query Spotify for live playback status, active device, and song metadata."""
+        now = time.time()
+        if now - self._last_playback_query < 2.5 and self._cached_playback_info is not None:
+            return self._cached_playback_info
+
         if self._is_mpris_available():
             self._sync_mpris_state()
             if self.current_track and self.current_track != "None":
-                return {
+                info = {
                     "is_playing": self.status == "PLAYING",
                     "track": self.current_track,
                     "artist": self.current_artist,
@@ -1359,37 +1389,51 @@ class SpotifyService:
                     "status": self.status,
                     "message": f"Currently playing '{self.current_track}' by {self.current_artist} on PC." if self.status == "PLAYING" else f"Playback is currently paused on '{self.current_track}' by {self.current_artist} on PC."
                 }
+                self._cached_playback_info = info
+                self._last_playback_query = now
+                return info
 
         if self.is_authenticated and self.sp:
-            try:
-                curr = self.sp.currently_playing()
-                pb = self.sp.current_playback() if not curr else None
-                data = curr or pb
-                if data and data.get("item"):
-                    item = data["item"]
-                    self.current_track = item.get("name", "Unknown Track")
-                    self.current_artist = ", ".join(a.get("name", "") for a in item.get("artists", []))
-                    is_playing = data.get("is_playing", False)
-                    self.status = "PLAYING" if is_playing else "PAUSED"
-                    dev_name = (data.get("device") or {}).get("name", "Spotify") if data.get("device") else "Spotify"
-                    msg = (
-                        f"Currently playing '{self.current_track}' by {self.current_artist} on {dev_name}."
-                        if is_playing
-                        else f"Playback is currently paused on '{self.current_track}' by {self.current_artist} on {dev_name}."
-                    )
-                    return {
-                        "is_playing": is_playing,
-                        "track": self.current_track,
-                        "artist": self.current_artist,
-                        "device": dev_name,
-                        "status": self.status,
-                        "message": msg
-                    }
-            except Exception as e:
-                logger.debug(f"Failed to fetch live Spotify playback: {e}")
+            if now < self._spotify_rate_limit_until:
+                if self._cached_playback_info:
+                    return self._cached_playback_info
+            else:
+                try:
+                    curr = self.sp.currently_playing()
+                    pb = self.sp.current_playback() if not curr else None
+                    data = curr or pb
+                    if data and data.get("item"):
+                        item = data["item"]
+                        self.current_track = item.get("name", "Unknown Track")
+                        self.current_artist = ", ".join(a.get("name", "") for a in item.get("artists", []))
+                        is_playing = data.get("is_playing", False)
+                        self.status = "PLAYING" if is_playing else "PAUSED"
+                        dev_name = (data.get("device") or {}).get("name", "Spotify") if data.get("device") else "Spotify"
+                        msg = (
+                            f"Currently playing '{self.current_track}' by {self.current_artist} on {dev_name}."
+                            if is_playing
+                            else f"Playback is currently paused on '{self.current_track}' by {self.current_artist} on {dev_name}."
+                        )
+                        info = {
+                            "is_playing": is_playing,
+                            "track": self.current_track,
+                            "artist": self.current_artist,
+                            "device": dev_name,
+                            "status": self.status,
+                            "message": msg
+                        }
+                        self._cached_playback_info = info
+                        self._last_playback_query = now
+                        return info
+                except Exception as e:
+                    err_s = str(e).lower()
+                    if "429" in err_s or "rate" in err_s:
+                        self._spotify_rate_limit_until = now + 60.0
+                        logger.warning("Spotify API rate-limited; pausing requests for 60s.")
+                    logger.debug(f"Failed to fetch live Spotify playback: {e}")
 
         if self.current_track and self.current_track != "None":
-            return {
+            info = {
                 "is_playing": self.status == "PLAYING",
                 "track": self.current_track,
                 "artist": self.current_artist,
@@ -1397,8 +1441,11 @@ class SpotifyService:
                 "status": self.status,
                 "message": f"Currently playing '{self.current_track}' by {self.current_artist}." if self.status == "PLAYING" else f"Playback is paused on '{self.current_track}' by {self.current_artist}."
             }
+            self._cached_playback_info = info
+            self._last_playback_query = now
+            return info
 
-        return {
+        info = {
             "is_playing": False,
             "track": "None",
             "artist": "None",
@@ -1406,6 +1453,9 @@ class SpotifyService:
             "status": "STOPPED",
             "message": "No music is currently playing."
         }
+        self._cached_playback_info = info
+        self._last_playback_query = now
+        return info
 
     def get_status(self) -> Dict[str, Any]:
         """Retrieve playback telemetry."""
