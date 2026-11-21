@@ -110,7 +110,8 @@ class WhisperTranscriber:
             self._model = WhisperModel(
                 self.model_size,
                 device=self.device,
-                compute_type=self.compute_type
+                compute_type=self.compute_type,
+                cpu_threads=2 if self.device == "cpu" else 0
             )
         return self._model
 

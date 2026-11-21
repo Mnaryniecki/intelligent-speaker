@@ -30,14 +30,16 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1000);
 camera.position.z = 7.5;
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+const isKioskMode = new URLSearchParams(window.location.search).get('kiosk') === '1';
+
+const renderer = new THREE.WebGLRenderer({ antialias: !isKioskMode, alpha: true, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(isKioskMode ? 1 : Math.min(window.devicePixelRatio, 2));
 container.appendChild(renderer.domElement);
 
 // --- A. OUTER POINT CLOUD LAYER (Reacts ONLY to TTS Speech) ---
 const outerRadius = 2.4;
-const outerGeometry = new THREE.IcosahedronGeometry(outerRadius, 14);
+const outerGeometry = new THREE.IcosahedronGeometry(outerRadius, isKioskMode ? 9 : 14);
 const outerVertexCount = outerGeometry.attributes.position.count;
 const outerOriginalPositions = new Float32Array(outerGeometry.attributes.position.array);
 

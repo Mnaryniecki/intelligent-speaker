@@ -99,7 +99,13 @@ def should_open_follow_up_window(ctx, router) -> bool:
     """
     if not ctx or not ctx.response_text:
         return False
+
+    # 0. Explicit semantic conclusion signaled by the LLM ([END_CHAT])
+    if getattr(ctx, "end_conversation", False):
+        return False
+
     resp = ctx.response_text.strip().lower()
+    user_q = (getattr(ctx, "transcription", "") or "").strip().lower()
 
     # 1. Closed discrete actions that should NEVER keep the mic open
     closed_actions = (
@@ -112,19 +118,32 @@ def should_open_follow_up_window(ctx, router) -> bool:
     if getattr(ctx, "action_dispatched", None) in closed_actions:
         return False
 
-    # 2. Spoken completion or termination phrases
-    termination_cues = (
-        "goodbye", "goodnight", "bye", "silenced", "standing by",
-        "volume set", "gripper", "playing", "started playback", "audio output switched"
+    # 2. User explicitly wrapping up / telling Jarvis to idle or chill
+    user_wrap_cues = (
+        "just chill", "chill out", "go to sleep", "back to sleep", "stand down",
+        "stand by", "that's all", "thats all", "that's it", "thats it",
+        "we're good", "were good", "i'm good", "im good", "all good",
+        "never mind", "nevermind", "nothing else", "leave it", "goodbye", "goodnight", "bye"
     )
-    if any(term in resp for term in termination_cues):
+    if any(cue in user_q for cue in user_wrap_cues) and "?" not in resp:
         return False
 
-    # 3. Conversational Tier 2 (LAN) and Tier 3 (CLOUD) replies stay in live chat mode automatically
+    # 3. Spoken completion or wind-down phrases from Jarvis
+    termination_cues = (
+        "goodbye", "goodnight", "bye", "silenced", "standing by",
+        "volume set", "gripper", "playing", "started playback", "audio output switched",
+        "idle quietly", "i'll idle", "until you need", "whenever you need",
+        "call me if", "just call", "let you be", "take it easy", "catch you later",
+        "stand by", "resting quietly", "here if you need"
+    )
+    if any(term in resp for term in termination_cues) and "?" not in resp:
+        return False
+
+    # 4. Conversational Tier 2 (LAN) and Tier 3 (CLOUD) replies stay in live chat mode automatically
     if getattr(ctx, "selected_tier", None) in ("CLOUD", "LAN") and getattr(ctx, "action_dispatched", None) in (None, "", "NONE"):
         return True
 
-    # 4. Explicit questions or requests for clarification/confirmation ALWAYS open follow-up
+    # 5. Explicit questions or requests for clarification/confirmation ALWAYS open follow-up
     if "?" in resp:
         return True
     if any(cue in resp for cue in ("confirm", "ready to proceed", "what else", "anything else", "should i", "would you like", "let me know", "which one", "try again")):

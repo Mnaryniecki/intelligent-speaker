@@ -20,6 +20,7 @@ class QueryContext:
     response_text: str = ""
     action_dispatched: Optional[str] = None
     actuator_state: Optional[str] = None
+    end_conversation: bool = False
     
     # Timing breakdown (in milliseconds)
     stt_latency_ms: float = 0.0

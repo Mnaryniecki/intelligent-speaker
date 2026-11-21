@@ -297,6 +297,26 @@ def test_live_chat_routing_and_self_echo_guard():
     assert _is_self_echo_transcript("see you on the TV too", "Great to see you on the TV too!") is True
     assert _is_self_echo_transcript("actually switch back to the speaker", "Great to see you on the TV too!") is False
 
+    # Conversation conclusion detection ([END_CHAT] tag and natural wind-down cues)
+    from src.audio.voice_loop import should_open_follow_up_window
+    from src.schema import QueryContext
+
+    ctx_chat = QueryContext.create("let's talk about space")
+    ctx_chat.selected_tier = "CLOUD"
+    ctx_chat.response_text = "Space is wildly vast — black holes alone break half of our intuitions."
+    assert should_open_follow_up_window(ctx_chat, router) is True
+
+    ctx_end_tag = QueryContext.create("cool thanks")
+    ctx_end_tag.selected_tier = "CLOUD"
+    ctx_end_tag.response_text = "Anytime."
+    ctx_end_tag.end_conversation = True
+    assert should_open_follow_up_window(ctx_end_tag, router) is False
+
+    ctx_chill = QueryContext.create("Just chill")
+    ctx_chill.selected_tier = "CLOUD"
+    ctx_chill.response_text = "Consider it done. I'll idle quietly until you need me."
+    assert should_open_follow_up_window(ctx_chill, router) is False
+
 
 def test_device_media_and_spotify_403_fallback(tmp_path, monkeypatch):
     """Ensure tablet video commands route to KDE Connect on Tier 1 and Spotify 403 falls back cleanly."""

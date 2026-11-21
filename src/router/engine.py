@@ -1168,7 +1168,8 @@ class HybridRouter:
             "- Speak with genuine intelligence, warmth, humor, and dry British wit (like Tony Stark's J.A.R.V.I.S. in a live voice chat).\n"
             "- Keep spoken replies crisp, natural, and conversational (1 to 3 short sentences) so live voice back-and-forth feels fluid. When explicitly asked to list items (e.g. top tracks, devices, calendar), provide the requested list clearly.\n"
             "- STRICTLY FORBIDDEN phrases: NEVER say 'How can I assist you today?', 'How can I help you further?', 'What's on your mind?', 'I'm just a voice AI', 'Online and ready, sir', 'Systems nominal', or 'Standing by'.\n"
-            "- React directly to what the user actually said — if they mention seeing your 3D orb on the TV, testing features, or just wanting to chat, riff on it naturally and keep the conversation interesting instead of deflecting with generic help prompts.\n\n"
+            "- React directly to what the user actually said — if they mention seeing your 3D orb on the TV, testing features, or just wanting to chat, riff on it naturally and keep the conversation interesting instead of deflecting with generic help prompts.\n"
+            "- CONVERSATION CONCLUSION: If the user signals they are done talking, asks you to just chill/idle/stand down, says thanks/bye, or the chat has naturally concluded, do NOT ask a follow-up question — give a brief natural sign-off and append the silent token [END_CHAT] at the very end (it will be stripped before speaking and returns you to wake-word standby).\n\n"
             f"## Robot Platform Context:\n"
             f"- Platform: {robot_type}\n"
             f"- Telemetry: Battery={telemetry.get('battery_percent', 99)}%, Actuators={current_act_state}\n"
@@ -1751,7 +1752,12 @@ class HybridRouter:
                     if not self._execute_tier3_cloud(normalized_query, ctx):
                         self._execute_tier3_cloud_fallback(normalized_query, ctx)
 
-        # 3. Final metrics calculation and conversational memory record
+        # 3. Strip silent [END_CHAT] control tag if the LLM signaled conversation conclusion
+        if ctx.response_text and re.search(r"\[END_CHAT\]", ctx.response_text, re.IGNORECASE):
+            ctx.end_conversation = True
+            ctx.response_text = re.sub(r"\s*\[END_CHAT\]\s*", " ", ctx.response_text, flags=re.IGNORECASE).strip()
+
+        # 4. Final metrics calculation and conversational memory record
         self.last_query_text = query
         self.last_response_text = ctx.response_text
         self.last_tier = ctx.selected_tier
