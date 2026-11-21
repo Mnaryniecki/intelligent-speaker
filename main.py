@@ -66,7 +66,22 @@ def main():
         import src.web.app as web_app
         web_app.router = router
 
+        # Check for HTTPS SSL certificates for mobile browser microphone access
+        ssl_cert = PROJECT_ROOT / "config" / "ssl" / "cert.pem"
+        ssl_key = PROJECT_ROOT / "config" / "ssl" / "key.pem"
+        https_enabled = ssl_cert.is_file() and ssl_key.is_file()
+
         if not args.voice:
+            if https_enabled:
+                import threading
+                https_thread = threading.Thread(
+                    target=uvicorn.run,
+                    args=(web_app.app,),
+                    kwargs={"host": "0.0.0.0", "port": 8443, "ssl_certfile": str(ssl_cert), "ssl_keyfile": str(ssl_key), "log_level": "warning"},
+                    daemon=True
+                )
+                https_thread.start()
+                print(f"🔒 HTTPS Companion (Device Mic Unlocked) on https://0.0.0.0:8443")
             print(f"🌐 Launching J.A.R.V.I.S. Web Dashboard ({args.robot.upper()}) on http://0.0.0.0:{args.port} (Press Ctrl+C to stop)...")
             uvicorn.run(web_app.app, host="0.0.0.0", port=args.port)
             return
@@ -79,7 +94,19 @@ def main():
                 daemon=True
             )
             web_thread.start()
-            print(f"🌐 J.A.R.V.I.S. Web Dashboard active on http://0.0.0.0:{args.port}\n")
+            print(f"🌐 J.A.R.V.I.S. Web Dashboard active on http://0.0.0.0:{args.port}")
+
+            if https_enabled:
+                https_thread = threading.Thread(
+                    target=uvicorn.run,
+                    args=(web_app.app,),
+                    kwargs={"host": "0.0.0.0", "port": 8443, "ssl_certfile": str(ssl_cert), "ssl_keyfile": str(ssl_key), "log_level": "warning"},
+                    daemon=True
+                )
+                https_thread.start()
+                print(f"🔒 HTTPS Companion (Device Mic Unlocked) on https://0.0.0.0:8443\n")
+            else:
+                print()
 
     # Launch GUI viewer if flag is passed
     if args.gui:

@@ -570,6 +570,18 @@ function getSupportedMimeType() {
 async function startRecording() {
   if (isRecording) return;
 
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+      const httpsUrl = `https://${location.hostname}:8443`;
+      if (confirm(`Mobile browsers require HTTPS to allow microphone access.\n\nOpen ${httpsUrl} to enable your device mic?`)) {
+        location.href = httpsUrl;
+        return;
+      }
+    }
+    alert("Microphone access is restricted by your browser. Please access via HTTPS (https://" + location.hostname + ":8443) or type in the textbox.");
+    return;
+  }
+
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     activeStream = stream;
