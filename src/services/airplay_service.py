@@ -1,7 +1,9 @@
 """
 AirPlay (Shairport-Sync) Service.
-Integrates with shairport-sync via system D-Bus / MPRIS (org.mpris.MediaPlayer2.ShairportSync).
-Provides real-time playback state query, track metadata, and hardware media control (play, pause, next, prev).
+Integrates with shairport-sync via system D-Bus / MPRIS (org.mpris.MediaPlayer2.ShairportSync)
+and native D-Bus (org.gnome.ShairportSync).
+Provides real-time playback state query, track metadata, hardware media control (play, pause, next, prev),
+and instantaneous zero-latency acoustic muting (eliminating the 2.5-3.5s AirPlay protocol buffer lag).
 """
 
 import logging
@@ -18,6 +20,7 @@ class AirPlayService:
 
     def __init__(self):
         self._busctl_bin = shutil.which("busctl")
+        self._last_active_volume: float = -12.0
 
     def is_available(self) -> bool:
         """Returns True if busctl and shairport-sync MPRIS service are accessible."""
@@ -63,6 +66,53 @@ class AirPlayService:
     def is_playing(self) -> bool:
         return self.get_status() == "PLAYING"
 
+    def get_volume_db(self) -> float:
+        """Retrieves current volume in dB from ShairportSync (e.g. 0.0 down to -144.0 dB)."""
+        if not self._busctl_bin:
+            return self._last_active_volume
+        try:
+            res = subprocess.run(
+                [
+                    "busctl", "--system", "get-property",
+                    "org.gnome.ShairportSync",
+                    "/org/gnome/ShairportSync",
+                    "org.gnome.ShairportSync",
+                    "Volume"
+                ],
+                capture_output=True,
+                text=True,
+                timeout=0.3
+            )
+            val_str = res.stdout.strip().replace("d", "").strip()
+            val = float(val_str)
+            if val > -140.0:
+                self._last_active_volume = val
+            return val
+        except Exception:
+            return self._last_active_volume
+
+    def set_volume_db(self, vol_db: float) -> bool:
+        """Directly sets Shairport-Sync software volume in dB (-144.0 dB represents hardware mute)."""
+        if not self._busctl_bin:
+            return False
+        try:
+            subprocess.run(
+                [
+                    "busctl", "--system", "set-property",
+                    "org.gnome.ShairportSync",
+                    "/org/gnome/ShairportSync",
+                    "org.gnome.ShairportSync",
+                    "Volume", "d", "--", str(float(vol_db))
+                ],
+                capture_output=True,
+                text=True,
+                timeout=0.4
+            )
+            return True
+        except Exception as e:
+            logger.debug(f"Failed to set Shairport-Sync volume: {e}")
+            return False
+
     def get_metadata(self) -> Dict[str, Optional[str]]:
         """Extracts current AirPlay track, artist, album, and art URL."""
         if not self._busctl_bin:
@@ -96,10 +146,22 @@ class AirPlayService:
             return {"track": None, "artist": None, "album": None, "art_url": None}
 
     def pause(self) -> Dict[str, Any]:
-        """Pauses AirPlay stream via MPRIS and DACP RemoteCommand."""
+        """
+        Instantly silences AirPlay playback (0ms latency) and dispatches pause to sender.
+        Eliminates the standard 2.5-3.5s AirPlay protocol buffer drain delay.
+        """
         if not self._busctl_bin:
             return {"success": False, "message": "AirPlay service unavailable."}
         try:
+            # 1. Capture current unmuted volume
+            curr_vol = self.get_volume_db()
+            if curr_vol > -140.0:
+                self._last_active_volume = curr_vol
+
+            # 2. INSTANT MUTE: Zero out software volume immediately (-144.0 dB)
+            self.set_volume_db(-144.0)
+
+            # 3. Dispatches pause commands to MPRIS and DACP
             subprocess.run(
                 [
                     "busctl", "--system", "call",
@@ -110,9 +172,8 @@ class AirPlayService:
                 ],
                 capture_output=True,
                 text=True,
-                timeout=0.6
+                timeout=0.4
             )
-            # Complementary DACP pause signal
             subprocess.run(
                 [
                     "busctl", "--system", "call",
@@ -123,17 +184,24 @@ class AirPlayService:
                 ],
                 capture_output=True,
                 text=True,
-                timeout=0.6
+                timeout=0.4
             )
-            return {"success": True, "message": "AirPlay playback paused."}
+            return {"success": True, "message": "AirPlay playback paused instantly."}
         except Exception as e:
             return {"success": False, "message": f"Failed to pause AirPlay: {e}"}
 
     def resume(self) -> Dict[str, Any]:
-        """Resumes AirPlay stream via MPRIS and DACP RemoteCommand."""
+        """
+        Resumes AirPlay stream and restores pre-pause active volume.
+        """
         if not self._busctl_bin:
             return {"success": False, "message": "AirPlay service unavailable."}
         try:
+            # 1. Restore previous volume
+            target_vol = self._last_active_volume if self._last_active_volume > -140.0 else -12.0
+            self.set_volume_db(target_vol)
+
+            # 2. Dispatch resume commands to MPRIS and DACP
             subprocess.run(
                 [
                     "busctl", "--system", "call",
@@ -144,7 +212,7 @@ class AirPlayService:
                 ],
                 capture_output=True,
                 text=True,
-                timeout=0.6
+                timeout=0.4
             )
             subprocess.run(
                 [
@@ -156,17 +224,22 @@ class AirPlayService:
                 ],
                 capture_output=True,
                 text=True,
-                timeout=0.6
+                timeout=0.4
             )
             return {"success": True, "message": "AirPlay playback resumed."}
         except Exception as e:
             return {"success": False, "message": f"Failed to resume AirPlay: {e}"}
 
     def stop(self) -> Dict[str, Any]:
-        """Stops AirPlay stream."""
+        """Stops AirPlay stream and silences output instantly."""
         if not self._busctl_bin:
             return {"success": False, "message": "AirPlay service unavailable."}
         try:
+            curr_vol = self.get_volume_db()
+            if curr_vol > -140.0:
+                self._last_active_volume = curr_vol
+            self.set_volume_db(-144.0)
+
             subprocess.run(
                 [
                     "busctl", "--system", "call",
@@ -177,7 +250,7 @@ class AirPlayService:
                 ],
                 capture_output=True,
                 text=True,
-                timeout=0.6
+                timeout=0.4
             )
             return {"success": True, "message": "AirPlay playback stopped."}
         except Exception as e:
@@ -200,6 +273,18 @@ class AirPlayService:
                 text=True,
                 timeout=0.6
             )
+            subprocess.run(
+                [
+                    "busctl", "--system", "call",
+                    "org.gnome.ShairportSync",
+                    "/org/gnome/ShairportSync",
+                    "org.gnome.ShairportSync",
+                    "RemoteCommand", "s", "nextitem"
+                ],
+                capture_output=True,
+                text=True,
+                timeout=0.6
+            )
             return {"success": True, "message": "Skipped to next AirPlay track."}
         except Exception as e:
             return {"success": False, "message": f"Failed to skip track: {e}"}
@@ -216,6 +301,18 @@ class AirPlayService:
                     "/org/mpris/MediaPlayer2",
                     "org.mpris.MediaPlayer2.Player",
                     "Previous"
+                ],
+                capture_output=True,
+                text=True,
+                timeout=0.6
+            )
+            subprocess.run(
+                [
+                    "busctl", "--system", "call",
+                    "org.gnome.ShairportSync",
+                    "/org/gnome/ShairportSync",
+                    "org.gnome.ShairportSync",
+                    "RemoteCommand", "s", "previtem"
                 ],
                 capture_output=True,
                 text=True,
