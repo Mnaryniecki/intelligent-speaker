@@ -224,17 +224,43 @@ function animate() {
 animate();
 
 // ============================================================================
-// 3. TEXT-TO-SPEECH (TTS) SYNTHESIS CONTROLLER
+// 3. TEXT-TO-SPEECH (TTS) SYNTHESIS CONTROLLER & PREEMPTION MANAGER
 // ============================================================================
 let speechTimeout = null;
+let currentSpeechSeq = 0;
+let currentTtsAudio = null;
+let ttsAbortController = null;
+let queryAbortController = null;
 
-function speakResponse(text) {
+function stopAllSpeech() {
+  currentSpeechSeq++;
+  if (ttsAbortController) {
+    try { ttsAbortController.abort(); } catch (e) {}
+    ttsAbortController = null;
+  }
+  if (currentTtsAudio) {
+    try {
+      currentTtsAudio.pause();
+      currentTtsAudio.src = '';
+    } catch (e) {}
+    currentTtsAudio = null;
+  }
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+  }
+  clearTimeout(speechTimeout);
+  isSpeaking = false;
+}
+
+function speakResponse(text, seq) {
   if (!text) return;
+  if (seq !== undefined && seq !== currentSpeechSeq) {
+    return;
+  }
   if (!('speechSynthesis' in window)) {
     console.warn("SpeechSynthesis is not supported in this browser.");
     isSpeaking = false;
-    systemState = 'idle';
-    systemStateLabel.textContent = 'SYSTEM ONLINE';
+    syncSystemState('idle');
     return;
   }
 
@@ -264,76 +290,72 @@ function speakResponse(text) {
 
   // Do NOT deform orb until words actually sound
   isSpeaking = false;
-  systemState = 'processing';
-  systemStateLabel.textContent = 'INITIALIZING SPEECH...';
+  syncSystemState('processing');
 
   utterance.onboundary = (e) => {
+    if (seq !== undefined && seq !== currentSpeechSeq) {
+      window.speechSynthesis.cancel();
+      return;
+    }
     if (!isSpeaking && e.name === 'word') {
       isSpeaking = true;
-      systemState = 'speaking';
-      systemStateLabel.textContent = 'J.A.R.V.I.S. SPEAKING...';
+      syncSystemState('speaking');
     }
   };
 
   utterance.onstart = () => {
+    if (seq !== undefined && seq !== currentSpeechSeq) {
+      window.speechSynthesis.cancel();
+      return;
+    }
     setTimeout(() => {
-      if (!isSpeaking) {
+      if (!isSpeaking && (seq === undefined || seq === currentSpeechSeq)) {
         isSpeaking = true;
-        systemState = 'speaking';
-        systemStateLabel.textContent = 'J.A.R.V.I.S. SPEAKING...';
+        syncSystemState('speaking');
       }
     }, 160);
   };
 
   utterance.onend = () => {
-    isSpeaking = false;
-    clearTimeout(speechTimeout);
-    systemState = 'idle';
-    systemStateLabel.textContent = 'SYSTEM ONLINE';
+    if (seq === undefined || seq === currentSpeechSeq) {
+      isSpeaking = false;
+      clearTimeout(speechTimeout);
+      syncSystemState('idle');
+    }
   };
 
   utterance.onerror = (e) => {
     console.warn("TTS utterance error:", e);
     isSpeaking = false;
     clearTimeout(speechTimeout);
-    systemState = 'idle';
-    systemStateLabel.textContent = 'SYSTEM ONLINE';
+    syncSystemState('idle');
   };
 
   window.jarvisUtterance = utterance;
 
   const estimatedDurationMs = Math.max(3000, cleanText.length * 110);
   speechTimeout = setTimeout(() => {
-    if (isSpeaking) {
+    if (isSpeaking && (seq === undefined || seq === currentSpeechSeq)) {
       isSpeaking = false;
-      systemState = 'idle';
-      systemStateLabel.textContent = 'SYSTEM ONLINE';
+      syncSystemState('idle');
     }
   }, estimatedDurationMs);
 
   window.speechSynthesis.speak(utterance);
 }
 
-let currentTtsAudio = null;
-
 async function playAssistantVoice(text, audioUrl) {
   if (!text) return;
 
-  // 1. If backend Qwen-TTS audio_url is provided, stream neural audio
-  if (audioUrl) {
-    if (currentTtsAudio) {
-      try { currentTtsAudio.pause(); } catch (e) {}
-      currentTtsAudio = null;
-    }
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
+  // Interrupt and cancel any currently playing or in-flight speech
+  stopAllSpeech();
+  const mySeq = currentSpeechSeq;
 
+  // 1. If backend TTS audio_url is provided, stream neural audio
+  if (audioUrl) {
     try {
-      // Set state to processing while loading/generating audio
-      isSpeaking = false;
-      systemState = 'processing';
-      systemStateLabel.textContent = 'SYNTHESIZING NEURAL VOICE...';
+      syncSystemState('processing');
+      ttsAbortController = new AbortController();
 
       // Append compression strength percentage to audioUrl
       const compSlider = document.getElementById('audio-compression-slider');
@@ -343,9 +365,14 @@ async function playAssistantVoice(text, audioUrl) {
       finalAudioUrl += `${sep}size_pct=${sizePct}&_t=${Date.now()}`;
 
       const fetchStart = performance.now();
-      const resp = await fetch(finalAudioUrl);
+      const resp = await fetch(finalAudioUrl, { signal: ttsAbortController.signal });
       if (!resp.ok) {
         throw new Error(`TTS HTTP error ${resp.status}`);
+      }
+
+      // If a newer request was dispatched while waiting for network, discard immediately!
+      if (mySeq !== currentSpeechSeq) {
+        return;
       }
 
       const clientElapsedMs = Math.round(performance.now() - fetchStart);
@@ -361,6 +388,7 @@ async function playAssistantVoice(text, audioUrl) {
       }
 
       const blob = await resp.blob();
+      if (mySeq !== currentSpeechSeq) return;
 
       // Update Audio Payload size metric in HUD
       const audioSizeEl = document.getElementById('audio-size-metric');
@@ -376,6 +404,19 @@ async function playAssistantVoice(text, audioUrl) {
       }
 
       const blobUrl = URL.createObjectURL(blob);
+      if (mySeq !== currentSpeechSeq) {
+        URL.revokeObjectURL(blobUrl);
+        return;
+      }
+
+      // Ensure any older playing audio is definitively stopped
+      if (currentTtsAudio) {
+        try {
+          currentTtsAudio.pause();
+          currentTtsAudio.src = '';
+        } catch (e) {}
+        currentTtsAudio = null;
+      }
 
       const audio = new Audio();
       audio.crossOrigin = 'anonymous';
@@ -385,23 +426,31 @@ async function playAssistantVoice(text, audioUrl) {
       // Attach audio analyzer for physical amplitude reactivity
       ensureTtsAudioContext(audio);
 
-      // ONLY set isSpeaking = true when sound ACTUALLY begins playing!
       audio.addEventListener('playing', () => {
+        if (mySeq !== currentSpeechSeq) {
+          audio.pause();
+          audio.src = '';
+          return;
+        }
         isSpeaking = true;
-        systemState = 'speaking';
-        systemStateLabel.textContent = `J.A.R.V.I.S. SPEAKING (TTS ${ttsSeconds}s)...`;
+        syncSystemState('speaking');
       });
 
       audio.addEventListener('timeupdate', () => {
+        if (mySeq !== currentSpeechSeq) {
+          audio.pause();
+          audio.src = '';
+          return;
+        }
         if (audio.currentTime > 0.05 && !audio.paused && !isSpeaking) {
           isSpeaking = true;
-          systemState = 'speaking';
+          syncSystemState('speaking');
         }
       });
 
       audio.addEventListener('waiting', () => {
         isSpeaking = false;
-        systemStateLabel.textContent = 'BUFFERING AUDIO...';
+        if (systemStateLabel) systemStateLabel.textContent = 'BUFFERING AUDIO...';
       });
 
       audio.addEventListener('pause', () => {
@@ -409,36 +458,49 @@ async function playAssistantVoice(text, audioUrl) {
       });
 
       audio.addEventListener('ended', () => {
-        isSpeaking = false;
-        systemState = 'idle';
-        systemStateLabel.textContent = 'SYSTEM ONLINE';
-        currentTtsAudio = null;
+        if (mySeq === currentSpeechSeq) {
+          isSpeaking = false;
+          syncSystemState('idle');
+          currentTtsAudio = null;
+        }
+        URL.revokeObjectURL(blobUrl);
       });
 
       audio.addEventListener('error', (e) => {
-        console.warn("Qwen3-TTS audio stream error, falling back to browser synthesis:", e);
+        if (mySeq !== currentSpeechSeq) return;
+        console.warn("TTS audio stream error, falling back to browser synthesis:", e);
         currentTtsAudio = null;
-        speakResponse(text);
+        URL.revokeObjectURL(blobUrl);
+        speakResponse(text, mySeq);
       });
 
-      audio.play().catch((err) => {
+      await audio.play().catch((err) => {
+        if (mySeq !== currentSpeechSeq) return;
         console.warn("Audio play prevented or stream failed, falling back to browser synthesis:", err);
         currentTtsAudio = null;
-        speakResponse(text);
+        URL.revokeObjectURL(blobUrl);
+        speakResponse(text, mySeq);
       });
       return;
     } catch (e) {
+      if (e.name === 'AbortError') {
+        // Deliberately aborted in favor of newer query
+        return;
+      }
+      if (mySeq !== currentSpeechSeq) return;
       console.warn("Audio creation failed, falling back to browser synthesis:", e);
     }
   }
 
   // 2. Fallback to client browser SpeechSynthesis
-  const latTtsEl = document.getElementById('lat-tts');
-  if (latTtsEl) {
-    latTtsEl.textContent = '0.0 ms (Browser Native)';
-    latTtsEl.style.color = '#38bdf8';
+  if (mySeq === currentSpeechSeq) {
+    const latTtsEl = document.getElementById('lat-tts');
+    if (latTtsEl) {
+      latTtsEl.textContent = '0.0 ms (Browser Native)';
+      latTtsEl.style.color = '#38bdf8';
+    }
+    speakResponse(text, mySeq);
   }
-  speakResponse(text);
 }
 
 // Ensure voices are loaded for Chrome/Firefox
@@ -631,9 +693,16 @@ function stopRecording() {
 }
 
 async function sendAudioForTranscription(audioBlob) {
-  systemState = 'processing';
-  systemStateLabel.textContent = 'TRANSCRIBING & REASONING...';
-  responseText.textContent = "Transcribing voice via local faster-whisper...";
+  if (queryAbortController) {
+    try { queryAbortController.abort(); } catch (e) {}
+  }
+  queryAbortController = new AbortController();
+
+  stopAllSpeech();
+
+  syncSystemState('processing');
+  if (systemStateLabel) systemStateLabel.textContent = 'TRANSCRIBING & REASONING...';
+  if (responseText) responseText.textContent = "Transcribing voice via local faster-whisper...";
 
   try {
     const formData = new FormData();
@@ -641,16 +710,17 @@ async function sendAudioForTranscription(audioBlob) {
 
     const res = await fetch('/api/query_audio', {
       method: 'POST',
-      body: formData
+      body: formData,
+      signal: queryAbortController.signal
     });
 
     const data = await res.json();
     handleQueryResult(data);
 
   } catch (err) {
-    systemState = 'idle';
-    systemStateLabel.textContent = 'SYSTEM READY';
-    responseText.textContent = `Voice processing error: ${err.message}`;
+    if (err.name === 'AbortError') return;
+    syncSystemState('idle');
+    if (responseText) responseText.textContent = `Voice processing error: ${err.message}`;
   }
 }
 
@@ -679,24 +749,32 @@ sendBtn.addEventListener('click', () => {
 });
 
 async function executeTextQuery(query) {
-  systemState = 'processing';
-  systemStateLabel.textContent = 'REASONING & ROUTING...';
-  responseText.textContent = `Processing: "${query}"...`;
+  if (queryAbortController) {
+    try { queryAbortController.abort(); } catch (e) {}
+  }
+  queryAbortController = new AbortController();
+
+  stopAllSpeech();
+
+  syncSystemState('processing');
+  if (systemStateLabel) systemStateLabel.textContent = 'REASONING & ROUTING...';
+  if (responseText) responseText.textContent = `Processing: "${query}"...`;
 
   try {
     const res = await fetch('/api/query', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: query })
+      body: JSON.stringify({ query: query }),
+      signal: queryAbortController.signal
     });
 
     const data = await res.json();
     handleQueryResult(data);
 
   } catch (err) {
-    systemState = 'idle';
-    systemStateLabel.textContent = 'SYSTEM READY';
-    responseText.textContent = `Error executing query: ${err.message}`;
+    if (err.name === 'AbortError') return;
+    syncSystemState('idle');
+    if (responseText) responseText.textContent = `Error executing query: ${err.message}`;
   }
 }
 

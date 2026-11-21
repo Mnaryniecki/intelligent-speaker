@@ -54,6 +54,9 @@ async def add_no_cache_headers(request, call_next):
 
 # Shared Router instance
 import os
+import threading
+_query_lock = threading.Lock()
+
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 robot_name = os.getenv("ROBOT_TYPE", "webots")
 try:
@@ -87,7 +90,8 @@ def process_user_query(req: QueryRequest) -> Dict[str, Any]:
     if not text:
         raise HTTPException(status_code=400, detail="Query cannot be empty.")
 
-    ctx = router.process_query(text)
+    with _query_lock:
+        ctx = router.process_query(text)
 
     return {
         "query": text,
@@ -132,7 +136,8 @@ async def process_user_audio(file: UploadFile = File(...)) -> Dict[str, Any]:
             "media": router.services.media.get_status() if router.services else {},
         }
 
-    ctx = router.process_query(text)
+    with _query_lock:
+        ctx = router.process_query(text)
 
     return {
         "query": text,
