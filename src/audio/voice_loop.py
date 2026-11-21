@@ -94,7 +94,7 @@ def run_voice_loop(
     speak: bool = True,
     device: Optional[str] = None,
     rate: int = 16000,
-    threshold: float = 0.50,
+    threshold: Optional[float] = None,
 ):
     """
     Runs the blocking, continuous voice assistant loop.
@@ -110,18 +110,29 @@ def run_voice_loop(
     from src.audio.stt import get_whisper_transcriber
     from src.audio.tts import get_tts_engine
 
+    if threshold is None:
+        try:
+            import yaml
+            cfg_p = Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
+            if cfg_p.is_file():
+                with open(cfg_p, "r", encoding="utf-8") as f:
+                    c = yaml.safe_load(f) or {}
+                    threshold = float(c.get("wakeword", {}).get("threshold", 0.40))
+        except Exception:
+            threshold = 0.40
+
     print("\n" + "=" * 68)
     print("      🎙️  J.A.R.V.I.S. AUTONOMOUS CONTINUOUS VOICE LOOP")
     print("=" * 68)
     print("⚡ Initializing on-device audio stack...")
     print(f"  • Wake-Word Engine : openWakeWord ('Hey Jarvis', ONNX, threshold={threshold:.2f})")
-    print(f"  • VAD Engine       : Silero VAD (ONNX, 1.2s silence timeout)")
+    print(f"  • VAD Engine       : Silero VAD (ONNX, 1.2s silence timeout, threshold=0.30)")
     print(f"  • Speech-To-Text   : faster-whisper (local int8/float16)")
     if speak:
         print(f"  • Text-To-Speech   : Piper Neural Voice (en_US-ryan-medium)")
 
     detector = WakeWordDetector(threshold=threshold, debounce_seconds=1.5)
-    recorder = SpeechRecorder(silence_timeout_s=1.2, max_duration_s=8.0)
+    recorder = SpeechRecorder(silence_timeout_s=1.2, max_duration_s=8.0, vad_speech_threshold=0.30)
     stt = get_whisper_transcriber()
     tts = get_tts_engine() if speak else None
 
@@ -162,8 +173,8 @@ def run_voice_loop(
     # Initialize WebRTC Noise Suppression & Auto Gain Control
     try:
         from webrtc_noise_gain import AudioProcessor
-        cleaner = AudioProcessor(auto_gain=15, noise_suppression=3)
-        print("🛡️ Hardware Audio Processor: WebRTC Noise Suppression (Level 3) + Auto-Gain (+15 dB)")
+        cleaner = AudioProcessor(auto_gain=20, noise_suppression=1)
+        print("🛡️ Hardware Audio Processor: WebRTC Noise Suppression (Level 1) + Auto-Gain (+20 dB)")
     except Exception:
         cleaner = None
 
@@ -190,6 +201,9 @@ def run_voice_loop(
                     clean_b.append(cleaner.Process10ms(sl).audio)
             clean_i16 = np.frombuffer(b"".join(clean_b), dtype=np.int16)
             ch0_16k = clean_i16.astype(np.float32) / 32768.0
+
+        # Enclosure acoustic compensation boost (compensates for lid sound attenuation)
+        ch0_16k = np.clip(ch0_16k * 1.35, -1.0, 1.0)
 
         audio_q.put(ch0_16k.copy())
 
