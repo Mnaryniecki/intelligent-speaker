@@ -154,7 +154,7 @@ def run_voice_loop(
     stt = get_whisper_transcriber()
     tts = get_tts_engine() if speak else None
 
-    audio_q: queue.Queue = queue.Queue()
+    audio_q: queue.Queue = queue.Queue(maxsize=64)
     wake_chime = generate_wake_chime(sample_rate=16000)
     processing_chime = generate_processing_chime(sample_rate=16000)
     followup_start_chime = generate_followup_start_chime(sample_rate=16000)
@@ -223,7 +223,14 @@ def run_voice_loop(
         # Enclosure acoustic compensation boost (compensates for lid sound attenuation)
         ch0_16k = np.clip(ch0_16k * 1.35, -1.0, 1.0)
 
-        audio_q.put(ch0_16k.copy())
+        try:
+            audio_q.put_nowait(ch0_16k.copy())
+        except queue.Full:
+            try:
+                audio_q.get_nowait()
+                audio_q.put_nowait(ch0_16k.copy())
+            except Exception:
+                pass
 
     print("=" * 68)
     print("👂 Listening for 'Hey Jarvis' ... (Press Ctrl+C to stop)\n")
@@ -254,6 +261,7 @@ def run_voice_loop(
             pre_roll_chunks = []
             max_pre_roll = 4  # keep ~320ms before wake word
             pending_barge_in = False
+            last_nearmiss_log = 0.0
 
             while True:
                 if not pending_barge_in:
@@ -271,6 +279,9 @@ def run_voice_loop(
                         score_bar = "█" * bar_len + "░" * (16 - bar_len)
                         sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
                         sys.stdout.flush()
+                    elif not is_detected and score >= 0.15 and (time.time() - last_nearmiss_log) >= 1.5:
+                        last_nearmiss_log = time.time()
+                        print(f"  🔎 Wake-word near-miss (score: {score:.3f}, threshold: {detector.threshold:.2f})")
 
                     if not is_detected:
                         continue

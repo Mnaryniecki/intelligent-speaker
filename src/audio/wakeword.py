@@ -249,6 +249,12 @@ class SpeechRecorder:
         Returns:
             np.ndarray: Recorded audio as float32 in [-1.0, 1.0] ready for Whisper, or None if too short.
         """
+        # Reset Silero VAD LSTM hidden states before each recording to prevent drift
+        try:
+            self.vad.reset_states()
+        except Exception:
+            pass
+
         recorded_chunks: List[np.ndarray] = []
         if pre_roll_chunks:
             recorded_chunks.extend(pre_roll_chunks)
