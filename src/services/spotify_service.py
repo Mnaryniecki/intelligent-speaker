@@ -377,6 +377,11 @@ class SpotifyService:
             except Exception as e:
                 logger.debug(f"Could not initialize taste Spotify client: {e}")
 
+    @property
+    def is_rate_limited(self) -> bool:
+        """Returns True if Spotify Web API is currently in a 429 rate-limit backoff."""
+        return time.time() < self._spotify_rate_limit_until
+
     def _run_mpris(self, *args) -> Optional[subprocess.CompletedProcess]:
         """Dispatches commands directly to local Spotify desktop client via MPRIS playerctl."""
         if not self.use_mpris or not shutil.which("playerctl"):

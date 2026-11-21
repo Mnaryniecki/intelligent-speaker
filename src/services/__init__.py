@@ -24,10 +24,10 @@ class SpeakerServices:
         timer: Optional[TimerService] = None,
         device: Optional[DeviceControlService] = None
     ):
-        self.media = media or MediaService()
+        self.device = device or DeviceControlService()
+        self.media = media or MediaService(device=self.device)
         self.calendar = calendar or CalendarService()
         self.timer = timer or TimerService()
-        self.device = device or DeviceControlService()
 
 
 # Singleton instance for easy shared access

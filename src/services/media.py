@@ -11,16 +11,25 @@ from .airplay_service import AirPlayService
 
 
 class MediaService:
-    """Manages audio playback state and audio controls across Spotify and AirPlay."""
+    """Manages audio playback state and audio controls across Spotify, AirPlay, and PC/KDE Connect."""
 
     def __init__(
         self,
         initial_volume: int = 70,
         spotify: Optional[SpotifyService] = None,
-        airplay: Optional[AirPlayService] = None
+        airplay: Optional[AirPlayService] = None,
+        device: Optional[Any] = None,
     ):
         self.spotify = spotify if spotify is not None else SpotifyService()
         self.airplay = airplay if airplay is not None else AirPlayService()
+        if device is not None:
+            self.device = device
+        else:
+            try:
+                from .device_control import DeviceControlService
+                self.device = DeviceControlService()
+            except Exception:
+                self.device = None
         self.volume = max(0, min(100, initial_volume))
         self.spotify.volume = self.volume
 
@@ -31,6 +40,13 @@ class MediaService:
                 return "PLAYING"
             if self.airplay.has_stream():
                 return "PAUSED"
+        if hasattr(self, "device") and self.device:
+            try:
+                pc_info = self.device.get_pc_media_info()
+                if pc_info.get("track"):
+                    return pc_info.get("status", "STOPPED")
+            except Exception:
+                pass
         return self.spotify.status
 
     @property
@@ -39,6 +55,13 @@ class MediaService:
             meta = self.airplay.get_metadata()
             if meta.get("track"):
                 return meta["track"]
+        if hasattr(self, "device") and self.device:
+            try:
+                pc_info = self.device.get_pc_media_info()
+                if pc_info.get("track"):
+                    return pc_info["track"]
+            except Exception:
+                pass
         return self.spotify.current_track
 
     @property
@@ -47,12 +70,21 @@ class MediaService:
             meta = self.airplay.get_metadata()
             if meta.get("artist"):
                 return meta["artist"]
+        if hasattr(self, "device") and self.device:
+            try:
+                pc_info = self.device.get_pc_media_info()
+                if pc_info.get("artist"):
+                    return pc_info["artist"]
+            except Exception:
+                pass
         return self.spotify.current_artist
 
     def play(self, query: str = "Daily Ambient Radio") -> Dict[str, Any]:
-        """Start or change audio playback (unpausing active AirPlay stream if generic query or matching current song)."""
+        """Start or change audio playback (unpausing active AirPlay stream or falling back to PC/KDE Connect if Spotify API is rate-limited)."""
         clean_q = query.strip().lower() if query else ""
-        if clean_q in ("", "the music", "music", "song", "a song", "some music", "audio", "playback") and self.airplay.is_available() and self.airplay.has_stream():
+        is_generic = clean_q in ("", "the music", "music", "song", "a song", "some music", "audio", "playback", "play")
+
+        if is_generic and self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.resume()
 
         # If query matches the currently loaded AirPlay track, resume AirPlay
@@ -62,9 +94,15 @@ class MediaService:
             if track and (track in clean_q or clean_q in track):
                 return self.airplay.resume()
 
-        # If Spotify is rate limited and AirPlay is connected, resume AirPlay instead of failing
-        if self.airplay.is_available() and self.airplay.has_stream() and self.spotify.is_rate_limited:
-            return self.airplay.resume()
+        # If Spotify is rate-limited (HTTP 429), fall back to AirPlay or PC/KDE Connect playerctl
+        if self.spotify.is_rate_limited:
+            if self.airplay.is_available() and self.airplay.has_stream():
+                return self.airplay.resume()
+            if hasattr(self, "device") and self.device:
+                pc_res = self.device.pc_media_action("play")
+                if pc_res.get("success"):
+                    return pc_res
+            return {"success": False, "message": "Spotify API is on cooldown and no PC media player is available."}
 
         return self.spotify.play(query)
 
@@ -73,7 +111,15 @@ class MediaService:
         return self.spotify.play_playlist(name)
 
     def pause(self) -> Dict[str, Any]:
-        """Pause currently playing audio (prioritizing active stream)."""
+        """Pause currently playing audio across AirPlay, Spotify, PC players, and KDE Connect devices."""
+        # 1. Universal pause across PC workstation players (Spotify, YouTube, browser videos) and KDE Connect
+        if hasattr(self, "device") and self.device:
+            try:
+                self.device.pc_media_action("pause", player="all")
+            except Exception:
+                pass
+
+        # 2. AirPlay
         if self.airplay.is_available() and (self.airplay.is_playing() or self.airplay.has_stream()):
             res = self.airplay.pause()
             try:
@@ -81,40 +127,92 @@ class MediaService:
                     self.spotify.pause()
             except Exception:
                 pass
-            return res
-        return self.spotify.pause()
+            return {"success": True, "message": "Paused playback across speaker, PC, and connected devices."}
+
+        # 3. Spotify Web API
+        try:
+            if self.spotify.status == "PLAYING":
+                self.spotify.pause()
+        except Exception:
+            pass
+
+        return {"success": True, "message": "Paused playback across PC players and connected devices."}
 
     def resume(self) -> Dict[str, Any]:
-        """Resume paused audio."""
+        """Resume paused audio across AirPlay, Spotify, or PC Workstation / KDE Connect."""
+        # 1. AirPlay
         if self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.resume()
+
+        # 2. Spotify Web API / Local Mock (if not rate limited)
+        if not self.spotify.is_rate_limited:
+            try:
+                res = self.spotify.resume()
+                if res.get("success"):
+                    return res
+            except Exception:
+                pass
+
+        # 3. PC Workstation (playerctl) & KDE Connect fallback (bypasses Spotify API 429)
+        if hasattr(self, "device") and self.device:
+            try:
+                pc_res = self.device.pc_media_action("play")
+                if pc_res.get("success"):
+                    return pc_res
+            except Exception:
+                pass
+
         return self.spotify.resume()
 
     def stop(self) -> Dict[str, Any]:
-        """Stop audio playback."""
-        if self.airplay.is_available() and self.airplay.has_stream():
+        """Stop audio playback across AirPlay, Spotify, PC players, and KDE Connect devices."""
+        # 1. Stop PC players and KDE Connect devices
+        if hasattr(self, "device") and self.device:
             try:
-                res = self.airplay.stop()
-                try:
-                    if self.spotify.status == "PLAYING":
-                        self.spotify.stop()
-                except Exception:
-                    pass
-                return res
+                self.device.pc_media_action("stop", player="all")
             except Exception:
                 pass
-        return self.spotify.stop()
+
+        # 2. AirPlay
+        if self.airplay.is_available() and self.airplay.has_stream():
+            try:
+                self.airplay.stop()
+            except Exception:
+                pass
+            try:
+                if self.spotify.status == "PLAYING":
+                    self.spotify.stop()
+            except Exception:
+                pass
+            return {"success": True, "message": "Audio playback stopped across all sources."}
+
+        # 3. Spotify
+        try:
+            if self.spotify.status == "PLAYING":
+                self.spotify.stop()
+        except Exception:
+            pass
+
+        return {"success": True, "message": "Audio playback stopped across all sources."}
 
     def next_track(self) -> Dict[str, Any]:
-        """Skip to next audio track."""
+        """Skip to next audio track across AirPlay, Spotify, or PC/KDE Connect."""
         if self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.next_track()
+        if self.spotify.is_authenticated and not self.spotify.is_rate_limited and self.spotify.status == "PLAYING":
+            return self.spotify.next_track()
+        if hasattr(self, "device") and self.device:
+            return self.device.pc_media_action("next")
         return self.spotify.next_track()
 
     def previous_track(self) -> Dict[str, Any]:
-        """Return to previous audio track."""
+        """Return to previous audio track across AirPlay, Spotify, or PC/KDE Connect."""
         if self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.previous_track()
+        if self.spotify.is_authenticated and not self.spotify.is_rate_limited and self.spotify.status == "PLAYING":
+            return self.spotify.previous_track()
+        if hasattr(self, "device") and self.device:
+            return self.device.pc_media_action("previous")
         return self.spotify.previous_track()
 
     def set_volume(self, level: int) -> Dict[str, Any]:
@@ -137,6 +235,22 @@ class MediaService:
                 "is_spotify_connected": self.spotify.is_authenticated,
                 "mode": "airplay"
             }
+        if hasattr(self, "device") and self.device:
+            try:
+                pc_info = self.device.get_pc_media_info()
+                if pc_info.get("track"):
+                    return {
+                        "status": pc_info.get("status", "STOPPED"),
+                        "current_track": pc_info.get("track"),
+                        "current_artist": pc_info.get("artist"),
+                        "device": f"PC ({pc_info.get('player', 'Media')})",
+                        "is_radio": False,
+                        "volume": self.volume,
+                        "is_spotify_connected": self.spotify.is_authenticated,
+                        "mode": "mpris"
+                    }
+            except Exception:
+                pass
         return self.spotify.get_status()
 
     def get_current_playback_info(self) -> Dict[str, Any]:
@@ -159,6 +273,23 @@ class MediaService:
                 "status": "PLAYING" if is_play else "PAUSED",
                 "message": msg
             }
+
+        if self.spotify.is_authenticated and not self.spotify.is_rate_limited:
+            try:
+                info = self.spotify.get_current_playback_info()
+                if info.get("is_playing"):
+                    return info
+            except Exception:
+                pass
+
+        if hasattr(self, "device") and self.device:
+            try:
+                pc_info = self.device.get_pc_media_info()
+                if pc_info.get("track"):
+                    return pc_info
+            except Exception:
+                pass
+
         return self.spotify.get_current_playback_info()
 
     def play_user_favorites(self, mood: Optional[str] = "general") -> Dict[str, Any]:

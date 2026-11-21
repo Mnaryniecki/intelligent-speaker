@@ -11,6 +11,8 @@ import shutil
 import socket
 import subprocess
 import logging
+import threading
+import time
 from typing import Dict, Any, List, Optional
 
 logger = logging.getLogger("device_control")
@@ -35,6 +37,9 @@ class DeviceControlService:
         # Determine if we are running locally on the PC or remotely on Raspberry Pi
         self.is_pc = self._detect_if_running_on_pc()
 
+        self._cached_devices: List[Dict[str, Any]] = []
+        self._last_device_scan: float = 0.0
+
     def _detect_if_running_on_pc(self) -> bool:
         """Checks if current node is the main PC workstation."""
         hostname = socket.gethostname().lower()
@@ -49,7 +54,7 @@ class DeviceControlService:
             pass
         return "jarvis-pi" not in hostname
 
-    def _execute_cmd(self, cmd_list: List[str], on_pc: bool = True) -> subprocess.CompletedProcess:
+    def _execute_cmd(self, cmd_list: List[str], on_pc: bool = True, timeout: float = 2.0) -> subprocess.CompletedProcess:
         """
         Executes command either locally or via SSH to the PC workstation with D-Bus environment.
         """
@@ -62,29 +67,33 @@ class DeviceControlService:
             ssh_cmd = [
                 "ssh",
                 "-o", "BatchMode=yes",
-                "-o", "ConnectTimeout=3",
+                "-o", "ConnectTimeout=2",
                 f"{self.pc_user}@{self.pc_host}",
                 remote_cmd
             ]
-            return subprocess.run(ssh_cmd, capture_output=True, text=True, timeout=5.0)
+            return subprocess.run(ssh_cmd, capture_output=True, text=True, timeout=timeout)
         else:
             # Running on PC directly
             env = os.environ.copy()
             if "DBUS_SESSION_BUS_ADDRESS" not in env:
                 env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path=/run/user/{self.pc_dbus_uid}/bus"
-            return subprocess.run(cmd_list, env=env, capture_output=True, text=True, timeout=5.0)
+            return subprocess.run(cmd_list, env=env, capture_output=True, text=True, timeout=timeout)
 
     # =========================================================================
     # KDE Connect Device Integrations
     # =========================================================================
 
-    def list_devices(self) -> List[Dict[str, Any]]:
+    def list_devices(self, force_refresh: bool = False) -> List[Dict[str, Any]]:
         """
-        Returns list of all paired and available devices discovered by KDE Connect.
+        Returns list of all paired and available devices discovered by KDE Connect (cached 30s).
         """
+        now = time.time()
+        if not force_refresh and (now - self._last_device_scan < 30.0) and self._cached_devices:
+            return self._cached_devices
+
         devices = []
         try:
-            res = self._execute_cmd(["kdeconnect-cli", "-l"])
+            res = self._execute_cmd(["kdeconnect-cli", "-l"], timeout=1.5)
             if res.returncode == 0:
                 for line in res.stdout.strip().splitlines():
                     line = line.strip()
@@ -101,9 +110,11 @@ class DeviceControlService:
                             "status": status.strip("() "),
                             "reachable": is_reachable
                         })
+                self._cached_devices = devices
+                self._last_device_scan = now
         except Exception as e:
-            logger.warning(f"Failed to list KDE Connect devices: {e}")
-        return devices
+            logger.debug(f"Failed to list KDE Connect devices: {e}")
+        return devices if devices else self._cached_devices
 
     def ring_device(self, target: str = "phone") -> Dict[str, Any]:
         """
@@ -196,26 +207,137 @@ class DeviceControlService:
         return {"success": False, "message": "Unable to lock PC session."}
 
     # =========================================================================
-    # PC Workstation Media Controls (playerctl)
+    # PC Workstation Media Controls (playerctl & KDE Connect mprisremote)
     # =========================================================================
 
-    def pc_media_action(self, action: str, player: str = "spotify") -> Dict[str, Any]:
+    def kdeconnect_media_action(self, action: str, device_id: Optional[str] = None) -> Dict[str, Any]:
         """
-        Dispatches media commands directly to PC workstation players (spotify, firefox, etc.).
+        Dispatches media playback action to paired KDE Connect devices (phones/tablets).
+        Action: Play, Pause, PlayPause, Stop, Next, Previous
+        """
+        action_map = {
+            "play": "Play",
+            "pause": "Pause",
+            "play-pause": "PlayPause",
+            "playpause": "PlayPause",
+            "stop": "Stop",
+            "next": "Next",
+            "previous": "Previous",
+            "prev": "Previous",
+        }
+        act_dbus = action_map.get(action.lower(), "PlayPause")
+
+        devices = self.list_devices()
+        target_devices = [d for d in devices if d.get("reachable")] if not device_id else [d for d in devices if d.get("id") == device_id]
+
+        dispatched = []
+        for dev in target_devices:
+            dev_id = dev["id"]
+            dbus_path = f"/modules/kdeconnect/devices/{dev_id}/mprisremote"
+            dbus_cmd = [
+                "busctl", "--user", "call",
+                "org.kde.kdeconnect",
+                dbus_path,
+                "org.kde.kdeconnect.device.mprisremote",
+                "sendAction", "s", act_dbus
+            ]
+            try:
+                res = self._execute_cmd(dbus_cmd)
+                if res.returncode == 0:
+                    dispatched.append(dev.get("name", dev_id))
+            except Exception as e:
+                logger.debug(f"Failed to send KDE Connect media action to {dev_id}: {e}")
+
+        if dispatched:
+            return {"success": True, "action": act_dbus, "devices": dispatched, "message": f"{act_dbus} sent to {', '.join(dispatched)} via KDE Connect."}
+        return {"success": False, "message": "No reachable KDE Connect devices with media controls."}
+
+    def get_pc_media_info(self) -> Dict[str, Any]:
+        """
+        Retrieves live telemetry of players running on the PC workstation (Spotify, browsers, VLC).
+        """
+        try:
+            res = self._execute_cmd([
+                "playerctl", "metadata", "--format", "{{ playerName }}|||{{ artist }}|||{{ title }}|||{{ status }}"
+            ])
+            if res.returncode == 0 and res.stdout.strip():
+                parts = res.stdout.strip().split("|||")
+                if len(parts) >= 4:
+                    player, artist, title, status = parts[0], parts[1], parts[2], parts[3]
+                    is_playing = status.lower() == "playing"
+                    return {
+                        "is_playing": is_playing,
+                        "player": player,
+                        "artist": artist if artist else "Unknown Artist",
+                        "track": title if title else "Unknown Track",
+                        "status": "PLAYING" if is_playing else "PAUSED",
+                        "message": f"Currently playing '{title}' by {artist} on PC ({player})." if is_playing else f"Playback is paused on '{title}' by {artist} on PC ({player})."
+                    }
+        except Exception as e:
+            logger.debug(f"Failed to query PC media info: {e}")
+
+        return {"is_playing": False, "status": "STOPPED", "track": None, "artist": None, "player": None}
+
+    def pc_media_action(self, action: str, player: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Dispatches media commands across PC workstation players (Spotify, browser videos, VLC)
+        and paired KDE Connect devices.
         Actions: play, pause, play-pause, next, previous, stop
         """
         act = action.lower()
         if act not in ("play", "pause", "play-pause", "next", "previous", "stop"):
             act = "play-pause"
 
+        # 1. Asynchronously dispatch to paired KDE Connect devices (phone/tablet)
         try:
-            res = self._execute_cmd(["playerctl", "-p", player, act])
+            threading.Thread(target=self.kdeconnect_media_action, args=(act,), daemon=True).start()
+        except Exception:
+            pass
+
+        # 2. Universal pause/stop across ALL PC players (stops videos, Spotify, YouTube, etc.)
+        if act in ("pause", "stop") and (player is None or player == "all"):
+            try:
+                res = self._execute_cmd(["playerctl", "-a", act], timeout=0.4)
+                if res.returncode == 0:
+                    return {
+                        "success": True,
+                        "action": act,
+                        "player": "all",
+                        "message": "Paused media across all PC players and connected devices." if act == "pause" else "Stopped media across all PC players and connected devices."
+                    }
+            except Exception as e:
+                logger.warning(f"Failed to execute universal PC playerctl {act}: {e}")
+
+        # 3. Targeted or active player control
+        try:
+            if player:
+                cmd = ["playerctl", "-p", player, "play-pause" if act == "play" else act]
+            else:
+                # Prioritize Spotify on PC if present, otherwise active player
+                cmd = ["playerctl", "-p", "spotify", "play-pause" if act == "play" else act]
+                res = self._execute_cmd(cmd, timeout=0.4)
+                if res.returncode == 0:
+                    info = self.get_pc_media_info()
+                    track = info.get("track")
+                    artist = info.get("artist")
+                    msg = f"{act.capitalize()} dispatched to PC Spotify: '{track}' by {artist}." if track else f"{act.capitalize()} dispatched to PC Spotify."
+                    return {"success": True, "action": act, "player": "spotify", "track": track, "artist": artist, "message": msg}
+
+                # Fallback to general playerctl
+                cmd = ["playerctl", "play-pause" if act == "play" else act]
+
+            res = self._execute_cmd(cmd, timeout=0.4)
             if res.returncode == 0:
-                return {"success": True, "action": act, "player": player, "message": f"{act.capitalize()} dispatched to PC {player}."}
+                info = self.get_pc_media_info()
+                track = info.get("track")
+                artist = info.get("artist")
+                p_name = info.get("player") or player or "PC"
+                msg = f"{act.capitalize()} dispatched to {p_name}: '{track}' by {artist}." if track else f"{act.capitalize()} dispatched to {p_name}."
+                return {"success": True, "action": act, "player": p_name, "track": track, "artist": artist, "message": msg}
         except Exception as e:
             logger.warning(f"PC media action failed: {e}")
 
-        return {"success": False, "message": f"Could not control PC {player}."}
+        return {"success": False, "message": f"Could not control media on PC or connected devices."}
 
     def pc_set_volume(self, level: int) -> Dict[str, Any]:
         """
