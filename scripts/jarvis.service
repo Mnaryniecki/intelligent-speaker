@@ -7,7 +7,7 @@ Type=simple
 WorkingDirectory=/home/melgvor/engineering_project
 ExecStartPre=-/usr/bin/pkill -9 aplay
 ExecStart=/home/melgvor/engineering_project/.venv/bin/python3 main.py --voice --web --robot webots --tier auto
-ExecStartPost=-/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=3 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 melgvor@192.168.50.210 "/home/melgvor/.local/bin/start-jarvis"
+ExecStartPost=-/home/melgvor/engineering_project/scripts/pi_wake_host.sh
 Restart=always
 RestartSec=3
 KillSignal=SIGTERM
