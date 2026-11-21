@@ -418,6 +418,74 @@ class DeviceControlService:
 
         return {"is_playing": False, "status": "STOPPED", "track": None, "artist": None, "player": None}
 
+    def list_media_players(self) -> List[Dict[str, Any]]:
+        """
+        Lists all active media players across PC workstation (playerctl MPRIS)
+        and reachable KDE Connect devices (mprisremote playerList).
+        """
+        players: List[Dict[str, Any]] = []
+        cmd_timeout = 0.6 if self.is_pc else 2.5
+
+        # 1. PC workstation MPRIS players (Firefox, Chrome, Spotify, VLC, etc.)
+        try:
+            res = self._execute_cmd(
+                ["playerctl", "-a", "metadata", "--format", "{{ playerName }}|||{{ status }}|||{{ title }}|||{{ artist }}"],
+                timeout=cmd_timeout,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                for line in res.stdout.strip().splitlines():
+                    parts = line.split("|||")
+                    if len(parts) < 3:
+                        continue
+                    p_name = parts[0].strip()
+                    p_status = parts[1].strip() or "Unknown"
+                    p_title = parts[2].strip()
+                    p_artist = parts[3].strip() if len(parts) > 3 else ""
+                    if p_name.lower().startswith("kdeconnect"):
+                        # Reported with device name & full app list in step 2 below
+                        continue
+                    players.append({
+                        "source": "PC",
+                        "player": p_name,
+                        "status": p_status,
+                        "title": p_title,
+                        "artist": p_artist,
+                    })
+        except Exception as e:
+            logger.debug(f"Failed to list PC playerctl players: {e}")
+
+        # 2. Reachable KDE Connect mobile/tablet devices (e.g. Galaxy Tab S9: YouTube ReVanced, Spotify)
+        try:
+            for dev in self.list_devices():
+                if not dev.get("reachable"):
+                    continue
+                dev_id = dev["id"]
+                dev_name = dev.get("name", dev_id)
+                dbus_path = f"/modules/kdeconnect/devices/{dev_id}/mprisremote"
+                iface = "org.kde.kdeconnect.device.mprisremote"
+                self._execute_cmd(
+                    ["busctl", "--user", "call", "org.kde.kdeconnect", dbus_path, iface, "requestPlayerList"],
+                    timeout=1.0,
+                )
+                p_res = self._execute_cmd(
+                    ["busctl", "--user", "get-property", "org.kde.kdeconnect", dbus_path, iface, "playerList"],
+                    timeout=1.0,
+                )
+                if p_res.returncode == 0 and p_res.stdout.strip():
+                    app_names = re.findall(r'"([^"]+)"', p_res.stdout)
+                    for app in app_names:
+                        players.append({
+                            "source": dev_name,
+                            "player": app,
+                            "status": "Available",
+                            "title": "",
+                            "artist": "",
+                        })
+        except Exception as e:
+            logger.debug(f"Failed to list KDE Connect media players: {e}")
+
+        return players
+
     def pc_media_action(self, action: str, player: Optional[str] = None) -> Dict[str, Any]:
         """
         Dispatches media commands across PC workstation players (Firefox/browser videos, KDE Connect, Spotify, VLC)

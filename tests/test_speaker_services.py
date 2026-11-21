@@ -296,3 +296,16 @@ def test_device_media_and_spotify_403_fallback(tmp_path, monkeypatch):
     assert res_play["success"] is True
     assert "PC Spotify" in res_play["message"]
     assert pc_calls[-1] == ("play", None)
+
+    # 4. List available media players on Tier 1 Edge
+    monkeypatch.setattr(dev, "list_media_players", lambda: [
+        {"source": "PC", "player": "firefox", "status": "Paused", "title": "YouTube Video", "artist": ""},
+        {"source": "Galaxy Tab S9", "player": "YouTube ReVanced", "status": "Available", "title": "", "artist": ""},
+        {"source": "Galaxy Tab S9", "player": "Spotify", "status": "Available", "title": "", "artist": ""},
+    ])
+    ctx_list = router.process_query("What media players do you have access to?")
+    assert ctx_list.selected_tier == "EDGE"
+    assert ctx_list.action_dispatched == "LIST_MEDIA_PLAYERS"
+    assert "firefox" in ctx_list.response_text
+    assert "YouTube ReVanced" in ctx_list.response_text
+    assert "Galaxy Tab S9" in ctx_list.response_text

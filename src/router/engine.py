@@ -427,6 +427,14 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "list_media_players",
+                    "description": "List all accessible media players across AirPlay, PC workstation (Firefox, Spotify, VLC), and paired KDE Connect devices (tablet/phone)",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "set_lan_reasoning",
                     "description": "Enable or disable Tier 2 LAN reasoning (Ollama on PC GPU) or stop/start the workstation host server",
                     "parameters": {
@@ -657,6 +665,9 @@ class HybridRouter:
                 else:
                     res = self.services.device.kdeconnect_media_action(act, target=target, media_hint=hint or None)
                 return res.get("message", f"Sent {act} to {target}.")
+            elif name in ("list_media_players", "get_media_players"):
+                res = self.services.media.list_available_players()
+                return res.get("message", "No active media players found.")
             elif name in ("set_lan_reasoning", "toggle_lan_reasoning", "stop_lan_reasoning"):
                 enabled = _clean_bool_arg(args.get("enabled", False), default=False)
                 stop_all = _clean_bool_arg(args.get("stop_all", False), default=False)
@@ -889,6 +900,11 @@ class HybridRouter:
             ctx.response_text = res.get("message", "Workstation locked.")
             ctx.execution_success = res.get("success", False)
 
+        elif match.intent == "LIST_MEDIA_PLAYERS":
+            res = self.services.media.list_available_players()
+            ctx.response_text = res.get("message", "No active media players found.")
+            ctx.execution_success = True
+
         elif match.intent == "LIST_DEVICES":
             msg_parts = []
             if self.services and self.services.media and self.services.media.spotify:
@@ -1059,8 +1075,8 @@ class HybridRouter:
         if fn_name in ("transfer_playback", "switch_device"):
             return any(cue in p_lower for cue in ("transfer", "switch", "move", "play on", "cast", "device", "pc", "cachyos", "tablet", "phone"))
 
-        if fn_name in ("control_device_media", "device_media"):
-            return any(cue in p_lower for cue in ("video", "youtube", "tablet", "tab", "phone", "pc", "continue", "resume", "pause", "stop", "skip", "play", "unpause", "watch"))
+        if fn_name in ("control_device_media", "device_media", "list_media_players", "get_media_players"):
+            return any(cue in p_lower for cue in ("video", "youtube", "tablet", "tab", "phone", "pc", "continue", "resume", "pause", "stop", "skip", "play", "unpause", "watch", "player", "players", "media", "access", "list"))
 
         if fn_name in ("set_lan_reasoning", "toggle_lan_reasoning", "stop_lan_reasoning"):
             return any(cue in p_lower for cue in ("lan", "ollama", "host", "server", "reasoning", "gpu", "vram", "local", "offline"))
@@ -1208,7 +1224,7 @@ class HybridRouter:
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
-                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "set_lan_reasoning", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)

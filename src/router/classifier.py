@@ -173,6 +173,10 @@ class DeterministicClassifier:
             r"^(?:(?:list|check|show|what\s+are(?:\s+the)?)\s+(?:all\s+)?(?:connected\s+|available\s+|paired\s+)?(?:spotify\s+)?devices(?:\s+(?:i\s+have|available))?(?:\s+right\s+now)?|what\s+devices\s+are\s+(?:connected|available|paired))$",
             re.IGNORECASE
         )
+        self.list_media_players_pattern = re.compile(
+            r"^(?:(?:list|check|show|tell\s+me|what\s+are(?:\s+the)?|which)\s+(?:all\s+)?(?:the\s+)?(?:possible\s+|available\s+|active\s+|connected\s+|open\s+)?(?:media\s+|video\s+|music\s+)?players(?:\s+(?:do\s+)?(?:you|i)\s+(?:have\s+access\s+to|can\s+control|have))?(?:\s+right\s+now)?|(?:what|which)\s+(?:possible\s+|available\s+)?(?:media\s+|video\s+|music\s+)?players\s+(?:do\s+you\s+have(?:\s+access\s+to)?|can\s+you\s+(?:control|access|use)|are\s+(?:available|active|open|connected|running)))$",
+            re.IGNORECASE
+        )
         self.transfer_playback_pattern = re.compile(
             r"^(?:(?:transfer|switch|move|route)\s+(?:the\s+)?(?:music|playback|audio|song)\s+to\s+(?:the\s+|my\s+)?(.+)|(?:play|cast)\s+(?:this|music|playback)?\s*on\s+(?:the\s+|my\s+)?(.+))$",
             re.IGNORECASE
@@ -607,6 +611,14 @@ class DeterministicClassifier:
         if self.lock_pc_pattern.match(clean_text):
             return IntentMatch(
                 intent="LOCK_PC",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+
+        if any(self.list_media_players_pattern.match(c) for c in candidates):
+            return IntentMatch(
+                intent="LIST_MEDIA_PLAYERS",
                 tier="EDGE",
                 confidence=1.0,
                 params={}

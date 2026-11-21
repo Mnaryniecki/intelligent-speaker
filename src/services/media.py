@@ -400,3 +400,51 @@ class MediaService:
     def get_top_tracks(self, limit: int = 10, time_range: str = "short_term") -> Dict[str, Any]:
         """Retrieve user top tracks."""
         return self.spotify.get_top_tracks(limit=limit, time_range=time_range)
+
+    def list_available_players(self) -> Dict[str, Any]:
+        """Lists all accessible media players across AirPlay, PC workstation (MPRIS), and KDE Connect devices."""
+        entries: list = []
+        spoken_parts: list = []
+
+        # 1. AirPlay receiver on speaker
+        if self.airplay.is_available() and self.airplay.has_stream():
+            meta = self.airplay.get_metadata()
+            ap_status = "Playing" if self.airplay.is_playing() else "Paused"
+            track = meta.get("track") or "AirPlay Stream"
+            entries.append({"source": "Speaker", "player": "AirPlay", "status": ap_status, "title": track})
+            spoken_parts.append(f"AirPlay on speaker ({track}, {ap_status})")
+
+        # 2. PC workstation & KDE Connect devices
+        if hasattr(self, "device") and self.device:
+            try:
+                dev_players = self.device.list_media_players()
+                entries.extend(dev_players)
+                # Group KDE Connect apps per device for cleaner speech
+                pc_items = [p for p in dev_players if p.get("source") == "PC"]
+                kde_grouped: Dict[str, list] = {}
+                for p in dev_players:
+                    if p.get("source") != "PC":
+                        kde_grouped.setdefault(p["source"], []).append(p["player"])
+
+                for p in pc_items:
+                    title = p.get("title") or ""
+                    status = p.get("status") or ""
+                    if title:
+                        spoken_parts.append(f"{p['player']} on PC ({title}, {status})")
+                    else:
+                        spoken_parts.append(f"{p['player']} on PC ({status})")
+
+                for dev_name, apps in kde_grouped.items():
+                    spoken_parts.append(f"{', '.join(apps)} on {dev_name}")
+            except Exception:
+                pass
+
+        if spoken_parts:
+            msg = "Available media players: " + "; ".join(spoken_parts) + "."
+            return {"success": True, "players": entries, "message": msg}
+
+        return {
+            "success": True,
+            "players": [],
+            "message": "No active media players are currently detected on the speaker, PC, or KDE Connect."
+        }
