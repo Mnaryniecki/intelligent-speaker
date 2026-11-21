@@ -203,6 +203,27 @@ class DeterministicClassifier:
             r"\b(?:lan\s+reasoning|host\s+server|ollama)\s+on\b",
             re.IGNORECASE
         )
+        self.audio_output_tv_pattern = re.compile(
+            r"(?:switch|change|set|route|send|move|redirect|output|play|put)\s+"
+            r"(?:(?:the|your|my)\s+)?(?:audio|sound|voice|output|speech|speaker)(?:\s+output)?\s+"
+            r"(?:back\s+)?(?:to|through|on|over|via)\s+(?:the\s+|my\s+)?(?:tv|television|hdmi|tv\s+speakers?|hdmi\s+audio)\b|"
+            r"\b(?:use|switch\s+to|output\s+to)\s+(?:the\s+|my\s+)?(?:tv|television|hdmi)(?:\s+(?:speakers?|audio|sound|output))?\b|"
+            r"\b(?:talk|speak)\s+(?:through|on|via)\s+(?:the\s+|my\s+)?(?:tv|television|hdmi)\b",
+            re.IGNORECASE
+        )
+        self.audio_output_speaker_pattern = re.compile(
+            r"(?:switch|change|set|route|send|move|redirect|output|play|put)\s+"
+            r"(?:(?:the|your|my)\s+)?(?:audio|sound|voice|output|speech)(?:\s+output)?\s+"
+            r"(?:back\s+)?(?:to|through|on|over|via)\s+(?:the\s+|your\s+|my\s+)?(?:built[- ]?in\s+|internal\s+|own\s+|jarvis(?:'s)?\s+|local\s+)?(?:speaker|jarvis)\b|"
+            r"\b(?:use|switch\s+(?:back\s+)?to|output\s+to)\s+(?:the\s+|your\s+|my\s+)?(?:built[- ]?in\s+|internal\s+|own\s+|jarvis(?:'s)?\s+)?speaker\b|"
+            r"\b(?:talk|speak)\s+(?:through|on|via)\s+(?:the\s+|your\s+)?(?:built[- ]?in\s+|internal\s+|own\s+)?speaker\b",
+            re.IGNORECASE
+        )
+        self.audio_output_query_pattern = re.compile(
+            r"^(?:what|which)\s+(?:audio\s+output|speaker|output)\s+(?:are\s+you\s+using|is\s+active|is\s+selected)|"
+            r"^where\s+is\s+(?:the\s+|your\s+)?(?:audio|sound|voice)\s+(?:playing|going|routed)$",
+            re.IGNORECASE
+        )
 
     def classify(self, text: str) -> Optional[IntentMatch]:
         clean_text = text.strip()
@@ -254,6 +275,30 @@ class DeterministicClassifier:
                     tier="EDGE",
                     confidence=1.0,
                     params={"enabled": True, "stop_all": False}
+                )
+
+        # 0c. Hardware Audio Output Switching (Built-in I2S Speaker <-> HDMI TV)
+        for c in candidates:
+            if self.audio_output_tv_pattern.search(c):
+                return IntentMatch(
+                    intent="SET_AUDIO_OUTPUT",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"target": "tv"}
+                )
+            if self.audio_output_speaker_pattern.search(c):
+                return IntentMatch(
+                    intent="SET_AUDIO_OUTPUT",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"target": "speaker"}
+                )
+            if self.audio_output_query_pattern.search(c):
+                return IntentMatch(
+                    intent="GET_AUDIO_OUTPUT",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={}
                 )
 
         # 1. Media Stop / Pause / Resume / Skip / Current Track

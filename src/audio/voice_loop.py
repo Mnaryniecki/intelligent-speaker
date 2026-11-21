@@ -83,7 +83,7 @@ def should_open_follow_up_window(ctx, router) -> bool:
     # 1. Closed discrete actions that should NEVER keep the mic open
     closed_actions = (
         "STOP_SPEECH", "MEDIA_STOP", "EMERGENCY_STOP", "LOCK_PC", "MEDIA_PAUSE",
-        "SET_VOLUME", "SET_SERVO_ANGLE", "MOVE_CARTESIAN", "SET_GRIPPER",
+        "SET_VOLUME", "SET_AUDIO_OUTPUT", "SET_SERVO_ANGLE", "MOVE_CARTESIAN", "SET_GRIPPER",
         "SYSTEM_PING", "RING_DEVICE", "PLAY_PLAYLIST", "play_playlist",
         "MEDIA_PLAY", "play_music", "play_user_favorites"
     )

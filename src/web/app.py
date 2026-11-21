@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from ..router.engine import HybridRouter
 from ..robot import load_robot
 from ..audio.stt import get_whisper_transcriber
-from ..audio.tts import get_qwen_tts, get_tts_engine
+from ..audio.tts import get_qwen_tts, get_tts_engine, get_audio_output, set_audio_output
 
 app = FastAPI(
     title="Autonomous Intelligent Speaker - Web Companion",
@@ -77,6 +77,10 @@ class VolumeRequest(BaseModel):
 class LanReasoningRequest(BaseModel):
     enabled: bool
     stop_all: bool = False
+
+
+class AudioOutputRequest(BaseModel):
+    target: str
 
 
 @app.get("/")
@@ -226,6 +230,7 @@ def get_system_state() -> Dict[str, Any]:
         "media": router.services.media.get_status() if router.services else {},
         "voice_state": getattr(router, "voice_state", "IDLE"),
         "lan_enabled": getattr(router, "lan_enabled", True),
+        "audio_output": get_audio_output(),
         "last_query": getattr(router, "last_query_text", ""),
         "last_response": getattr(router, "last_response_text", ""),
         "last_tier": getattr(router, "last_tier", "EDGE"),
@@ -255,6 +260,12 @@ def set_media_volume(req: VolumeRequest) -> Dict[str, Any]:
 def set_lan_reasoning_endpoint(req: LanReasoningRequest) -> Dict[str, Any]:
     """Enables or disables Tier 2 LAN reasoning (Ollama) and optionally stops the workstation host server."""
     return router.set_lan_reasoning(enabled=req.enabled, stop_all=req.stop_all)
+
+
+@app.post("/api/audio/output")
+def set_audio_output_endpoint(req: AudioOutputRequest) -> Dict[str, Any]:
+    """Switches hardware audio output between 'speaker' (I2S MAX98357A) and 'tv' (HDMI)."""
+    return set_audio_output(req.target)
 
 
 # Mount static assets (CSS, JS, fonts)

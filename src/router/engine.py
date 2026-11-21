@@ -450,6 +450,20 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "set_audio_output",
+                    "description": "Switch Jarvis audio output between the built-in speaker ('speaker') and the HDMI-connected TV ('tv')",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "target": {"type": "string", "enum": ["tv", "speaker"], "description": "Audio output target: 'tv' for HDMI TV or 'speaker' for built-in speaker"}
+                        },
+                        "required": ["target"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "set_volume",
                     "description": "Set speaker audio playback volume percentage (0 to 100)",
                     "parameters": {
@@ -673,6 +687,11 @@ class HybridRouter:
                 stop_all = _clean_bool_arg(args.get("stop_all", False), default=False)
                 res = self.set_lan_reasoning(enabled=enabled, stop_all=stop_all)
                 return res.get("message", "Updated LAN reasoning state.")
+            elif name in ("set_audio_output", "switch_audio_output", "audio_output"):
+                from src.audio.tts import set_audio_output
+                target = _clean_str_arg(args.get("target", "tv"), default="tv")
+                res = set_audio_output(target)
+                return res.get("message", f"Audio output switched to {target}.")
             elif name in ("set_volume", "volume"):
                 lvl = _clean_int_arg(args.get("level", 70), default=70)
                 res = self.services.media.set_volume(lvl)
@@ -961,6 +980,20 @@ class HybridRouter:
             ctx.response_text = res.get("message", "Updated LAN reasoning.")
             ctx.execution_success = res.get("success", True)
 
+        elif match.intent == "SET_AUDIO_OUTPUT":
+            from src.audio.tts import set_audio_output
+            target = match.params.get("target", "speaker")
+            res = set_audio_output(target)
+            ctx.response_text = res.get("message", f"Audio output switched to {target}.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "GET_AUDIO_OUTPUT":
+            from src.audio.tts import get_audio_output
+            cur = get_audio_output()
+            label = "the TV over HDMI" if cur == "tv" else "the built-in speaker"
+            ctx.response_text = f"Audio output is currently routed to {label}."
+            ctx.execution_success = True
+
         # 2. Robot Actuation & Diagnostics
         elif match.intent == "SET_SERVO_ANGLE":
             channel = match.params.get("channel", 0)
@@ -1080,6 +1113,9 @@ class HybridRouter:
 
         if fn_name in ("set_lan_reasoning", "toggle_lan_reasoning", "stop_lan_reasoning"):
             return any(cue in p_lower for cue in ("lan", "ollama", "host", "server", "reasoning", "gpu", "vram", "local", "offline"))
+
+        if fn_name in ("set_audio_output", "switch_audio_output", "audio_output"):
+            return any(cue in p_lower for cue in ("tv", "television", "hdmi", "speaker", "audio", "sound", "output", "voice", "switch", "route"))
 
         if fn_name in ("set_volume", "volume"):
             return any(cue in p_lower for cue in ("volume", "loud", "quiet", "sound", "level", "percent", "%"))
@@ -1224,7 +1260,7 @@ class HybridRouter:
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
-                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)

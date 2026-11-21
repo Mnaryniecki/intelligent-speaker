@@ -908,6 +908,43 @@ volSlider.addEventListener('input', async (e) => {
   } catch (e) {}
 });
 
+// Audio Output Toggle (Built-in Speaker <-> HDMI TV)
+let currentAudioOutput = 'speaker';
+const audioOutputBtn = document.getElementById('audio-output-btn');
+function updateAudioOutputUI(target) {
+  if (!target) return;
+  currentAudioOutput = target === 'tv' ? 'tv' : 'speaker';
+  if (!audioOutputBtn) return;
+  if (currentAudioOutput === 'tv') {
+    audioOutputBtn.textContent = 'TV (HDMI)';
+    audioOutputBtn.classList.add('tv-active');
+  } else {
+    audioOutputBtn.textContent = 'SPEAKER (I2S)';
+    audioOutputBtn.classList.remove('tv-active');
+  }
+}
+if (audioOutputBtn) {
+  audioOutputBtn.addEventListener('click', async () => {
+    const nextTarget = currentAudioOutput === 'tv' ? 'speaker' : 'tv';
+    try {
+      const res = await fetch('/api/audio/output', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: nextTarget })
+      });
+      const data = await res.json();
+      if (data && data.output) {
+        updateAudioOutputUI(data.output);
+      }
+    } catch (e) {}
+  });
+}
+
+// Enable TV Kiosk Mode cleanly when ?kiosk=1 is passed
+if (new URLSearchParams(window.location.search).get('kiosk') === '1') {
+  document.body.classList.add('kiosk-mode');
+}
+
 // Periodic State Polling (fast 400ms interval for live voice status sync)
 async function fetchState() {
   try {
@@ -915,6 +952,13 @@ async function fetchState() {
     const data = await res.json();
     updateTelemetry(data.state, data.telemetry);
     updateMedia(data.media);
+    if (data.media && typeof data.media.volume === 'number' && document.activeElement !== volSlider) {
+      volSlider.value = data.media.volume;
+      document.getElementById('vol-label').textContent = `${data.media.volume}%`;
+    }
+    if (data.audio_output) {
+      updateAudioOutputUI(data.audio_output);
+    }
 
     // Sync hands-free voice loop state to Web companion HUD
     if (data.voice_state && !isRecording && !isSpeaking) {
@@ -934,16 +978,24 @@ async function fetchState() {
       const respEl = document.getElementById('ai-response-text');
       if (respEl) respEl.textContent = `"${data.last_response}"`;
       if (data.last_tier) {
-        const badge = document.getElementById('selected-tier-badge');
+        const badge = document.getElementById('tier-badge') || document.getElementById('selected-tier-badge');
         if (badge) {
-          badge.textContent = `[${data.last_tier}]`;
-          badge.style.backgroundColor = data.last_tier === 'EDGE' ? '#4CAF50' : (data.last_tier === 'LAN' ? '#2196F3' : '#FF9800');
-          badge.style.color = '#fff';
+          badge.textContent = data.last_tier;
+          badge.style.background = data.last_tier === 'EDGE' ? '#00f0ff' : (data.last_tier === 'LAN' ? '#00ff88' : '#ffb300');
+          badge.style.color = '#000';
         }
       }
-      if (data.last_latency_ms) {
-        const latVal = document.getElementById('total-latency-val');
+      if (typeof data.last_latency_ms === 'number' && data.last_latency_ms > 0) {
+        const latVal = document.getElementById('lat-total') || document.getElementById('total-latency-val');
         if (latVal) latVal.textContent = `${data.last_latency_ms.toFixed(1)} ms`;
+      }
+      if (typeof data.last_routing_latency_ms === 'number') {
+        const rEl = document.getElementById('lat-routing');
+        if (rEl) rEl.textContent = `${data.last_routing_latency_ms.toFixed(2)} ms`;
+      }
+      if (typeof data.last_inference_latency_ms === 'number') {
+        const iEl = document.getElementById('lat-inference');
+        if (iEl) iEl.textContent = `${data.last_inference_latency_ms.toFixed(1)} ms`;
       }
     }
   } catch (e) {}

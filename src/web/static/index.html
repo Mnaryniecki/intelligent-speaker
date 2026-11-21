@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>J.A.R.V.I.S. — Autonomous Voice Assistant (HRI Core)</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261121_2">
+  <link rel="stylesheet" href="/static/style.css?v=20261122_1">
   <!-- Google Fonts: Orbitron & Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -48,6 +48,10 @@
             <input type="range" id="media-vol" min="0" max="100" value="70">
             <span id="vol-label">70%</span>
           </div>
+        </div>
+        <div class="audio-output-row">
+          <span class="audio-output-label">OUTPUT</span>
+          <button id="audio-output-btn" class="audio-output-pill" title="Toggle Audio Output (Built-in Speaker / TV HDMI)">SPEAKER (I2S)</button>
         </div>
       </div>
     </aside>
@@ -194,6 +198,6 @@
       }
     }
   </script>
-  <script src="/static/app.js?v=20261121_2"></script>
+  <script src="/static/app.js?v=20261122_1"></script>
 </body>
 </html>

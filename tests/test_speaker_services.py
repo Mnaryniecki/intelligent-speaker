@@ -242,6 +242,39 @@ def test_dynamic_speaker_and_voice_volume(tmp_path, monkeypatch):
     assert get_tts_volume() == 40
 
 
+def test_audio_output_switching_tier1_and_api(tmp_path):
+    """Verify voice commands and tts module switch cleanly between built-in speaker and HDMI TV."""
+    from src.audio.tts import get_audio_output, set_audio_output
+
+    set_audio_output("speaker", sync_airplay=False)
+    assert get_audio_output() == "speaker"
+
+    mock_spotify = SpotifyService(use_mpris=False)
+    services = SpeakerServices(
+        media=MediaService(initial_volume=70, spotify=mock_spotify),
+        calendar=CalendarService(storage_path=tmp_path / "cal.json"),
+        timer=TimerService()
+    )
+    router = HybridRouter(services=services)
+
+    ctx_tv = router.process_query("switch audio output to the TV")
+    assert ctx_tv.selected_tier == "EDGE"
+    assert ctx_tv.action_dispatched == "SET_AUDIO_OUTPUT"
+    assert get_audio_output() == "tv"
+    assert "TV" in ctx_tv.response_text
+
+    ctx_q = router.process_query("what audio output are you using")
+    assert ctx_q.selected_tier == "EDGE"
+    assert ctx_q.action_dispatched == "GET_AUDIO_OUTPUT"
+    assert "TV" in ctx_q.response_text
+
+    ctx_spk = router.process_query("switch sound back to the speaker")
+    assert ctx_spk.selected_tier == "EDGE"
+    assert ctx_spk.action_dispatched == "SET_AUDIO_OUTPUT"
+    assert get_audio_output() == "speaker"
+    assert "speaker" in ctx_spk.response_text.lower()
+
+
 def test_device_media_and_spotify_403_fallback(tmp_path, monkeypatch):
     """Ensure tablet video commands route to KDE Connect on Tier 1 and Spotify 403 falls back cleanly."""
     from src.services.device_control import DeviceControlService

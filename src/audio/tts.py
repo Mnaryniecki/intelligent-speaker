@@ -474,6 +474,143 @@ def is_speaking() -> bool:
 
 
 _tts_volume_percent: int = 70
+_audio_output_target: str = "speaker"  # "speaker" (I2S MAX98357A via dmix) or "tv" (HDMI vc4hdmi0/1)
+
+
+def _detect_hdmi_alsa_device() -> Optional[str]:
+    """Detects the active Raspberry Pi HDMI ALSA playback device (preferring connected HDMI port)."""
+    import shutil
+    import subprocess
+
+    # 1. Check DRM connector status to prefer the physically connected HDMI port
+    preferred_card = None
+    for drm_idx, card_name in (("HDMI-A-1", "vc4hdmi0"), ("HDMI-A-2", "vc4hdmi1")):
+        for status_path in glob.glob(f"/sys/class/drm/card*-{drm_idx}/status"):
+            try:
+                if Path(status_path).read_text(encoding="utf-8").strip().lower() == "connected":
+                    preferred_card = card_name
+                    break
+            except Exception:
+                pass
+        if preferred_card:
+            break
+
+    # 2. Verify via aplay -l
+    if shutil.which("aplay"):
+        try:
+            res = subprocess.run(["aplay", "-l"], capture_output=True, text=True, timeout=1.0)
+            stdout = res.stdout or ""
+            if preferred_card and preferred_card in stdout:
+                return f"sysdefault:CARD={preferred_card}"
+            for card_name in ("vc4hdmi0", "vc4hdmi1"):
+                if card_name in stdout:
+                    return f"sysdefault:CARD={card_name}"
+        except Exception:
+            pass
+
+    return f"sysdefault:CARD={preferred_card}" if preferred_card else None
+
+
+def _sync_shairport_audio_output(target: str) -> None:
+    """Best-effort background sync of Shairport-Sync (AirPlay) ALSA output device on Raspberry Pi."""
+    import shutil
+    import subprocess
+
+    conf_path = Path("/etc/shairport-sync.conf")
+    if not conf_path.is_file() or not shutil.which("sudo"):
+        return
+
+    alsa_dev = _detect_hdmi_alsa_device() if target == "tv" else "default"
+    if not alsa_dev:
+        return
+
+    def _worker():
+        try:
+            content = conf_path.read_text(encoding="utf-8")
+            updated = re.sub(
+                r'(output_device\s*=\s*")[^"]*(")',
+                rf'\g<1>{alsa_dev}\g<2>',
+                content,
+                count=1,
+            )
+            if updated == content:
+                return
+            subprocess.run(
+                ["sudo", "-n", "tee", str(conf_path)],
+                input=updated,
+                text=True,
+                capture_output=True,
+                timeout=3.0,
+                check=False,
+            )
+            subprocess.run(
+                ["sudo", "-n", "systemctl", "restart", "shairport-sync"],
+                capture_output=True,
+                timeout=5.0,
+                check=False,
+            )
+        except Exception as exc:
+            logger.debug(f"Shairport-Sync output sync skipped: {exc}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def get_audio_output() -> str:
+    """Returns current audio output route ('speaker' or 'tv')."""
+    return _audio_output_target
+
+
+def set_audio_output(target: str, sync_airplay: bool = True) -> Dict[str, Any]:
+    """
+    Switches Jarvis audio output between the built-in I2S speaker ('speaker')
+    and the connected HDMI TV ('tv').
+    """
+    global _audio_output_target
+    raw = str(target or "").strip().lower()
+    if raw in ("tv", "hdmi", "television", "monitor", "screen", "display", "hdmi0", "hdmi1"):
+        norm = "tv"
+    elif raw in ("speaker", "jarvis", "built-in", "builtin", "internal", "i2s", "default", "local", "built-in speaker"):
+        norm = "speaker"
+    else:
+        return {
+            "success": False,
+            "output": _audio_output_target,
+            "message": f"Unknown audio output '{target}'. Use 'tv' or 'speaker'."
+        }
+
+    # On Raspberry Pi hardware, verify an HDMI ALSA device exists before switching to TV
+    hdmi_dev = None
+    if norm == "tv":
+        import shutil
+        import subprocess
+        is_pi_voicehat = False
+        if shutil.which("aplay"):
+            try:
+                res = subprocess.run(["aplay", "-l"], capture_output=True, text=True, timeout=1.0)
+                is_pi_voicehat = ("sndrpigooglevoi" in (res.stdout or "") or "voicehat" in (res.stdout or ""))
+            except Exception:
+                pass
+        hdmi_dev = _detect_hdmi_alsa_device()
+        if is_pi_voicehat and not hdmi_dev:
+            return {
+                "success": False,
+                "output": _audio_output_target,
+                "message": "No HDMI TV audio device is currently detected."
+            }
+
+    changed = (_audio_output_target != norm)
+    _audio_output_target = norm
+
+    if sync_airplay and changed:
+        _sync_shairport_audio_output(norm)
+
+    label = "TV over HDMI" if norm == "tv" else "built-in speaker"
+    return {
+        "success": True,
+        "output": _audio_output_target,
+        "alsa_device": hdmi_dev if norm == "tv" else "default",
+        "message": f"Audio output switched to {label}."
+    }
 
 
 def set_tts_volume(percent: int) -> float:
@@ -532,7 +669,16 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
     if shutil.which("aplay"):
         try:
             res = subprocess.run(["aplay", "-l"], capture_output=True, text=True, timeout=1.0)
-            if "sndrpigooglevoi" in res.stdout or "voicehat" in res.stdout:
+            aplay_out = res.stdout or ""
+            alsa_device = None
+            if _audio_output_target == "tv":
+                hdmi_dev = _detect_hdmi_alsa_device()
+                if hdmi_dev:
+                    alsa_device = hdmi_dev
+            if alsa_device is None and ("sndrpigooglevoi" in aplay_out or "voicehat" in aplay_out):
+                alsa_device = "default"
+
+            if alsa_device:
                 stereo = np.empty((len(s16) * 2,), dtype=np.int16)
                 stereo[0::2] = s16
                 stereo[1::2] = s16
@@ -547,7 +693,7 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
                     wf.writeframes(stereo.tobytes())
 
                 _current_playback_file = tmp_path
-                cmd = ["aplay", "-D", "default", "-q", tmp_path]
+                cmd = ["aplay", "-D", alsa_device, "-q", tmp_path]
                 proc = subprocess.Popen(cmd)
                 _current_playback_proc = proc
 

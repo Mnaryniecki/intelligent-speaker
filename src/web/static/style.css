@@ -891,3 +891,71 @@ body, html {
   }
 }
 
+/* Audio Output Route Pill (Speaker <-> HDMI TV) */
+.audio-output-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(0, 240, 255, 0.14);
+}
+
+.audio-output-label {
+  font-family: var(--font-hud);
+  font-size: 10px;
+  letter-spacing: 1.2px;
+  color: var(--text-muted);
+}
+
+.audio-output-pill {
+  background: rgba(0, 240, 255, 0.1);
+  border: 1px solid var(--border-cyan);
+  color: var(--primary-cyan);
+  font-family: var(--font-hud);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.audio-output-pill:hover {
+  background: rgba(0, 240, 255, 0.22);
+  box-shadow: 0 0 12px var(--primary-cyan-glow);
+}
+
+.audio-output-pill.tv-active {
+  background: rgba(189, 0, 255, 0.2);
+  border-color: rgba(189, 0, 255, 0.7);
+  color: #e8b3ff;
+  box-shadow: 0 0 14px rgba(189, 0, 255, 0.3);
+}
+
+/* TV Kiosk Mode (?kiosk=1 via Cage + Chromium) */
+body.kiosk-mode,
+body.kiosk-mode * {
+  cursor: none !important;
+  user-select: none !important;
+}
+
+body.kiosk-mode .hud-footer {
+  display: none !important;
+}
+
+body.kiosk-mode .hud-center-transcript {
+  top: 74%;
+  max-width: 960px;
+}
+
+body.kiosk-mode .speech-bubble {
+  padding: 16px 32px;
+}
+
+body.kiosk-mode .ai-text {
+  font-size: 22px;
+}
+
+
