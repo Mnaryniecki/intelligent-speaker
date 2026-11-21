@@ -158,7 +158,7 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.list_devices_pattern = re.compile(
-            r"^(?:(?:list|check|show)\s+(?:all\s+)?(?:connected\s+|available\s+|paired\s+)?devices|what\s+devices\s+are\s+(?:connected|available|paired))$",
+            r"^(?:(?:list|check|show|what\s+are(?:\s+the)?)\s+(?:all\s+)?(?:connected\s+|available\s+|paired\s+)?(?:spotify\s+)?devices(?:\s+(?:i\s+have|available))?(?:\s+right\s+now)?|what\s+devices\s+are\s+(?:connected|available|paired))$",
             re.IGNORECASE
         )
         self.transfer_playback_pattern = re.compile(

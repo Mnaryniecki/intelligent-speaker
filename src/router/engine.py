@@ -817,12 +817,29 @@ class HybridRouter:
             ctx.execution_success = res.get("success", False)
 
         elif match.intent == "LIST_DEVICES":
-            devs = self.services.device.list_devices()
-            if devs:
-                dev_names = [f"{d['name']} ({'online' if d['reachable'] else 'paired'})" for d in devs]
-                ctx.response_text = f"Connected devices: {', '.join(dev_names)}."
+            msg_parts = []
+            if self.services and self.services.media and self.services.media.spotify:
+                try:
+                    s_devs = self.services.media.spotify.get_devices()
+                    if s_devs:
+                        s_names = [f"{d['name']} ({'active' if d.get('is_active') else d.get('type', 'device')})" for d in s_devs]
+                        msg_parts.append(f"Spotify devices: {', '.join(s_names)}")
+                except Exception:
+                    pass
+
+            if self.services and self.services.device:
+                try:
+                    kde_devs = self.services.device.list_devices()
+                    if kde_devs:
+                        k_names = [f"{d['name']} ({'online' if d['reachable'] else 'paired'})" for d in kde_devs]
+                        msg_parts.append(f"KDE Connect: {', '.join(k_names)}")
+                except Exception:
+                    pass
+
+            if msg_parts:
+                ctx.response_text = ". ".join(msg_parts) + "."
             else:
-                ctx.response_text = "No paired KDE Connect devices found."
+                ctx.response_text = "No connected devices found."
             ctx.execution_success = True
 
         elif match.intent == "TRANSFER_PLAYBACK":
