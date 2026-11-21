@@ -128,8 +128,18 @@ class MediaService:
         """Play a specific Spotify playlist by name."""
         return self.spotify.play_playlist(name)
 
-    def pause(self) -> Dict[str, Any]:
-        """Pause currently playing audio across AirPlay, Spotify, PC players, and KDE Connect devices."""
+    def pause(self, media_hint: Optional[str] = None) -> Dict[str, Any]:
+        """Pause currently playing audio/video across AirPlay, Spotify, PC players, and KDE Connect devices."""
+        if media_hint == "video" and hasattr(self, "device") and self.device:
+            kde_res = self.device.kdeconnect_media_action("pause", media_hint="video")
+            try:
+                self.device.pc_media_action("pause", player="all")
+            except Exception:
+                pass
+            if kde_res.get("success"):
+                return kde_res
+            return {"success": True, "message": "Paused video playback across PC and connected devices."}
+
         # 1. Universal pause across PC workstation players (Spotify, YouTube, browser videos) and KDE Connect
         if hasattr(self, "device") and self.device:
             try:
@@ -156,8 +166,18 @@ class MediaService:
 
         return {"success": True, "message": "Paused playback across PC players and connected devices."}
 
-    def resume(self) -> Dict[str, Any]:
-        """Resume paused audio across AirPlay, Spotify, or PC Workstation / KDE Connect."""
+    def resume(self, media_hint: Optional[str] = None) -> Dict[str, Any]:
+        """Resume paused audio/video across AirPlay, Spotify, or PC Workstation / KDE Connect."""
+        # 0. Video-targeted resume bypasses Spotify and targets KDE Connect (e.g. YouTube ReVanced) / PC video players
+        if media_hint == "video" and hasattr(self, "device") and self.device:
+            kde_res = self.device.kdeconnect_media_action("play", media_hint="video")
+            if kde_res.get("success"):
+                return kde_res
+            pc_res = self.device.pc_media_action("play")
+            if pc_res.get("success"):
+                return pc_res
+            return {"success": False, "message": "No active video player found on tablet or PC."}
+
         # 1. AirPlay
         if self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.resume()
@@ -182,8 +202,17 @@ class MediaService:
 
         return self.spotify.resume()
 
-    def stop(self) -> Dict[str, Any]:
-        """Stop audio playback across AirPlay, Spotify, PC players, and KDE Connect devices."""
+    def stop(self, media_hint: Optional[str] = None) -> Dict[str, Any]:
+        """Stop audio/video playback across AirPlay, Spotify, PC players, and KDE Connect devices."""
+        if media_hint == "video" and hasattr(self, "device") and self.device:
+            kde_res = self.device.kdeconnect_media_action("stop", media_hint="video")
+            try:
+                self.device.pc_media_action("stop", player="all")
+            except Exception:
+                pass
+            if kde_res.get("success"):
+                return kde_res
+            return {"success": True, "message": "Stopped video playback across PC and connected devices."}
         # 1. Stop PC players and KDE Connect devices
         if hasattr(self, "device") and self.device:
             try:
@@ -233,10 +262,9 @@ class MediaService:
             return self.device.pc_media_action("previous")
         return self.spotify.previous_track()
 
-    def set_volume(self, level: int) -> Dict[str, Any]:
-        """Set unified speaker volume (0-100%) across Jarvis TTS voice, AirPlay, and Spotify."""
+    def set_volume(self, level: int, speaker_only: bool = False) -> Dict[str, Any]:
+        """Set speaker volume (0-100%). When speaker_only=True, adjusts only Jarvis's TTS speaker gain without touching Spotify."""
         self.volume = max(0, min(100, int(level)))
-        self.spotify.volume = self.volume
 
         # 1. Update Jarvis's own TTS speaker gain immediately
         try:
@@ -244,6 +272,16 @@ class MediaService:
             set_tts_volume(self.volume)
         except Exception:
             pass
+
+        if speaker_only:
+            return {
+                "success": True,
+                "volume": self.volume,
+                "speaker_only": True,
+                "message": f"Speaker volume set to {self.volume}%."
+            }
+
+        self.spotify.volume = self.volume
 
         # 2. Update AirPlay software volume if an active stream is present
         if self.airplay.is_available() and self.airplay.has_stream():
@@ -265,9 +303,9 @@ class MediaService:
             "message": f"Volume set to {self.volume}%."
         }
 
-    def adjust_volume(self, delta: int) -> Dict[str, Any]:
+    def adjust_volume(self, delta: int, speaker_only: bool = False) -> Dict[str, Any]:
         """Adjust speaker volume relatively by delta percentage points (e.g. +15 or -15)."""
-        return self.set_volume(self.volume + int(delta))
+        return self.set_volume(self.volume + int(delta), speaker_only=speaker_only)
 
     def get_status(self) -> Dict[str, Any]:
         """Retrieve current media playback summary."""

@@ -65,15 +65,15 @@ class DeterministicClassifier:
 
         # 2. Smart Speaker Native Media Patterns
         self.media_stop_pattern = re.compile(
-            r"^(?:stop\s+(?:playing(?:\s+the)?\s+|the\s+)?(?:music|playback|audio|song|track)|cancel\s+playback)[.!?]*$",
+            r"^(?:stop\s+(?:playing(?:\s+(?:the|my))?\s+|(?:the|my)\s+)?(?:music|playback|audio|song|track|video|youtube|movie|show)|cancel\s+playback)[.!?]*$",
             re.IGNORECASE
         )
         self.media_pause_pattern = re.compile(
-            r"^(?:pause(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|mute(?:\s+music)?)[.!?]*$",
+            r"^(?:pause(?:\s+(?:(?:the|my|this)\s+)?(?:music|playback|audio|song|track|video|youtube|movie|show))?|mute(?:\s+music)?)[.!?]*$",
             re.IGNORECASE
         )
         self.media_resume_pattern = re.compile(
-            r"^(?:(?:resume|unpause)(?:\s+(?:playing(?:\s+the)?\s+|the\s+)?(?:music|playback|audio|song|track))?|continue\s+playing(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|continue\s+(?:the\s+)?(?:music|playback|audio|song|track)|keep\s+playing|play(?:\s+(?:the\s+)?(?:music|song|playback|audio))?)[.!?]*$",
+            r"^(?:(?:resume|unpause)(?:\s+(?:playing(?:\s+(?:the|my))?\s+|(?:the|my|this)\s+)?(?:music|playback|audio|song|track|video|youtube|movie|show))?|continue\s+(?:playing|playback(?:\s+of)?)(?:\s+(?:(?:the|my|this)\s+)?(?:music|playback|audio|song|track|video|youtube|movie|show))?|continue\s+(?:(?:the|my|this)\s+)?(?:music|playback|audio|song|track|video|youtube|movie|show)|keep\s+playing|play(?:\s+(?:(?:the|my)\s+)?(?:music|song|playback|audio|video))?)[.!?]*$",
             re.IGNORECASE
         )
         self.media_next_pattern = re.compile(
@@ -106,19 +106,19 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.volume_pattern = re.compile(
-            r"(?:(?:set|change|turn|put|make)\s+)?(?:(?:the|your|my|speaker|jarvis(?:'s)?)\s+)?volume\s+(?:to\s+|at\s+)?(\d+)\s*(?:%|percent)?",
+            r"(?:(?:set|change|turn|put|make)\s+)?(?:(?:the|your|my|jarvis(?:'s)?)\s+)?(?:(?:speaker|voice|tts)\s+)?volume\s+(?:to\s+|at\s+)?(\d+)\s*(?:%|percent)?",
             re.IGNORECASE
         )
         self.volume_max_pattern = re.compile(
-            r"\b(?:max(?:imum)?|full)\s+volume\b|\bvolume\s+(?:to\s+)?(?:max(?:imum)?|full)\b",
+            r"\b(?:max(?:imum)?|full)\s+(?:speaker\s+|voice\s+)?volume\b|\b(?:speaker\s+|voice\s+)?volume\s+(?:to\s+)?(?:max(?:imum)?|full)\b",
             re.IGNORECASE
         )
         self.volume_up_pattern = re.compile(
-            r"(?:(?:turn|crank|bump|put|bring)\s+(?:up\s+(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound)|(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound|it)\s+up)|(?:increase|raise|boost|up)\s+(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound)|volume\s+up|(?:speak|talk|be|make\s+yourself|get)\s+(?:a\s+(?:little|bit)\s+)?louder|^louder$)(?:\s+by\s+(\d+)\s*(?:%|percent)?)?",
+            r"(?:(?:turn|crank|bump|put|bring)\s+(?:up\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound)|(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound|it)\s+up)|(?:increase|raise|boost|up)\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound)|volume\s+up|(?:speak|talk|be|make\s+yourself|get)\s+(?:a\s+(?:little|bit)\s+)?louder|^louder$)(?:\s+by\s+(\d+)\s*(?:%|percent)?)?",
             re.IGNORECASE
         )
         self.volume_down_pattern = re.compile(
-            r"(?:(?:turn|bring|put)\s+(?:down\s+(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound)|(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound|it)\s+down)|(?:decrease|lower|reduce)\s+(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound)|volume\s+down|(?:speak|talk|be|make\s+yourself|get)\s+(?:a\s+(?:little|bit)\s+)?(?:quieter|softer|lower)|^(?:quieter|softer)$)(?:\s+by\s+(\d+)\s*(?:%|percent)?)?",
+            r"(?:(?:turn|bring|put)\s+(?:down\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound)|(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound|it)\s+down)|(?:decrease|lower|reduce)\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound)|volume\s+down|(?:speak|talk|be|make\s+yourself|get)\s+(?:a\s+(?:little|bit)\s+)?(?:quieter|softer|lower)|^(?:quieter|softer)$)(?:\s+by\s+(\d+)\s*(?:%|percent)?)?",
             re.IGNORECASE
         )
         self.current_song_pattern = re.compile(
@@ -252,26 +252,27 @@ class DeterministicClassifier:
                 )
 
         # 1. Media Stop / Pause / Resume / Skip / Current Track
+        media_hint = "video" if re.search(r"\b(?:video|youtube|movie|show)\b", normalized_text, re.IGNORECASE) else None
         if any(self.media_stop_pattern.search(c) for c in candidates):
             return IntentMatch(
                 intent="MEDIA_STOP",
                 tier="EDGE",
                 confidence=1.0,
-                params={}
+                params={"media_hint": media_hint} if media_hint else {}
             )
         if any(self.media_pause_pattern.search(c) for c in candidates):
             return IntentMatch(
                 intent="MEDIA_PAUSE",
                 tier="EDGE",
                 confidence=1.0,
-                params={}
+                params={"media_hint": media_hint} if media_hint else {}
             )
         if any(self.media_resume_pattern.search(c) for c in candidates):
             return IntentMatch(
                 intent="MEDIA_RESUME",
                 tier="EDGE",
                 confidence=1.0,
-                params={}
+                params={"media_hint": media_hint} if media_hint else {}
             )
         if any(self.media_next_pattern.search(c) for c in candidates):
             return IntentMatch(
@@ -406,41 +407,43 @@ class DeterministicClassifier:
                     params={"query": raw_target}
                 )
 
-        vol_match = self.volume_pattern.search(clean_text)
+        speaker_only = bool(re.search(r"\b(?:speaker|your|voice|tts|not\s+(?:the\s+)?spotify|jarvis(?:'s)?)\b", normalized_text, re.IGNORECASE))
+
+        vol_match = self.volume_pattern.search(normalized_text)
         if vol_match:
             return IntentMatch(
                 intent="SET_VOLUME",
                 tier="EDGE",
                 confidence=1.0,
-                params={"level": int(vol_match.group(1))}
+                params={"level": int(vol_match.group(1)), "speaker_only": speaker_only}
             )
 
-        if self.volume_max_pattern.search(clean_text):
+        if self.volume_max_pattern.search(normalized_text):
             return IntentMatch(
                 intent="SET_VOLUME",
                 tier="EDGE",
                 confidence=1.0,
-                params={"level": 100}
+                params={"level": 100, "speaker_only": speaker_only}
             )
 
-        vol_up_match = self.volume_up_pattern.search(clean_text)
+        vol_up_match = self.volume_up_pattern.search(normalized_text)
         if vol_up_match:
             delta = int(vol_up_match.group(1)) if vol_up_match.group(1) else 15
             return IntentMatch(
                 intent="VOLUME_UP",
                 tier="EDGE",
                 confidence=1.0,
-                params={"delta": delta}
+                params={"delta": delta, "speaker_only": speaker_only}
             )
 
-        vol_down_match = self.volume_down_pattern.search(clean_text)
+        vol_down_match = self.volume_down_pattern.search(normalized_text)
         if vol_down_match:
             delta = int(vol_down_match.group(1)) if vol_down_match.group(1) else 15
             return IntentMatch(
                 intent="VOLUME_DOWN",
                 tier="EDGE",
                 confidence=1.0,
-                params={"delta": delta}
+                params={"delta": delta, "speaker_only": speaker_only}
             )
 
         # 2. Emergency Stop (Highest Priority for hardware safety)

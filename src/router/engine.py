@@ -766,17 +766,17 @@ class HybridRouter:
                     stop_speaking()
                 except Exception:
                     pass
-            res = self.services.media.pause()
+            res = self.services.media.pause(media_hint=match.params.get("media_hint"))
             ctx.response_text = res.get("message", "Paused playback.")
             ctx.execution_success = res.get("success", False)
 
         elif match.intent == "MEDIA_RESUME":
-            res = self.services.media.resume()
+            res = self.services.media.resume(media_hint=match.params.get("media_hint"))
             ctx.response_text = res.get("message", "Resumed playback.")
             ctx.execution_success = res.get("success", False)
 
         elif match.intent == "MEDIA_STOP":
-            res = self.services.media.stop()
+            res = self.services.media.stop(media_hint=match.params.get("media_hint"))
             ctx.response_text = res.get("message", "Audio playback stopped.")
             ctx.execution_success = True
 
@@ -821,19 +821,22 @@ class HybridRouter:
 
         elif match.intent == "SET_VOLUME":
             lvl = match.params.get("level", 70)
-            res = self.services.media.set_volume(lvl)
+            speaker_only = bool(match.params.get("speaker_only", False))
+            res = self.services.media.set_volume(lvl, speaker_only=speaker_only)
             ctx.response_text = res.get("message", f"Volume set to {lvl}%.")
             ctx.execution_success = res.get("success", False)
 
         elif match.intent == "VOLUME_UP":
             delta = int(match.params.get("delta", 15))
-            res = self.services.media.adjust_volume(delta)
+            speaker_only = bool(match.params.get("speaker_only", False))
+            res = self.services.media.adjust_volume(delta, speaker_only=speaker_only)
             ctx.response_text = res.get("message", f"Volume set to {self.services.media.volume}%.")
             ctx.execution_success = res.get("success", False)
 
         elif match.intent == "VOLUME_DOWN":
             delta = int(match.params.get("delta", 15))
-            res = self.services.media.adjust_volume(-abs(delta))
+            speaker_only = bool(match.params.get("speaker_only", False))
+            res = self.services.media.adjust_volume(-abs(delta), speaker_only=speaker_only)
             ctx.response_text = res.get("message", f"Volume set to {self.services.media.volume}%.")
             ctx.execution_success = res.get("success", False)
 
@@ -1205,7 +1208,7 @@ class HybridRouter:
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
-                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "set_lan_reasoning", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)

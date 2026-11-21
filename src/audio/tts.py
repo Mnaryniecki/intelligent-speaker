@@ -492,17 +492,17 @@ def get_tts_volume() -> int:
 
 
 def get_tts_volume_scale() -> float:
-    """Converts _tts_volume_percent (0-100) into a safe linear amplitude multiplier (0.0-0.75)."""
+    """Converts _tts_volume_percent (0-100) into a perceptual linear drive (0.0-1.15, soft-limited)."""
     if _tts_volume_percent <= 0:
         return 0.0
-    # Perceptual curve: 50% -> ~0.28, 70% -> ~0.45, 85% -> ~0.60, 100% -> 0.75
-    return round(((float(_tts_volume_percent) / 100.0) ** 1.4) * 0.75, 4)
+    # Perceptual curve: 50% -> ~0.44, 70% -> ~0.70, 85% -> ~0.92, 100% -> 1.15 (soft-limited by tanh)
+    return round(((float(_tts_volume_percent) / 100.0) ** 1.4) * 1.15, 4)
 
 
 def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, volume_scale: Optional[float] = None):
     """
     Universal speaker playback helper:
-    1. Scales audio using dynamic TTS speaker volume (defaulting to get_tts_volume_scale(), capped at 0.75 for MAX98357A headroom).
+    1. Scales audio using dynamic TTS speaker volume with tanh soft-limiting for clean loudness on MAX98357A.
     2. On Raspberry Pi (I2S voicehat), routes via ALSA default (dmix mixing pipeline) to mix cleanly with media without device contention.
     3. Falls back to sounddevice on desktop.
     Supports instant interruption via stop_speaking().
@@ -517,7 +517,9 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
     _stop_event.clear()
     _is_speaking_flag = True
 
-    scaled = np.clip(samples * volume_scale, -1.0, 1.0)
+    driven = samples * volume_scale
+    # Soft-limit high gain to maximize perceived loudness without harsh square-wave clipping
+    scaled = np.tanh(driven) * 0.92 if volume_scale > 0.70 else np.clip(driven, -0.95, 0.95)
     s16 = (scaled * 32767).astype(np.int16)
 
     import os

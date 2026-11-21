@@ -187,17 +187,29 @@ def test_dynamic_speaker_and_voice_volume(tmp_path, monkeypatch):
     assert get_tts_volume() == 50
     base_scale = get_tts_volume_scale()
 
-    # Relative up ("turn up your volume" -> +15 -> 65%)
+    # Relative up ("turn up your volume" -> +15 -> 65%, speaker-only so Spotify untouched)
     ctx_up = router.process_query("turn up your volume")
     assert ctx_up.selected_tier == "EDGE"
     assert ctx_up.action_dispatched == "VOLUME_UP"
     assert services.media.volume == 65
     assert get_tts_volume() == 65
     assert get_tts_volume_scale() > base_scale
+
+    # Speaker-only phrasing ("Increase the speaker volume, not the Spotify Volume" -> +15 -> 80%)
+    ctx_spk = router.process_query("Increase the speaker volume, not the Spotify Volume")
+    assert ctx_spk.selected_tier == "EDGE"
+    assert ctx_spk.action_dispatched == "VOLUME_UP"
+    assert services.media.volume == 80
+    assert "Speaker volume" in ctx_spk.response_text
+
+    # Global volume syncs AirPlay too ("set volume to 55")
+    ctx_sync = router.process_query("set volume to 55")
+    assert ctx_sync.selected_tier == "EDGE"
+    assert services.media.volume == 55
     assert len(airplay_vols) == 1
 
-    # Speak louder by explicit delta ("speak louder by 20" -> 85%)
-    ctx_louder = router.process_query("speak louder by 20")
+    # Speak louder by explicit delta ("speak louder by 30" -> 85%)
+    ctx_louder = router.process_query("speak louder by 30")
     assert ctx_louder.selected_tier == "EDGE"
     assert ctx_louder.action_dispatched == "VOLUME_UP"
     assert services.media.volume == 85
@@ -215,7 +227,7 @@ def test_dynamic_speaker_and_voice_volume(tmp_path, monkeypatch):
     assert ctx_max.selected_tier == "EDGE"
     assert ctx_max.action_dispatched == "SET_VOLUME"
     assert services.media.volume == 100
-    assert get_tts_volume_scale() == 0.75
+    assert get_tts_volume_scale() == 1.15
 
     # Explicit phrasing ("set your volume to 40 percent")
     ctx_set = router.process_query("set your volume to 40 percent")
@@ -272,6 +284,12 @@ def test_device_media_and_spotify_403_fallback(tmp_path, monkeypatch):
     assert ctx_tab_pause.selected_tier == "EDGE"
     assert ctx_tab_pause.action_dispatched == "DEVICE_MEDIA"
     assert kde_calls[-1] == ("pause", "tablet", "video")
+
+    # 2b. Generic video resume without device name ("Continue playback of my video")
+    ctx_vid_resume = router.process_query("Continue playback of my video")
+    assert ctx_vid_resume.selected_tier == "EDGE"
+    assert ctx_vid_resume.action_dispatched == "MEDIA_RESUME"
+    assert kde_calls[-1] == ("play", None, "video")
 
     # 3. Authenticated Spotify 403 mock_fallback falls back to PC MPRIS instead of mock message
     res_play = services.media.play("some music")
