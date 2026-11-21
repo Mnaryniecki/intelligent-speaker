@@ -142,6 +142,15 @@ class AirPlayService:
             logger.debug(f"Failed to set Shairport-Sync volume: {e}")
             return False
 
+    def set_volume_percent(self, percent: int) -> bool:
+        """Maps 0-100% volume onto AirPlay's standard dB range (-30.0 dB to 0.0 dB, -144.0 dB mute)."""
+        lvl = max(0, min(100, int(percent)))
+        if lvl == 0:
+            return self.set_volume_db(-144.0)
+        vol_db = round(-30.0 + (lvl / 100.0) * 30.0, 2)
+        self._last_active_volume = vol_db
+        return self.set_volume_db(vol_db)
+
     def get_metadata(self) -> Dict[str, Optional[str]]:
         """Extracts current AirPlay track, artist, album, and art URL."""
         if not self._busctl_bin:

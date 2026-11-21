@@ -473,10 +473,36 @@ def is_speaking() -> bool:
     return _is_speaking_flag
 
 
-def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, volume_scale: float = 0.25):
+_tts_volume_percent: int = 70
+
+
+def set_tts_volume(percent: int) -> float:
+    """
+    Sets Jarvis's global speaker TTS volume (0-100%) and returns the linear gain scale.
+    Maps perceptually up to a safe 0.75 ceiling to prevent MAX98357A amplifier clipping.
+    """
+    global _tts_volume_percent
+    _tts_volume_percent = max(0, min(100, int(percent)))
+    return get_tts_volume_scale()
+
+
+def get_tts_volume() -> int:
+    """Returns Jarvis's current TTS speaker volume percentage (0-100)."""
+    return _tts_volume_percent
+
+
+def get_tts_volume_scale() -> float:
+    """Converts _tts_volume_percent (0-100) into a safe linear amplitude multiplier (0.0-0.75)."""
+    if _tts_volume_percent <= 0:
+        return 0.0
+    # Perceptual curve: 50% -> ~0.28, 70% -> ~0.45, 85% -> ~0.60, 100% -> 0.75
+    return round(((float(_tts_volume_percent) / 100.0) ** 1.4) * 0.75, 4)
+
+
+def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, volume_scale: Optional[float] = None):
     """
     Universal speaker playback helper:
-    1. Attenuates volume to 25% to prevent MAX98357A amplifier square-wave clipping.
+    1. Scales audio using dynamic TTS speaker volume (defaulting to get_tts_volume_scale(), capped at 0.75 for MAX98357A headroom).
     2. On Raspberry Pi (I2S voicehat), routes via ALSA default (dmix mixing pipeline) to mix cleanly with media without device contention.
     3. Falls back to sounddevice on desktop.
     Supports instant interruption via stop_speaking().
@@ -484,6 +510,9 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
     global _current_playback_proc, _current_playback_file, _is_speaking_flag, _stop_event
     if len(samples) == 0:
         return
+
+    if volume_scale is None:
+        volume_scale = get_tts_volume_scale()
 
     _stop_event.clear()
     _is_speaking_flag = True
@@ -587,7 +616,7 @@ def play_speech_with_barge_in(
     audio_q=None,
     wake_threshold: float = 0.45,
     allow_keyboard_interrupt: bool = True,
-    volume_scale: float = 0.25,
+    volume_scale: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Plays speech waveform while continuously monitoring for:

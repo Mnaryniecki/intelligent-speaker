@@ -32,6 +32,11 @@ class MediaService:
                 self.device = None
         self.volume = max(0, min(100, initial_volume))
         self.spotify.volume = self.volume
+        try:
+            from src.audio.tts import set_tts_volume
+            set_tts_volume(self.volume)
+        except Exception:
+            pass
 
     @property
     def status(self) -> str:
@@ -216,9 +221,40 @@ class MediaService:
         return self.spotify.previous_track()
 
     def set_volume(self, level: int) -> Dict[str, Any]:
-        """Set playback volume (0-100%)."""
+        """Set unified speaker volume (0-100%) across Jarvis TTS voice, AirPlay, and Spotify."""
         self.volume = max(0, min(100, int(level)))
-        return self.spotify.set_volume(self.volume)
+        self.spotify.volume = self.volume
+
+        # 1. Update Jarvis's own TTS speaker gain immediately
+        try:
+            from src.audio.tts import set_tts_volume
+            set_tts_volume(self.volume)
+        except Exception:
+            pass
+
+        # 2. Update AirPlay software volume if an active stream is present
+        if self.airplay.is_available() and self.airplay.has_stream():
+            try:
+                self.airplay.set_volume_percent(self.volume)
+            except Exception:
+                pass
+
+        # 3. Update Spotify playback volume (skip cloud API call if currently rate-limited)
+        if not self.spotify.is_rate_limited:
+            try:
+                self.spotify.set_volume(self.volume)
+            except Exception:
+                pass
+
+        return {
+            "success": True,
+            "volume": self.volume,
+            "message": f"Volume set to {self.volume}%."
+        }
+
+    def adjust_volume(self, delta: int) -> Dict[str, Any]:
+        """Adjust speaker volume relatively by delta percentage points (e.g. +15 or -15)."""
+        return self.set_volume(self.volume + int(delta))
 
     def get_status(self) -> Dict[str, Any]:
         """Retrieve current media playback summary."""

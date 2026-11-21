@@ -106,7 +106,19 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.volume_pattern = re.compile(
-            r"(?:set\s+)?volume\s+(?:to\s+)?(\d+)\s*%?",
+            r"(?:(?:set|change|turn|put|make)\s+)?(?:(?:the|your|my|speaker|jarvis(?:'s)?)\s+)?volume\s+(?:to\s+|at\s+)?(\d+)\s*(?:%|percent)?",
+            re.IGNORECASE
+        )
+        self.volume_max_pattern = re.compile(
+            r"\b(?:max(?:imum)?|full)\s+volume\b|\bvolume\s+(?:to\s+)?(?:max(?:imum)?|full)\b",
+            re.IGNORECASE
+        )
+        self.volume_up_pattern = re.compile(
+            r"(?:(?:turn|crank|bump|put|bring)\s+(?:up\s+(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound)|(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound|it)\s+up)|(?:increase|raise|boost|up)\s+(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound)|volume\s+up|(?:speak|talk|be|make\s+yourself|get)\s+(?:a\s+(?:little|bit)\s+)?louder|^louder$)(?:\s+by\s+(\d+)\s*(?:%|percent)?)?",
+            re.IGNORECASE
+        )
+        self.volume_down_pattern = re.compile(
+            r"(?:(?:turn|bring|put)\s+(?:down\s+(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound)|(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound|it)\s+down)|(?:decrease|lower|reduce)\s+(?:the\s+|your\s+|my\s+|speaker\s+)?(?:volume|sound)|volume\s+down|(?:speak|talk|be|make\s+yourself|get)\s+(?:a\s+(?:little|bit)\s+)?(?:quieter|softer|lower)|^(?:quieter|softer)$)(?:\s+by\s+(\d+)\s*(?:%|percent)?)?",
             re.IGNORECASE
         )
         self.current_song_pattern = re.compile(
@@ -339,6 +351,34 @@ class DeterministicClassifier:
                 tier="EDGE",
                 confidence=1.0,
                 params={"level": int(vol_match.group(1))}
+            )
+
+        if self.volume_max_pattern.search(clean_text):
+            return IntentMatch(
+                intent="SET_VOLUME",
+                tier="EDGE",
+                confidence=1.0,
+                params={"level": 100}
+            )
+
+        vol_up_match = self.volume_up_pattern.search(clean_text)
+        if vol_up_match:
+            delta = int(vol_up_match.group(1)) if vol_up_match.group(1) else 15
+            return IntentMatch(
+                intent="VOLUME_UP",
+                tier="EDGE",
+                confidence=1.0,
+                params={"delta": delta}
+            )
+
+        vol_down_match = self.volume_down_pattern.search(clean_text)
+        if vol_down_match:
+            delta = int(vol_down_match.group(1)) if vol_down_match.group(1) else 15
+            return IntentMatch(
+                intent="VOLUME_DOWN",
+                tier="EDGE",
+                confidence=1.0,
+                params={"delta": delta}
             )
 
         # 2. Emergency Stop (Highest Priority for hardware safety)

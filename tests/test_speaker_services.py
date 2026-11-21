@@ -163,3 +163,63 @@ def test_airplay_integration(monkeypatch):
     res_pause = media.pause()
     assert res_pause["success"] is True
     assert "paused" in res_pause["message"].lower()
+
+
+def test_dynamic_speaker_and_voice_volume(tmp_path, monkeypatch):
+    """Ensure volume commands adjust Jarvis's own TTS gain, AirPlay, and relative deltas on Tier 1 Edge."""
+    from src.audio.tts import get_tts_volume, get_tts_volume_scale
+    from src.services.airplay_service import AirPlayService
+
+    ap = AirPlayService()
+    airplay_vols = []
+    monkeypatch.setattr(ap, "is_available", lambda: True)
+    monkeypatch.setattr(ap, "has_stream", lambda: True)
+    monkeypatch.setattr(ap, "set_volume_db", lambda db: (airplay_vols.append(db), True)[1])
+
+    mock_spotify = SpotifyService(use_mpris=False)
+    services = SpeakerServices(
+        media=MediaService(initial_volume=50, spotify=mock_spotify, airplay=ap),
+        calendar=CalendarService(storage_path=tmp_path / "cal.json"),
+        timer=TimerService()
+    )
+    router = HybridRouter(services=services)
+
+    assert get_tts_volume() == 50
+    base_scale = get_tts_volume_scale()
+
+    # Relative up ("turn up your volume" -> +15 -> 65%)
+    ctx_up = router.process_query("turn up your volume")
+    assert ctx_up.selected_tier == "EDGE"
+    assert ctx_up.action_dispatched == "VOLUME_UP"
+    assert services.media.volume == 65
+    assert get_tts_volume() == 65
+    assert get_tts_volume_scale() > base_scale
+    assert len(airplay_vols) == 1
+
+    # Speak louder by explicit delta ("speak louder by 20" -> 85%)
+    ctx_louder = router.process_query("speak louder by 20")
+    assert ctx_louder.selected_tier == "EDGE"
+    assert ctx_louder.action_dispatched == "VOLUME_UP"
+    assert services.media.volume == 85
+    assert get_tts_volume() == 85
+
+    # Relative down ("quieter" -> -15 -> 70%)
+    ctx_down = router.process_query("quieter")
+    assert ctx_down.selected_tier == "EDGE"
+    assert ctx_down.action_dispatched == "VOLUME_DOWN"
+    assert services.media.volume == 70
+    assert get_tts_volume() == 70
+
+    # Max volume shortcut ("max volume" -> 100%)
+    ctx_max = router.process_query("max volume")
+    assert ctx_max.selected_tier == "EDGE"
+    assert ctx_max.action_dispatched == "SET_VOLUME"
+    assert services.media.volume == 100
+    assert get_tts_volume_scale() == 0.75
+
+    # Explicit phrasing ("set your volume to 40 percent")
+    ctx_set = router.process_query("set your volume to 40 percent")
+    assert ctx_set.selected_tier == "EDGE"
+    assert ctx_set.action_dispatched == "SET_VOLUME"
+    assert services.media.volume == 40
+    assert get_tts_volume() == 40

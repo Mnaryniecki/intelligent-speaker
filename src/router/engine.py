@@ -767,6 +767,18 @@ class HybridRouter:
             ctx.response_text = res.get("message", f"Volume set to {lvl}%.")
             ctx.execution_success = res.get("success", False)
 
+        elif match.intent == "VOLUME_UP":
+            delta = int(match.params.get("delta", 15))
+            res = self.services.media.adjust_volume(delta)
+            ctx.response_text = res.get("message", f"Volume set to {self.services.media.volume}%.")
+            ctx.execution_success = res.get("success", False)
+
+        elif match.intent == "VOLUME_DOWN":
+            delta = int(match.params.get("delta", 15))
+            res = self.services.media.adjust_volume(-abs(delta))
+            ctx.response_text = res.get("message", f"Volume set to {self.services.media.volume}%.")
+            ctx.execution_success = res.get("success", False)
+
         elif match.intent == "GET_TIME":
             ctx.response_text = f"The time is {self.services.timer.get_current_time()}."
             ctx.execution_success = True
