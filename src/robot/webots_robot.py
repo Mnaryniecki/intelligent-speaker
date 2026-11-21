@@ -24,6 +24,8 @@ class WebotsRobot(BaseRobot):
         self.robot_type = "webots_panda"
         self._last_state: Dict[str, Any] = {}
         self._cached_pose: Dict[str, float] = {"x": 20.0, "y": 15.0, "z": 10.0}
+        self._last_offline_time: float = 0.0
+        self._offline_cache: Optional[Dict[str, Any]] = None
         self.emergency_stop_latched = False
         logger.info(f"Initialized WebotsRobot connecting to {self.base_url}")
 
@@ -32,25 +34,33 @@ class WebotsRobot(BaseRobot):
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            with urllib.request.urlopen(req, timeout=0.4) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except Exception as e:
-            logger.warning(f"Failed to communicate with Webots bridge at {url}: {e}")
+            logger.debug(f"Failed to communicate with Webots bridge at {url}: {e}")
             return {"success": False, "error": str(e), "simulated_fallback": True}
 
     def _get(self, endpoint: str) -> Dict[str, Any]:
+        now = time.time()
+        if (now - self._last_offline_time) < 5.0 and self._offline_cache:
+            return self._offline_cache
+
         url = f"{self.base_url}{endpoint}"
         try:
-            with urllib.request.urlopen(url, timeout=self.timeout_s) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+            with urllib.request.urlopen(url, timeout=0.3) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                self._last_offline_time = 0.0
+                return data
         except Exception as e:
-            logger.warning(f"Failed to fetch telemetry from Webots bridge: {e}")
-            return {
+            self._last_offline_time = now
+            self._offline_cache = {
                 "robot_type": "franka_panda_webots",
-                "status": "DISCONNECTED",
+                "status": "OFFLINE",
                 "pose": self._cached_pose,
                 "telemetry": {"battery_percent": 99, "motor_current_a": 0.0, "mcu_temp_c": 35.0, "status": "OFFLINE"}
             }
+            logger.debug(f"Webots bridge offline at {url}: {e}")
+            return self._offline_cache
 
     def set_pwm(self, channel: int, value: float) -> Dict[str, Any]:
         """Maps channel (0-6) and angle (0-180 deg) to Webots Panda joint."""

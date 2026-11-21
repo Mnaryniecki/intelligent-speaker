@@ -158,6 +158,24 @@ function animate() {
   const posAttr = outerOrb.geometry.attributes.position;
   const positions = posAttr.array;
 
+  // Dynamic color interpolation based on system state
+  const targetOuterColors = {
+    idle: new THREE.Color(0x00f0ff),
+    listening: new THREE.Color(0xffb300),
+    processing: new THREE.Color(0x00ffff),
+    speaking: new THREE.Color(0xbd00ff)
+  };
+  const targetInnerColors = {
+    idle: new THREE.Color(0x00b8d4),
+    listening: new THREE.Color(0xff8f00),
+    processing: new THREE.Color(0x0091ea),
+    speaking: new THREE.Color(0x7b1fa2)
+  };
+  const curOuter = targetOuterColors[systemState] || targetOuterColors.idle;
+  const curInner = targetInnerColors[systemState] || targetInnerColors.idle;
+  outerMaterial.color.lerp(curOuter, 0.08);
+  innerMaterial.color.lerp(curInner, 0.08);
+
   for (let i = 0; i < outerVertexCount; i++) {
     const idx = i * 3;
     const ox = outerOriginalPositions[idx];
@@ -172,7 +190,10 @@ function animate() {
     // TTS speech-only displacement (zero mic influence, rests during pauses)
     const ttsWave = ttsIntensity * 0.75 * (1.0 + Math.sin(oz * 4.5 + elapsedTime * 8.0) * 0.6);
 
-    const scale = 1.0 + (breathingWave + ttsWave) / len;
+    // Attentive golden pulse when actively listening for voice command
+    const listeningPulse = (systemState === 'listening') ? (Math.sin(elapsedTime * 6.0) * 0.12) : 0.0;
+
+    const scale = 1.0 + (breathingWave + ttsWave + listeningPulse) / len;
 
     positions[idx] = ox * scale;
     positions[idx + 1] = oy * scale;
@@ -435,6 +456,31 @@ const queryInput = document.getElementById('query-input');
 const sendBtn = document.getElementById('send-btn');
 const responseText = document.getElementById('ai-response-text');
 const systemStateLabel = document.getElementById('system-state-label');
+
+function syncSystemState(state) {
+  systemState = state;
+  const pill = document.querySelector('.system-status-pill');
+  const dot = document.querySelector('.status-dot');
+  if (pill) {
+    pill.classList.remove('listening', 'processing', 'speaking');
+    if (state !== 'idle') pill.classList.add(state);
+  }
+  if (dot) {
+    dot.classList.remove('listening', 'processing', 'speaking');
+    if (state !== 'idle') dot.classList.add(state);
+  }
+  if (systemStateLabel) {
+    if (state === 'listening') {
+      systemStateLabel.textContent = '● LISTENING FOR COMMAND...';
+    } else if (state === 'processing') {
+      systemStateLabel.textContent = '⚡ REASONING & ROUTING...';
+    } else if (state === 'speaking') {
+      systemStateLabel.textContent = '🔊 J.A.R.V.I.S. SPEAKING...';
+    } else if (state === 'idle') {
+      systemStateLabel.textContent = 'SYSTEM ONLINE';
+    }
+  }
+}
 
 let mediaRecorder = null;
 let audioChunks = [];
@@ -758,13 +804,24 @@ volSlider.addEventListener('input', async (e) => {
   } catch (e) {}
 });
 
-// Periodic State Polling (every 3 seconds)
+// Periodic State Polling (fast 400ms interval for live voice status sync)
 async function fetchState() {
   try {
     const res = await fetch('/api/state');
     const data = await res.json();
     updateTelemetry(data.state, data.telemetry);
     updateMedia(data.media);
+
+    // Sync hands-free voice loop state to Web companion HUD
+    if (data.voice_state && !isRecording && !isSpeaking) {
+      const vState = data.voice_state.toLowerCase();
+      if (['idle', 'listening', 'processing', 'speaking'].includes(vState)) {
+        if (systemState !== vState) {
+          syncSystemState(vState);
+        }
+      }
+    }
+
     if (data.robot_type) {
       document.getElementById('robot-platform').textContent = data.robot_type.toUpperCase();
     }
@@ -789,7 +846,7 @@ async function fetchState() {
 }
 
 fetchState();
-setInterval(fetchState, 3000);
+setInterval(fetchState, 400);
 
 // Audio Compression Strength Slider Listener
 function initCompressionSlider() {

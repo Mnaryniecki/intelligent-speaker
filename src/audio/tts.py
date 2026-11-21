@@ -542,6 +542,20 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
                             except Exception:
                                 pass
                         _current_playback_file = None
+                else:
+                    def _cleanup_nonblocking(p, path):
+                        try:
+                            p.wait(timeout=10.0)
+                        except Exception:
+                            pass
+                        finally:
+                            if os.path.exists(path):
+                                try:
+                                    os.remove(path)
+                                except Exception:
+                                    pass
+                    import threading
+                    threading.Thread(target=_cleanup_nonblocking, args=(proc, tmp_path), daemon=True).start()
                 played_via_alsa = True
         except Exception as e:
             logger.debug(f"ALSA playback check failed: {e}")

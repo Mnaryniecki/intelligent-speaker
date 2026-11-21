@@ -114,6 +114,42 @@ body, html {
   animation: dotPulse 2s infinite ease-in-out;
 }
 
+.system-status-pill.listening {
+  border-color: #ffb300;
+  color: #ffb300;
+  box-shadow: 0 0 16px rgba(255, 179, 0, 0.25);
+}
+
+.system-status-pill.processing {
+  border-color: #00ffff;
+  color: #00ffff;
+  box-shadow: 0 0 16px rgba(0, 255, 255, 0.25);
+}
+
+.system-status-pill.speaking {
+  border-color: #bd00ff;
+  color: #bd00ff;
+  box-shadow: 0 0 16px rgba(189, 0, 255, 0.25);
+}
+
+.status-dot.listening {
+  background-color: #ffb300;
+  box-shadow: 0 0 12px #ffb300;
+  animation: dotPulse 0.8s infinite ease-in-out;
+}
+
+.status-dot.processing {
+  background-color: #00ffff;
+  box-shadow: 0 0 12px #00ffff;
+  animation: dotPulse 0.4s infinite ease-in-out;
+}
+
+.status-dot.speaking {
+  background-color: #bd00ff;
+  box-shadow: 0 0 12px #bd00ff;
+  animation: dotPulse 1.2s infinite ease-in-out;
+}
+
 @keyframes dotPulse {
   0%, 100% { opacity: 0.4; transform: scale(0.9); }
   50% { opacity: 1; transform: scale(1.2); }

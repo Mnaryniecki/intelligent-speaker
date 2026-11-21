@@ -16,12 +16,41 @@ from typing import Optional
 logger = logging.getLogger("voice_loop")
 
 
-def generate_chime(sample_rate: int = 16000, freq: float = 880.0, duration: float = 0.12) -> np.ndarray:
-    """Generate subtle acknowledgment tone."""
-    t = np.linspace(0, duration, int(sample_rate * duration), endpoint=False)
-    sine = np.sin(2 * np.pi * freq * t)
-    envelope = np.exp(-t * 25.0)
-    return (sine * envelope * 0.20).astype(np.float32)
+def generate_wake_chime(sample_rate: int = 16000) -> np.ndarray:
+    """Crisp two-tone rising chime (F5 -> A5, 698Hz -> 880Hz) to signal wake-word detection."""
+    dur1, dur2 = 0.08, 0.12
+    t1 = np.linspace(0, dur1, int(sample_rate * dur1), endpoint=False)
+    t2 = np.linspace(0, dur2, int(sample_rate * dur2), endpoint=False)
+    s1 = np.sin(2 * np.pi * 698.46 * t1) * np.exp(-t1 * 12.0)
+    s2 = np.sin(2 * np.pi * 880.00 * t2) * np.exp(-t2 * 10.0)
+    chime = np.concatenate([s1, s2]) * 0.65
+    return chime.astype(np.float32)
+
+
+def generate_processing_chime(sample_rate: int = 16000) -> np.ndarray:
+    """Subtle single-tone click/blip (587Hz, 45ms) to signal recording finished and processing started."""
+    dur = 0.045
+    t = np.linspace(0, dur, int(sample_rate * dur), endpoint=False)
+    s = np.sin(2 * np.pi * 587.33 * t) * np.exp(-t * 40.0) * 0.40
+    return s.astype(np.float32)
+
+
+def generate_followup_start_chime(sample_rate: int = 16000) -> np.ndarray:
+    """Soft high double-ping (G5 -> C6) indicating microphone is listening without wake word."""
+    dur = 0.045
+    t = np.linspace(0, dur, int(sample_rate * dur), endpoint=False)
+    s1 = np.sin(2 * np.pi * 783.99 * t) * np.exp(-t * 25.0)
+    s2 = np.sin(2 * np.pi * 1046.50 * t) * np.exp(-t * 20.0)
+    return (np.concatenate([s1, s2]) * 0.35).astype(np.float32)
+
+
+def generate_followup_end_chime(sample_rate: int = 16000) -> np.ndarray:
+    """Soft descending tone (C6 -> G5) indicating microphone follow-up window closed."""
+    dur = 0.05
+    t = np.linspace(0, dur, int(sample_rate * dur), endpoint=False)
+    s1 = np.sin(2 * np.pi * 1046.50 * t) * np.exp(-t * 25.0)
+    s2 = np.sin(2 * np.pi * 783.99 * t) * np.exp(-t * 20.0)
+    return (np.concatenate([s1, s2]) * 0.28).astype(np.float32)
 
 
 def should_open_follow_up_window(ctx, router) -> bool:
@@ -33,24 +62,28 @@ def should_open_follow_up_window(ctx, router) -> bool:
         return False
     resp = ctx.response_text.strip().lower()
 
-    # 1. Negative termination: if user or assistant said goodbye, stopped, paused, or silenced
-    if getattr(ctx, "action_dispatched", None) in ("STOP_SPEECH", "MEDIA_STOP", "EMERGENCY_STOP", "LOCK_PC", "MEDIA_PAUSE"):
-        return False
-    if any(term in resp for term in ("goodbye", "goodnight", "bye", "silenced", "stopped", "standing by")):
+    # 1. Closed discrete actions that should NEVER keep the mic open
+    closed_actions = (
+        "STOP_SPEECH", "MEDIA_STOP", "EMERGENCY_STOP", "LOCK_PC", "MEDIA_PAUSE",
+        "SET_VOLUME", "SET_SERVO_ANGLE", "MOVE_CARTESIAN", "SET_GRIPPER",
+        "SYSTEM_PING", "RING_DEVICE", "PLAY_PLAYLIST", "play_playlist",
+        "MEDIA_PLAY", "play_music", "play_user_favorites"
+    )
+    if getattr(ctx, "action_dispatched", None) in closed_actions:
         return False
 
-    # 2. Assistant asked a question or invited confirmation/response
+    # 2. Spoken completion or termination phrases
+    termination_cues = (
+        "goodbye", "goodnight", "bye", "silenced", "stopped", "standing by",
+        "volume set", "gripper", "playing", "started playback"
+    )
+    if any(term in resp for term in termination_cues):
+        return False
+
+    # 3. Explicit questions or requests for clarification/confirmation ALWAYS open follow-up
     if "?" in resp:
         return True
-    if any(cue in resp for cue in ("confirm", "ready to proceed", "what else", "anything else", "should i", "would you like", "let me know", "which one")):
-        return True
-
-    # 3. Conversational / reasoning turns (LAN or CLOUD)
-    if getattr(ctx, "selected_tier", None) in ("LAN", "CLOUD"):
-        return True
-
-    # 4. If router's active conversation history has open context
-    if router and hasattr(router, "get_recent_history") and router.get_recent_history():
+    if any(cue in resp for cue in ("confirm", "ready to proceed", "what else", "anything else", "should i", "would you like", "let me know", "which one", "try again")):
         return True
 
     return False
@@ -93,7 +126,12 @@ def run_voice_loop(
     tts = get_tts_engine() if speak else None
 
     audio_q: queue.Queue = queue.Queue()
-    chime_audio = generate_chime(sample_rate=16000)
+    wake_chime = generate_wake_chime(sample_rate=16000)
+    processing_chime = generate_processing_chime(sample_rate=16000)
+    followup_start_chime = generate_followup_start_chime(sample_rate=16000)
+    followup_end_chime = generate_followup_end_chime(sample_rate=16000)
+    if router is not None:
+        router.voice_state = "IDLE"
 
     # Auto-detect I2S hardware device
     target_dev = None
@@ -195,11 +233,12 @@ def run_voice_loop(
 
                     is_detected, name, score = detector.is_detected(chunk)
 
-                    # Live terminal indicator
-                    bar_len = int(min(1.0, score) * 16)
-                    score_bar = "█" * bar_len + "░" * (16 - bar_len)
-                    sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
-                    sys.stdout.flush()
+                    # Live terminal indicator (TTY only to prevent flooding journal logs)
+                    if sys.stdout.isatty():
+                        bar_len = int(min(1.0, score) * 16)
+                        score_bar = "█" * bar_len + "░" * (16 - bar_len)
+                        sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
+                        sys.stdout.flush()
 
                     if not is_detected:
                         continue
@@ -211,10 +250,13 @@ def run_voice_loop(
                 # Immediately clear detector and purge queue
                 detector.reset(cooldown_seconds=0.0)
 
-                # Play acknowledgment chime
+                # Update state to LISTENING and play acknowledgment chime
+                if router is not None:
+                    router.voice_state = "LISTENING"
+
                 try:
                     from src.audio.tts import _universal_audio_play
-                    _universal_audio_play(chime_audio, 16000, blocking=True)
+                    _universal_audio_play(wake_chime, 16000, blocking=True, volume_scale=1.0)
                 except Exception:
                     pass
 
@@ -239,7 +281,7 @@ def run_voice_loop(
                 recorded_speech = recorder.record_until_silence(
                     stream_generator(),
                     pre_roll_chunks=None,
-                    on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   "),
+                    on_chunk_recorded=(lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   ")) if sys.stdout.isatty() else None,
                 )
 
                 # Purge any residual chunks recorded while VAD was finishing
@@ -250,8 +292,20 @@ def run_voice_loop(
                         break
 
                 print()
+
+                # Play subtle processing blip to signal mic closed and reasoning started
+                try:
+                    from src.audio.tts import _universal_audio_play
+                    _universal_audio_play(processing_chime, 16000, blocking=False, volume_scale=1.0)
+                except Exception:
+                    pass
+                if router is not None:
+                    router.voice_state = "PROCESSING"
+
                 if recorded_speech is None or len(recorded_speech) < int(16000 * 0.4):
                     print("⚠️ No command detected or speech was too brief.")
+                    if router is not None:
+                        router.voice_state = "IDLE"
                 else:
                     duration = len(recorded_speech) / 16000
                     print(f"⚡ Transcribing ({duration:.2f}s audio)...")
@@ -261,6 +315,8 @@ def run_voice_loop(
 
                     if not user_text or user_text.strip() in (".", "..", "...", "...."):
                         print("⚠️ Unintelligible speech captured.")
+                        if router is not None:
+                            router.voice_state = "IDLE"
                     else:
                         print(f"\n🗣️  User Query: \"{user_text}\" (STT latency: {stt_latency:.0f}ms)")
 
@@ -281,6 +337,8 @@ def run_voice_loop(
 
                             # Synthesize and speak with full barge-in monitoring
                             if speak and tts:
+                                if router is not None:
+                                    router.voice_state = "SPEAKING"
                                 try:
                                     from src.audio.tts import play_speech_with_barge_in
                                     samples, sr = tts.synthesize(ctx.response_text)
@@ -301,10 +359,13 @@ def run_voice_loop(
                             if ctx.action_dispatched == "STOP_SPEECH":
                                 print("🤫 J.A.R.V.I.S. silenced as requested.\n")
 
+                if router is not None:
+                    router.voice_state = "IDLE"
+
                 # Follow-Up Listening Mode (no wake word required if context expects continuation)
                 follow_up_active = should_open_follow_up_window(ctx, router)
                 while follow_up_active:
-                    time.sleep(0.12)
+                    time.sleep(0.10)
                     while not audio_q.empty():
                         try:
                             audio_q.get_nowait()
@@ -313,6 +374,14 @@ def run_voice_loop(
                     pre_roll_chunks.clear()
 
                     print("💬 [Follow-Up Active] Listening (no wake word needed)...")
+                    if router is not None:
+                        router.voice_state = "LISTENING"
+
+                    try:
+                        from src.audio.tts import _universal_audio_play
+                        _universal_audio_play(followup_start_chime, 16000, blocking=True, volume_scale=1.0)
+                    except Exception:
+                        pass
 
                     def follow_up_stream():
                         while True:
@@ -324,15 +393,31 @@ def run_voice_loop(
                     recorded_follow_up = recorder.record_until_silence(
                         follow_up_stream(),
                         pre_roll_chunks=None,
-                        initial_speech_timeout_s=4.5,
-                        on_chunk_recorded=lambda el: sys.stdout.write(f"\r  🔴 Recording follow-up: {el:4.1f}s ...   "),
+                        initial_speech_timeout_s=3.0,
+                        on_chunk_recorded=(lambda el: sys.stdout.write(f"\r  🔴 Recording follow-up: {el:4.1f}s ...   ")) if sys.stdout.isatty() else None,
                     )
                     print()
 
                     if recorded_follow_up is None or len(recorded_follow_up) < int(16000 * 0.4):
                         print("💤 Follow-up window closed (returning to wake word).\n")
+                        try:
+                            from src.audio.tts import _universal_audio_play
+                            _universal_audio_play(followup_end_chime, 16000, blocking=False, volume_scale=1.0)
+                        except Exception:
+                            pass
+                        if router is not None:
+                            router.voice_state = "IDLE"
                         follow_up_active = False
                         break
+
+                    # Signal speech captured
+                    try:
+                        from src.audio.tts import _universal_audio_play
+                        _universal_audio_play(processing_chime, 16000, blocking=False, volume_scale=1.0)
+                    except Exception:
+                        pass
+                    if router is not None:
+                        router.voice_state = "PROCESSING"
 
                     duration = len(recorded_follow_up) / 16000
                     print(f"⚡ Transcribing follow-up ({duration:.2f}s audio)...")
@@ -342,6 +427,13 @@ def run_voice_loop(
 
                     if not follow_up_text or follow_up_text.strip() in (".", "..", "...", "...."):
                         print("💤 Silence/noise captured. Follow-up window closed.\n")
+                        try:
+                            from src.audio.tts import _universal_audio_play
+                            _universal_audio_play(followup_end_chime, 16000, blocking=False, volume_scale=1.0)
+                        except Exception:
+                            pass
+                        if router is not None:
+                            router.voice_state = "IDLE"
                         follow_up_active = False
                         break
 
@@ -352,11 +444,20 @@ def run_voice_loop(
                     if lower_f in ("no", "nevermind", "nothing", "stop", "cancel", "that's all", "thats all", "thank you", "thanks", "i'm good", "im good"):
                         print("🤖 Response:      \"Understood.\"\n")
                         if speak and tts:
+                            if router is not None:
+                                router.voice_state = "SPEAKING"
                             try:
                                 samples, sr = tts.synthesize("Understood.")
                                 play_speech_with_barge_in(samples, sr, detector=detector, audio_q=audio_q)
                             except Exception:
                                 pass
+                        try:
+                            from src.audio.tts import _universal_audio_play
+                            _universal_audio_play(followup_end_chime, 16000, blocking=False, volume_scale=1.0)
+                        except Exception:
+                            pass
+                        if router is not None:
+                            router.voice_state = "IDLE"
                         follow_up_active = False
                         break
 
@@ -375,6 +476,8 @@ def run_voice_loop(
                     if ctx.response_text:
                         print(f"🤖 Response:      \"{ctx.response_text}\"\n")
                         if speak and tts:
+                            if router is not None:
+                                router.voice_state = "SPEAKING"
                             try:
                                 samples, sr = tts.synthesize(ctx.response_text)
                                 barge_res = play_speech_with_barge_in(
@@ -393,6 +496,14 @@ def run_voice_loop(
                                 print(f"⚠️ TTS error: {e}")
 
                     follow_up_active = should_open_follow_up_window(ctx, router)
+                    if not follow_up_active:
+                        try:
+                            from src.audio.tts import _universal_audio_play
+                            _universal_audio_play(followup_end_chime, 16000, blocking=False, volume_scale=1.0)
+                        except Exception:
+                            pass
+                        if router is not None:
+                            router.voice_state = "IDLE"
 
                 # Purge buffer and cooldown to prevent hearing self
                 time.sleep(0.1)
@@ -400,12 +511,16 @@ def run_voice_loop(
                     audio_q.get_nowait()
                 pre_roll_chunks.clear()
                 detector.reset()
+                if router is not None:
+                    router.voice_state = "IDLE"
                 print("-" * 50)
                 print("👂 Listening for 'Hey Jarvis'...\n")
 
     except KeyboardInterrupt:
         print("\n\n👋 Voice loop stopped.")
     finally:
+        if router is not None:
+            router.voice_state = "IDLE"
         try:
             signal.signal(signal.SIGTERM, original_sigterm)
         except (ValueError, AttributeError):

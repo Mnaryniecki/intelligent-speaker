@@ -207,6 +207,7 @@ class HybridRouter:
         self.conversation_history: List[Dict[str, str]] = []
         self.last_turn_timestamp: float = 0.0
         self.conversation_timeout_s: float = 90.0  # Reset context after 90 seconds of inactivity
+        self.voice_state: str = "IDLE"
 
     def get_recent_history(self) -> List[Dict[str, str]]:
         """Retrieve recent conversation history if within the conversational timeout window."""
