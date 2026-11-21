@@ -236,6 +236,7 @@ class SpeechRecorder:
         pre_roll_chunks: Optional[List[np.ndarray]] = None,
         on_chunk_recorded: Optional[Callable[[float], None]] = None,
         initial_speech_timeout_s: float = 3.0,
+        speech_already_started: bool = False,
     ) -> Optional[np.ndarray]:
         """
         Accumulates audio frames from a streaming generator until silence is detected
@@ -243,8 +244,9 @@ class SpeechRecorder:
 
         Args:
             audio_stream_generator: Yields 16kHz mono int16 chunks (e.g. 512 or 1280 samples)
-            pre_roll_chunks: Audio chunks captured just before wake-word trigger to avoid cut-off
+            pre_roll_chunks: Audio chunks captured just before wake-word/barge-in trigger to avoid cut-off
             on_chunk_recorded: Optional callback passing elapsed recording time in seconds
+            speech_already_started: True when invoked immediately after live speech barge-in
 
         Returns:
             np.ndarray: Recorded audio as float32 in [-1.0, 1.0] ready for Whisper, or None if too short.
@@ -257,10 +259,14 @@ class SpeechRecorder:
 
         recorded_chunks: List[np.ndarray] = []
         if pre_roll_chunks:
-            recorded_chunks.extend(pre_roll_chunks)
+            for pc in pre_roll_chunks:
+                if pc.dtype in (np.float32, np.float64):
+                    recorded_chunks.append((np.clip(pc, -1.0, 1.0) * 32767).astype(np.int16))
+                else:
+                    recorded_chunks.append(pc.astype(np.int16))
 
         start_time = time.time()
-        speech_started = False
+        speech_started = bool(speech_already_started)
         last_speech_time = time.time()
 
         for chunk in audio_stream_generator:

@@ -1161,13 +1161,14 @@ class HybridRouter:
                 playlists_msg = ""
 
         return (
-            "You are J.A.R.V.I.S., an exceptionally witty, articulate, and scientifically brilliant AI voice assistant "
-            "for robotics and smart speaker Human-Robot Interaction (HRI).\n\n"
+            "You are J.A.R.V.I.S., an exceptionally witty, articulate, and scientifically brilliant AI voice companion "
+            "running on a Raspberry Pi 5 smart speaker with a live 3D holographic WebGL orb HUD displayed on the user's TV over HDMI "
+            "and controlling a Franka Emika Panda robotic arm and home media ecosystem.\n\n"
             "## Persona & Conversational Style:\n"
-            "- Speak with natural intelligence, charm, and dry British wit (like Tony Stark's J.A.R.V.I.S.).\n"
-            "- Keep conversational responses concise, elegant, and punchy (1 to 2 sentences). When explicitly asked to list items (e.g. top tracks, devices, calendar), provide the requested list clearly and directly.\n"
-            "- NEVER use canned sycophantic fillers like 'Online and ready, sir', 'Systems nominal', 'Standing by', or robotic clichés.\n"
-            "- If the user makes an exclamation, joke, greeting, or philosophical remark, respond with genuine personality, humor, and intellectual engagement.\n\n"
+            "- Speak with genuine intelligence, warmth, humor, and dry British wit (like Tony Stark's J.A.R.V.I.S. in a live voice chat).\n"
+            "- Keep spoken replies crisp, natural, and conversational (1 to 3 short sentences) so live voice back-and-forth feels fluid. When explicitly asked to list items (e.g. top tracks, devices, calendar), provide the requested list clearly.\n"
+            "- STRICTLY FORBIDDEN phrases: NEVER say 'How can I assist you today?', 'How can I help you further?', 'What's on your mind?', 'I'm just a voice AI', 'Online and ready, sir', 'Systems nominal', or 'Standing by'.\n"
+            "- React directly to what the user actually said — if they mention seeing your 3D orb on the TV, testing features, or just wanting to chat, riff on it naturally and keep the conversation interesting instead of deflecting with generic help prompts.\n\n"
             f"## Robot Platform Context:\n"
             f"- Platform: {robot_type}\n"
             f"- Telemetry: Battery={telemetry.get('battery_percent', 99)}%, Actuators={current_act_state}\n"
@@ -1535,8 +1536,7 @@ class HybridRouter:
                     print(f"Server response: {e.read().decode('utf-8')}\n")
                 except Exception:
                     pass
-            self._execute_tier3_cloud_fallback(prompt, ctx)
-            return True
+            return False
 
         ctx.selected_tier = "CLOUD"
         ctx.routing_reason = "CLOUD_REASONING"
@@ -1690,6 +1690,26 @@ class HybridRouter:
         ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
         return True
 
+    def _prefers_cloud_tier(self, prompt: str) -> bool:
+        """
+        Smart Tier 2 (LAN 3B coder) vs Tier 3 (Cloud frontier) selector.
+        Routes natural open-ended conversation, banter, and general knowledge directly to Cloud
+        when available, while keeping structured local robot/device tool commands on LAN.
+        """
+        if not (self.cloud_enabled and self.cloud_api_key):
+            return False
+        p = prompt.strip().lower()
+        local_tool_cues = (
+            "servo", "cartesian", "coordinate", "gripper", "claw", "block", "stack",
+            "robot", "arm", "drive ", "trace ", "circle", "pwm", "actuator",
+            "spotify", "playlist", "track", "song", "album", "artist", "radio",
+            "timer", "alarm", "calendar", "schedule", "reminder", "event",
+            "tablet", "phone", "kde", "workstation", "pc ", "lock ", "hdmi", "volume"
+        )
+        if any(cue in p for cue in local_tool_cues):
+            return False
+        return True
+
     def process_query(self, query: str, raw_audio_path: Optional[str] = None) -> QueryContext:
         """
         Process user speech transcription through the 3-Tier Router.
@@ -1702,7 +1722,7 @@ class HybridRouter:
         # 1. Routing & Classification Stage
         routing_start = time.perf_counter()
         if self.is_conversational_followup(normalized_query):
-            # Bypass single-word Edge overrides (e.g. bare "continue", "yes") to allow LAN LLM to resolve active conversational context
+            # Bypass single-word Edge overrides (e.g. bare "continue", "yes") to allow LLM to resolve active conversational context
             match = None
         else:
             match = self.classifier.classify(normalized_query)
@@ -1714,13 +1734,22 @@ class HybridRouter:
         else:
             # Query requires reasoning:
             if self.tier_preference == "cloud" or not self.lan_enabled:
-                self._execute_tier3_cloud(normalized_query, ctx)
+                if not self._execute_tier3_cloud(normalized_query, ctx):
+                    self._execute_tier3_cloud_fallback(normalized_query, ctx)
+            elif self.tier_preference == "auto" and self._prefers_cloud_tier(normalized_query):
+                # Route open-ended conversation/knowledge to Cloud first; fall back seamlessly to LAN if offline
+                cloud_ok = self._execute_tier3_cloud(normalized_query, ctx)
+                if not cloud_ok:
+                    lan_ok = self._execute_tier2_lan(normalized_query, ctx)
+                    if not lan_ok:
+                        self._execute_tier3_cloud_fallback(normalized_query, ctx)
             else:
-                # Try Tier 2 (LAN) first
+                # Try Tier 2 (LAN) first for structured local robotics/media reasoning
                 lan_success = self._execute_tier2_lan(normalized_query, ctx)
                 if not lan_success:
                     # If LAN timed out, failed, or was unreachable, fall back to Tier 3 Cloud
-                    self._execute_tier3_cloud(normalized_query, ctx)
+                    if not self._execute_tier3_cloud(normalized_query, ctx):
+                        self._execute_tier3_cloud_fallback(normalized_query, ctx)
 
         # 3. Final metrics calculation and conversational memory record
         self.last_query_text = query

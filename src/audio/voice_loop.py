@@ -71,10 +71,31 @@ def generate_followup_end_chime(sample_rate: int = 16000) -> np.ndarray:
     return (np.concatenate([s1, s2]) * 0.28).astype(np.float32)
 
 
+def _is_self_echo_transcript(transcript: str, last_response: str) -> bool:
+    """
+    Guards against residual speaker/TV echo leaking into the follow-up window right after
+    Jarvis finishes speaking. Returns True if most words in a short transcript match the
+    just-spoken assistant reply.
+    """
+    import re
+    if not transcript or not last_response:
+        return False
+    t_words = re.findall(r"[a-z0-9']+", transcript.lower())
+    r_words = re.findall(r"[a-z0-9']+", last_response.lower())
+    if not t_words or not r_words:
+        return False
+    if len(t_words) <= 10:
+        r_tail = set(r_words[-18:])
+        overlap = sum(1 for w in t_words if w in r_tail) / len(t_words)
+        if overlap >= 0.70 and len(t_words) >= 2:
+            return True
+    return False
+
+
 def should_open_follow_up_window(ctx, router) -> bool:
     """
-    Determines if J.A.R.V.I.S. should keep listening for a follow-up command
-    without requiring the user to say 'Hey Jarvis' again.
+    Determines if J.A.R.V.I.S. should keep listening for a natural Gemini-Live-style
+    follow-up turn without requiring the user to say 'Hey Jarvis' again.
     """
     if not ctx or not ctx.response_text:
         return False
@@ -83,7 +104,8 @@ def should_open_follow_up_window(ctx, router) -> bool:
     # 1. Closed discrete actions that should NEVER keep the mic open
     closed_actions = (
         "STOP_SPEECH", "MEDIA_STOP", "EMERGENCY_STOP", "LOCK_PC", "MEDIA_PAUSE",
-        "SET_VOLUME", "SET_AUDIO_OUTPUT", "SET_SERVO_ANGLE", "MOVE_CARTESIAN", "SET_GRIPPER",
+        "SET_VOLUME", "VOLUME_UP", "VOLUME_DOWN", "SET_AUDIO_OUTPUT", "SET_LAN_REASONING",
+        "SET_SERVO_ANGLE", "MOVE_CARTESIAN", "SET_GRIPPER",
         "SYSTEM_PING", "RING_DEVICE", "PLAY_PLAYLIST", "play_playlist",
         "MEDIA_PLAY", "play_music", "play_user_favorites"
     )
@@ -92,13 +114,17 @@ def should_open_follow_up_window(ctx, router) -> bool:
 
     # 2. Spoken completion or termination phrases
     termination_cues = (
-        "goodbye", "goodnight", "bye", "silenced", "stopped", "standing by",
-        "volume set", "gripper", "playing", "started playback"
+        "goodbye", "goodnight", "bye", "silenced", "standing by",
+        "volume set", "gripper", "playing", "started playback", "audio output switched"
     )
     if any(term in resp for term in termination_cues):
         return False
 
-    # 3. Explicit questions or requests for clarification/confirmation ALWAYS open follow-up
+    # 3. Conversational Tier 2 (LAN) and Tier 3 (CLOUD) replies stay in live chat mode automatically
+    if getattr(ctx, "selected_tier", None) in ("CLOUD", "LAN") and getattr(ctx, "action_dispatched", None) in (None, "", "NONE"):
+        return True
+
+    # 4. Explicit questions or requests for clarification/confirmation ALWAYS open follow-up
     if "?" in resp:
         return True
     if any(cue in resp for cue in ("confirm", "ready to proceed", "what else", "anything else", "should i", "would you like", "let me know", "which one", "try again")):
@@ -261,6 +287,8 @@ def run_voice_loop(
             pre_roll_chunks = []
             max_pre_roll = 4  # keep ~320ms before wake word
             pending_barge_in = False
+            pending_speech_barge_in = False
+            pending_barge_pre_roll = None
             last_nearmiss_log = 0.0
 
             while True:
@@ -290,6 +318,11 @@ def run_voice_loop(
                 else:
                     pending_barge_in = False
 
+                is_live_speech_interrupt = pending_speech_barge_in
+                captured_barge_pre_roll = pending_barge_pre_roll
+                pending_speech_barge_in = False
+                pending_barge_pre_roll = None
+
                 # Acoustic ducking: pause any active music so mic records clean command audio
                 was_music_playing = False
                 if router and hasattr(router, "services") and hasattr(router.services, "media"):
@@ -302,29 +335,32 @@ def run_voice_loop(
                     except Exception as e:
                         logger.debug(f"Failed to duck music playback: {e}")
 
-                # Immediately clear detector and purge queue
+                # Immediately clear detector
                 detector.reset(cooldown_seconds=0.0)
 
-                # Update state to LISTENING and play acknowledgment chime
+                # Update state to LISTENING
                 if router is not None:
                     router.voice_state = "LISTENING"
 
-                try:
-                    from src.audio.tts import _universal_audio_play
-                    _universal_audio_play(wake_chime, 16000, blocking=True, volume_scale=1.0)
-                except Exception:
-                    pass
-
-                # Purge chime audio and wake-phrase from queue before recording command
-                time.sleep(0.05)
-                while not audio_q.empty():
+                if not is_live_speech_interrupt:
+                    # Play acknowledgment chime only on wake-word trigger (skip during live speech interruption!)
                     try:
-                        audio_q.get_nowait()
+                        from src.audio.tts import _universal_audio_play
+                        _universal_audio_play(wake_chime, 16000, blocking=True, volume_scale=1.0)
                     except Exception:
-                        break
-                pre_roll_chunks.clear()
+                        pass
 
-                print("🎙️ Listening to command...")
+                    # Purge chime audio and wake-phrase from queue before recording command
+                    time.sleep(0.05)
+                    while not audio_q.empty():
+                        try:
+                            audio_q.get_nowait()
+                        except Exception:
+                            break
+                    pre_roll_chunks.clear()
+                    print("🎙️ Listening to command...")
+                else:
+                    print("🎙️ Capturing live interruption...")
 
                 def stream_generator():
                     while True:
@@ -335,7 +371,8 @@ def run_voice_loop(
 
                 recorded_speech = recorder.record_until_silence(
                     stream_generator(),
-                    pre_roll_chunks=None,
+                    pre_roll_chunks=captured_barge_pre_roll if is_live_speech_interrupt else None,
+                    speech_already_started=is_live_speech_interrupt,
                     on_chunk_recorded=(lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   ")) if sys.stdout.isatty() else None,
                 )
 
@@ -357,6 +394,9 @@ def run_voice_loop(
                 if router is not None:
                     router.voice_state = "PROCESSING"
 
+                prev_response_text = getattr(router, "last_response_text", "") if router is not None else ""
+                ctx = None
+
                 if recorded_speech is None or len(recorded_speech) < int(16000 * 0.4):
                     print("⚠️ No command detected or speech was too brief.")
                     if router is not None:
@@ -370,6 +410,10 @@ def run_voice_loop(
 
                     if not user_text or user_text.strip() in (".", "..", "...", "...."):
                         print("⚠️ Unintelligible speech captured.")
+                        if router is not None:
+                            router.voice_state = "IDLE"
+                    elif is_live_speech_interrupt and _is_self_echo_transcript(user_text, prev_response_text):
+                        print(f"🛡️ Discarded residual self-echo interruption: \"{user_text}\"")
                         if router is not None:
                             router.voice_state = "IDLE"
                     else:
@@ -404,9 +448,13 @@ def run_voice_loop(
                                         audio_q=audio_q,
                                         wake_threshold=0.45,
                                         allow_keyboard_interrupt=True,
+                                        vad=recorder.vad,
+                                        enable_speech_barge_in=True,
                                     )
                                     if barge_res.get("barge_in"):
                                         pending_barge_in = True
+                                        pending_speech_barge_in = bool(barge_res.get("speech_barge_in"))
+                                        pending_barge_pre_roll = barge_res.get("pre_roll")
                                         continue
                                 except Exception as tts_err:
                                     print(f"⚠️ TTS error: {tts_err}")
@@ -423,10 +471,17 @@ def run_voice_loop(
                 if router is not None:
                     router.voice_state = "IDLE"
 
-                # Follow-Up Listening Mode (no wake word required if context expects continuation)
+                # Continuous Live Voice Chat Mode (Gemini Live style: keeps listening seamlessly)
                 follow_up_active = should_open_follow_up_window(ctx, router)
+                live_chat_timeout_s = 6.5
                 while follow_up_active:
-                    time.sleep(0.10)
+                    # Wait for speaker/HDMI TV acoustic tail to decay before opening live mic
+                    try:
+                        from src.audio.tts import get_audio_output
+                        tail_wait = 0.28 if get_audio_output() == "tv" else 0.16
+                    except Exception:
+                        tail_wait = 0.18
+                    time.sleep(tail_wait)
                     while not audio_q.empty():
                         try:
                             audio_q.get_nowait()
@@ -434,15 +489,9 @@ def run_voice_loop(
                             break
                     pre_roll_chunks.clear()
 
-                    print("💬 [Follow-Up Active] Listening (no wake word needed)...")
+                    print("💬 [Live Chat Active] Listening (no wake word needed)...")
                     if router is not None:
                         router.voice_state = "LISTENING"
-
-                    try:
-                        from src.audio.tts import _universal_audio_play
-                        _universal_audio_play(followup_start_chime, 16000, blocking=True, volume_scale=1.0)
-                    except Exception:
-                        pass
 
                     def follow_up_stream():
                         while True:
@@ -454,13 +503,13 @@ def run_voice_loop(
                     recorded_follow_up = recorder.record_until_silence(
                         follow_up_stream(),
                         pre_roll_chunks=None,
-                        initial_speech_timeout_s=3.0,
-                        on_chunk_recorded=(lambda el: sys.stdout.write(f"\r  🔴 Recording follow-up: {el:4.1f}s ...   ")) if sys.stdout.isatty() else None,
+                        initial_speech_timeout_s=live_chat_timeout_s,
+                        on_chunk_recorded=(lambda el: sys.stdout.write(f"\r  🔴 Recording live turn: {el:4.1f}s ...   ")) if sys.stdout.isatty() else None,
                     )
                     print()
 
                     if recorded_follow_up is None or len(recorded_follow_up) < int(16000 * 0.4):
-                        print("💤 Follow-up window closed (returning to wake word).\n")
+                        print("💤 Live chat window closed (returning to wake word).\n")
                         try:
                             from src.audio.tts import _universal_audio_play
                             _universal_audio_play(followup_end_chime, 16000, blocking=False, volume_scale=1.0)
@@ -471,12 +520,6 @@ def run_voice_loop(
                         follow_up_active = False
                         break
 
-                    # Signal speech captured
-                    try:
-                        from src.audio.tts import _universal_audio_play
-                        _universal_audio_play(processing_chime, 16000, blocking=False, volume_scale=1.0)
-                    except Exception:
-                        pass
                     if router is not None:
                         router.voice_state = "PROCESSING"
 
@@ -487,29 +530,32 @@ def run_voice_loop(
                     stt_lat = (time.perf_counter() - t0) * 1000.0
 
                     if not follow_up_text or follow_up_text.strip() in (".", "..", "...", "...."):
-                        print("💤 Silence/noise captured. Follow-up window closed.\n")
-                        try:
-                            from src.audio.tts import _universal_audio_play
-                            _universal_audio_play(followup_end_chime, 16000, blocking=False, volume_scale=1.0)
-                        except Exception:
-                            pass
+                        print("💤 Silence/noise captured. Live chat window closed.\n")
                         if router is not None:
                             router.voice_state = "IDLE"
                         follow_up_active = False
                         break
 
+                    # Self-echo transcript guard: discard residual tail of Jarvis's own voice
+                    if ctx and _is_self_echo_transcript(follow_up_text, getattr(ctx, "response_text", "")):
+                        print(f"🛡️ Discarded residual self-echo: \"{follow_up_text}\"")
+                        continue
+
                     print(f"\n🗣️  User Follow-up: \"{follow_up_text}\" (STT latency: {stt_lat:.0f}ms)")
 
                     # Check for explicit conversation termination words
                     lower_f = follow_up_text.strip().lower()
-                    if lower_f in ("no", "nevermind", "nothing", "stop", "cancel", "that's all", "thats all", "thank you", "thanks", "i'm good", "im good"):
+                    if any(w in lower_f for w in ("conversation", "chat mode", "keep talking", "let's chat", "lets chat")):
+                        live_chat_timeout_s = 10.0
+
+                    if lower_f in ("no", "nevermind", "nothing", "stop", "cancel", "that's all", "thats all", "thank you", "thanks", "i'm good", "im good", "goodbye", "bye", "stop listening", "end conversation"):
                         print("🤖 Response:      \"Understood.\"\n")
                         if speak and tts:
                             if router is not None:
                                 router.voice_state = "SPEAKING"
                             try:
                                 samples, sr = tts.synthesize("Understood.")
-                                play_speech_with_barge_in(samples, sr, detector=detector, audio_q=audio_q)
+                                play_speech_with_barge_in(samples, sr, detector=detector, audio_q=audio_q, vad=recorder.vad, enable_speech_barge_in=False)
                             except Exception:
                                 pass
                         try:
@@ -548,9 +594,13 @@ def run_voice_loop(
                                     audio_q=audio_q,
                                     wake_threshold=0.45,
                                     allow_keyboard_interrupt=True,
+                                    vad=recorder.vad,
+                                    enable_speech_barge_in=True,
                                 )
                                 if barge_res.get("barge_in"):
                                     pending_barge_in = True
+                                    pending_speech_barge_in = bool(barge_res.get("speech_barge_in"))
+                                    pending_barge_pre_roll = barge_res.get("pre_roll")
                                     follow_up_active = False
                                     break
                             except Exception as e:

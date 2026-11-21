@@ -106,20 +106,20 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.volume_pattern = re.compile(
-            r"(?:(?:set|change|turn|put|make)\s+)?(?:(?:the|your|my|jarvis(?:'s)?)\s+)?(?:(?:speaker|voice|tts)\s+)?volume\s+(?:to\s+|at\s+)?(\d+)\s*(?:%|percent)?",
+            r"(?:(?:set|change|turn|put|make)\s+)?(?:(?:the|your|my|jarvis(?:'s)?)\s+)?(?:(?:speaker|voice|tts|hdmi|tv|audio)\s+)?volume\s+(?:to\s+|at\s+)?(\d+)\s*(?:%|percent)?",
             re.IGNORECASE
         )
         self.volume_max_pattern = re.compile(
-            r"\b(?:max(?:imum)?|full)\s+(?:out\s+)?(?:(?:the|your|my|them)\s+)?(?:(?:speaker|voice|tts)\s+)?volume\b|"
-            r"\b(?:(?:speaker|voice|tts)\s+)?volume\s+(?:up\s+)?(?:to\s+(?:the\s+)?)?(?:max(?:imum)?|full)\b",
+            r"\b(?:max(?:imum)?|full)\s+(?:out\s+)?(?:(?:the|your|my|them)\s+)?(?:(?:speaker|voice|tts|hdmi|tv|audio)\s+)?volume\b|"
+            r"\b(?:(?:speaker|voice|tts|hdmi|tv|audio)\s+)?volume\s+(?:up\s+)?(?:to\s+(?:the\s+)?)?(?:max(?:imum)?|full)\b",
             re.IGNORECASE
         )
         self.volume_up_pattern = re.compile(
-            r"(?:(?:turn|crank|bump|put|bring)\s+(?:up\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound)|(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound|it)\s+up)|(?:increase|raise|boost|up)\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound)|volume\s+up|(?:speak|talk|be|make\s+yourself|get)\s+(?:a\s+(?:little|bit)\s+)?louder|^louder$)(?:\s+by\s+(\d+)\s*(?:%|percent)?)?",
+            r"(?:(?:turn|crank|bump|put|bring)\s+(?:up\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts|hdmi|tv|audio)\s+)?(?:volume|sound)|(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts|hdmi|tv|audio)\s+)?(?:volume|sound|it)\s+up)|(?:increase|raise|boost|up)\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts|hdmi|tv|audio)\s+)?(?:volume|sound)|volume\s+up|(?:speak|talk|be|make\s+yourself|get)\s+(?:a\s+(?:little|bit)\s+)?louder|^louder$)(?:\s+by\s+(\d+)\s*(?:%|percent)?)?",
             re.IGNORECASE
         )
         self.volume_down_pattern = re.compile(
-            r"(?:(?:turn|bring|put)\s+(?:down\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound)|(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound|it)\s+down)|(?:decrease|lower|reduce)\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts)\s+)?(?:volume|sound)|volume\s+down|(?:speak|talk|be|make\s+yourself|get)\s+(?:a\s+(?:little|bit)\s+)?(?:quieter|softer|lower)|^(?:quieter|softer)$)(?:\s+by\s+(\d+)\s*(?:%|percent)?)?",
+            r"(?:(?:turn|bring|put)\s+(?:down\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts|hdmi|tv|audio)\s+)?(?:volume|sound)|(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts|hdmi|tv|audio)\s+)?(?:volume|sound|it)\s+down)|(?:decrease|lower|reduce)\s+(?:(?:the|your|my)\s+)?(?:(?:speaker|voice|tts|hdmi|tv|audio)\s+)?(?:volume|sound)|volume\s+down|(?:speak|talk|be|make\s+yourself|get)\s+(?:a\s+(?:little|bit)\s+)?(?:quieter|softer|lower)|^(?:quieter|softer)$)(?:\s+by\s+(\d+)\s*(?:%|percent)?)?",
             re.IGNORECASE
         )
         self.current_song_pattern = re.compile(

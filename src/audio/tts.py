@@ -765,22 +765,34 @@ def play_speech_with_barge_in(
     wake_threshold: float = 0.45,
     allow_keyboard_interrupt: bool = True,
     volume_scale: Optional[float] = None,
+    vad=None,
+    enable_speech_barge_in: bool = True,
 ) -> Dict[str, Any]:
     """
     Plays speech waveform while continuously monitoring for:
-    1. Wake-word barge-in ("Hey Jarvis" spoken by user during speech).
-    2. Keyboard barge-in (user presses any key or Ctrl+C in terminal).
-
-    Requires 2 consecutive chunks (160ms) exceeding wake_threshold (default 0.45)
-    to confirm genuine human speech and prevent any transient/echo false triggers.
+    1. Wake-word barge-in ("Hey Jarvis" spoken by user during speech — 100% echo-immune).
+    2. Echo-safe double-talk speech barge-in (Gemini Live style: user speaks clearly over
+       Jarvis's calibrated speaker/TV echo floor, detected via Silero VAD + adaptive reference
+       TTS envelope gating). Preserves ~480ms pre-roll audio so the user's opening words are never lost.
+    3. Keyboard barge-in (user presses any key or Ctrl+C in terminal).
     """
     if samples is None or len(samples) == 0:
-        return {"interrupted": False, "barge_in": False}
+        return {"interrupted": False, "barge_in": False, "speech_barge_in": False}
 
     # 1. Stop any residual playback
     stop_speaking()
 
-    # 2. Flush audio_q completely to eliminate stale chunks from recording / LLM latency
+    # 2. Pre-compute 80ms RMS envelope of the outgoing TTS waveform for echo-ratio gating
+    frame_len = max(1, int(sample_rate * 0.08))
+    n_frames = max(1, int(np.ceil(len(samples) / frame_len)))
+    tts_env_frames = np.zeros(n_frames, dtype=np.float32)
+    eff_scale = get_tts_volume_scale() if volume_scale is None else float(volume_scale)
+    for fi in range(n_frames):
+        seg = samples[fi * frame_len : (fi + 1) * frame_len] * eff_scale
+        if len(seg) > 0:
+            tts_env_frames[fi] = float(np.sqrt(np.mean(np.square(np.tanh(seg) * 0.96))))
+
+    # 3. Flush audio_q completely to eliminate stale chunks from recording / LLM latency
     if audio_q is not None:
         while not audio_q.empty():
             try:
@@ -788,15 +800,21 @@ def play_speech_with_barge_in(
             except Exception:
                 break
 
-    # 3. Thoroughly purge detector sliding window and prediction buffers
+    # 4. Thoroughly purge detector & VAD sliding windows
     if detector is not None:
         detector.reset(cooldown_seconds=0.0)
+    if vad is not None:
+        try:
+            vad.reset_states()
+        except Exception:
+            pass
 
-    # 4. Start non-blocking playback
+    # 5. Start non-blocking playback
+    play_start = time.perf_counter()
     _universal_audio_play(samples, sample_rate, blocking=False, volume_scale=volume_scale)
 
-    # 5. Brief grace period (150ms) to allow audio output pipeline to establish
-    time.sleep(0.15)
+    # 6. Brief grace period (180ms) to allow audio output pipeline to establish
+    time.sleep(0.18)
     if audio_q is not None:
         while not audio_q.empty():
             try:
@@ -840,7 +858,15 @@ def play_speech_with_barge_in(
                 pass
             return None
 
-    consecutive_hits = 0
+    consecutive_wake_hits = 0
+    consecutive_speech_hits = 0
+    barge_pre_roll = []
+    max_barge_pre_roll = 6  # ~480ms rolling buffer so interrupting words aren't clipped
+    # Adaptive echo coupling calibration (ratio of mic RMS to outgoing TTS RMS)
+    echo_ratio_peak = 0.25 if _audio_output_target == "tv" else 0.18
+    calibration_end_s = 0.55  # Calibrate echo floor during first ~550ms of playback
+    # Lookback window covers both I2S (~60ms) and HDMI TV (~260ms) acoustic propagation lag
+    lag_back_frames = 5 if _audio_output_target == "tv" else 3
 
     with NonBlockingKeyReader() as key_reader:
         try:
@@ -851,39 +877,107 @@ def play_speech_with_barge_in(
                     if key is not None:
                         stop_speaking()
                         print("\n🛑 Speech stopped by user.")
-                        return {"interrupted": True, "barge_in": False, "key": key}
+                        return {"interrupted": True, "barge_in": False, "speech_barge_in": False, "key": key}
 
-                # 2. Check wake-word barge-in from mic queue
-                if audio_q is not None and detector is not None:
+                # 2. Check wake-word + echo-safe speech barge-in from mic queue
+                if audio_q is not None and (detector is not None or (vad is not None and enable_speech_barge_in)):
                     while not audio_q.empty():
                         try:
                             chunk = audio_q.get_nowait()
                         except queue.Empty:
                             break
 
-                        scores = detector.predict(chunk)
-                        target_key = getattr(detector, "target_key", "hey_jarvis")
-                        score = float(scores.get(target_key, 0.0) if scores else 0.0)
+                        barge_pre_roll.append(chunk)
+                        if len(barge_pre_roll) > max_barge_pre_roll:
+                            barge_pre_roll.pop(0)
 
-                        if score >= wake_threshold:
-                            consecutive_hits += 1
-                            if consecutive_hits >= 2:
-                                stop_speaking()
-                                if hasattr(detector, "reset"):
-                                    detector.reset(cooldown_seconds=0.0)
-                                print(f"\n\n🚨 >>> WAKE-WORD BARGE-IN! ('{target_key}', confidence: {score:.3f}) <<<")
-                                return {"interrupted": True, "barge_in": True, "wake_word": target_key, "score": score}
-                        else:
-                            consecutive_hits = 0
+                        # 2a. Wake-word barge-in ("Hey Jarvis") — always echo-immune
+                        if detector is not None:
+                            scores = detector.predict(chunk)
+                            target_key = getattr(detector, "target_key", "hey_jarvis")
+                            score = float(scores.get(target_key, 0.0) if scores else 0.0)
+
+                            if score >= wake_threshold:
+                                consecutive_wake_hits += 1
+                                if consecutive_wake_hits >= 2:
+                                    stop_speaking()
+                                    if hasattr(detector, "reset"):
+                                        detector.reset(cooldown_seconds=0.0)
+                                    print(f"\n\n🚨 >>> WAKE-WORD BARGE-IN! ('{target_key}', confidence: {score:.3f}) <<<")
+                                    return {"interrupted": True, "barge_in": True, "speech_barge_in": False, "wake_word": target_key, "score": score}
+                            else:
+                                consecutive_wake_hits = 0
+
+                        # 2b. Echo-safe double-talk speech barge-in (Gemini Live style)
+                        if vad is not None and enable_speech_barge_in:
+                            elapsed = time.perf_counter() - play_start
+                            cur_fi = int(elapsed / 0.08)
+                            lo_fi = max(0, cur_fi - lag_back_frames)
+                            hi_fi = min(n_frames, cur_fi + 2)
+                            peak_tts_env = float(np.max(tts_env_frames[lo_fi:hi_fi])) if lo_fi < hi_fi else 0.0
+
+                            if chunk.dtype in (np.float32, np.float64):
+                                chunk_f32 = chunk.astype(np.float32)
+                                chunk_i16 = (np.clip(chunk_f32, -1.0, 1.0) * 32767).astype(np.int16)
+                            else:
+                                chunk_i16 = chunk.astype(np.int16)
+                                chunk_f32 = chunk_i16.astype(np.float32) / 32768.0
+
+                            mic_rms = float(np.sqrt(np.mean(np.square(chunk_f32)))) if len(chunk_f32) > 0 else 0.0
+
+                            # Calibrate room/speaker echo coupling during initial playback window
+                            if elapsed <= calibration_end_s:
+                                if peak_tts_env > 0.06:
+                                    observed_ratio = min(2.0, mic_rms / max(peak_tts_env, 1e-4))
+                                    echo_ratio_peak = max(echo_ratio_peak, observed_ratio)
+                                continue
+
+                            # Run Silero VAD on 512-sample sub-frames
+                            vad_max = 0.0
+                            try:
+                                for si in range(0, len(chunk_i16) - 512 + 1, 512):
+                                    vad(chunk_i16[si : si + 512])
+                                    v_score = float(vad.prediction_buffer[-1])
+                                    if v_score > vad_max:
+                                        vad_max = v_score
+                            except Exception:
+                                vad_max = 0.0
+
+                            expected_echo = peak_tts_env * echo_ratio_peak
+                            # Double-talk requires high VAD confidence AND strong energy margin above calibrated echo
+                            # (or clear human speech during a silent gap between Jarvis's sentences)
+                            is_gap_speech = (peak_tts_env < 0.025 and mic_rms >= 0.045)
+                            is_double_talk = (mic_rms >= max(expected_echo * 2.35, 0.065))
+
+                            if vad_max >= 0.72 and (is_gap_speech or is_double_talk):
+                                consecutive_speech_hits += 1
+                                if consecutive_speech_hits >= 4:  # ~320ms sustained human interruption
+                                    stop_speaking()
+                                    if detector is not None and hasattr(detector, "reset"):
+                                        detector.reset(cooldown_seconds=0.0)
+                                    print(f"\n\n🎙️ >>> LIVE SPEECH BARGE-IN! (vad={vad_max:.2f}, rms={mic_rms:.3f} vs echo={expected_echo:.3f}) <<<")
+                                    return {
+                                        "interrupted": True,
+                                        "barge_in": True,
+                                        "speech_barge_in": True,
+                                        "pre_roll": list(barge_pre_roll),
+                                    }
+                            else:
+                                consecutive_speech_hits = 0
+                                # Slowly adapt echo ratio upward if steady TTS playback leaks slightly louder
+                                if peak_tts_env > 0.08 and vad_max < 0.65:
+                                    obs = min(2.0, mic_rms / max(peak_tts_env, 1e-4))
+                                    if obs > echo_ratio_peak:
+                                        echo_ratio_peak = echo_ratio_peak * 0.85 + obs * 0.15
 
                 time.sleep(0.015)
         except KeyboardInterrupt:
             stop_speaking()
             print("\n🛑 Speech interrupted by user.")
-            return {"interrupted": True, "barge_in": False, "key": "ctrl-c"}
+            return {"interrupted": True, "barge_in": False, "speech_barge_in": False, "key": "ctrl-c"}
 
     stop_speaking()
-    return {"interrupted": False, "barge_in": False}
+    return {"interrupted": False, "barge_in": False, "speech_barge_in": False}
 
 
 class QwenTTS:

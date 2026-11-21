@@ -124,7 +124,7 @@ class WhisperTranscriber:
             "timer, calendar, diagnostics, status, test, 6arelyhuman, d3r, kets4eki."
         ),
         beam_size: Optional[int] = None,
-        vad_filter: bool = False
+        vad_filter: bool = True
     ) -> str:
         """
         Transcribes audio from a file path or raw bytes to text.

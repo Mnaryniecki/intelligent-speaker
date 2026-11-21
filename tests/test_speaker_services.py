@@ -274,6 +274,29 @@ def test_audio_output_switching_tier1_and_api(tmp_path):
     assert get_audio_output() == "speaker"
     assert "speaker" in ctx_spk.response_text.lower()
 
+    # HDMI volume command must hit Tier 1 EDGE directly (not hallucinate on LLM)
+    ctx_hdmi_vol = router.process_query("Can you increase the HDMI volume")
+    assert ctx_hdmi_vol.selected_tier == "EDGE"
+    assert ctx_hdmi_vol.action_dispatched == "VOLUME_UP"
+    assert services.media.volume == 85
+
+
+def test_live_chat_routing_and_self_echo_guard():
+    """Verify conversational queries prefer Cloud when enabled and residual self-echo is filtered."""
+    from src.audio.voice_loop import _is_self_echo_transcript
+
+    router = HybridRouter()
+    router.cloud_enabled = True
+    router.cloud_api_key = "test-key"
+    assert router._prefers_cloud_tier("Oh, I can see you now on my TV") is True
+    assert router._prefers_cloud_tier("I just want to have a conversation") is True
+    assert router._prefers_cloud_tier("move the robotic arm to x 20 y 10") is False
+    assert router._prefers_cloud_tier("set a timer for five minutes") is False
+
+    # Self-echo guard rejects tail of Jarvis's own voice, accepts real user speech
+    assert _is_self_echo_transcript("see you on the TV too", "Great to see you on the TV too!") is True
+    assert _is_self_echo_transcript("actually switch back to the speaker", "Great to see you on the TV too!") is False
+
 
 def test_device_media_and_spotify_403_fallback(tmp_path, monkeypatch):
     """Ensure tablet video commands route to KDE Connect on Tier 1 and Spotify 403 falls back cleanly."""

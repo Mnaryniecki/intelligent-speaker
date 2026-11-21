@@ -21,7 +21,7 @@ hardware:
 audio:
   whisper_model: "base"
   whisper_language: "en"
-  whisper_beam_size: 5
+  whisper_beam_size: 1
   compute_type: "float16" # use "int8" when deployed to Raspberry Pi 5
   device: "cuda"          # "cpu" on Raspberry Pi 5
   sample_rate: 16000
@@ -47,7 +47,7 @@ wakeword:
   debounce_seconds: 1.5
   inference_framework: "onnx"
   vad_threshold: 0.0
-  silence_timeout_s: 1.2
+  silence_timeout_s: 0.85
   max_speech_s: 10.0
 
 
