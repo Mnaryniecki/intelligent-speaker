@@ -118,7 +118,16 @@ def should_open_follow_up_window(ctx, router) -> bool:
     if getattr(ctx, "action_dispatched", None) in closed_actions:
         return False
 
-    # 2. User explicitly wrapping up / telling Jarvis to idle or chill
+    # 2. User explicitly wrapping up / telling Jarvis to idle, chill, or giving a terse closing dismissal
+    clean_uq = user_q.strip(" .,!?;:\"'")
+    terse_closers = {
+        "sure", "ok", "okay", "alright", "fine", "cool", "whatever", "fair enough",
+        "nice", "right", "got it", "understood", "noted", "yeah", "yep", "yup", "k",
+        "you done", "we're done", "were done", "done"
+    }
+    if clean_uq in terse_closers and "?" not in resp:
+        return False
+
     user_wrap_cues = (
         "just chill", "chill out", "go to sleep", "back to sleep", "stand down",
         "stand by", "that's all", "thats all", "that's it", "thats it",
