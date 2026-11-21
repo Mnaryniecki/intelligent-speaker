@@ -13,6 +13,24 @@ import numpy as np
 from pathlib import Path
 from typing import Optional
 
+# Patch PyAV 14+ compatibility where metadata_errors was removed from av.open
+try:
+    import av
+    _orig_av_open = av.open
+
+    def _safe_av_open(*args, **kwargs):
+        try:
+            return _orig_av_open(*args, **kwargs)
+        except TypeError as e:
+            if "metadata_errors" in str(e):
+                kwargs.pop("metadata_errors", None)
+                return _orig_av_open(*args, **kwargs)
+            raise
+
+    av.open = _safe_av_open
+except ImportError:
+    pass
+
 logger = logging.getLogger("voice_loop")
 
 

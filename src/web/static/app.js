@@ -625,10 +625,10 @@ async function startRecording() {
     systemState = 'listening';
 
     micBtn.classList.add('listening');
-    systemStateLabel.textContent = 'LISTENING... (Click mic to finish & send)';
-    responseText.textContent = "Listening... Speak naturally, then click the mic button again when finished.";
+    systemStateLabel.textContent = 'LISTENING... (Speak now)';
+    responseText.textContent = "Listening... Speak naturally (submits automatically when you finish speaking, or click mic to send).";
 
-    // Voice Activity Detection (VAD) via Web Audio API (Optional Auto-Send)
+    // Voice Activity Detection (VAD) via Web Audio API (Auto-Send on natural silence)
     let speechDetected = false;
     let silenceStartTime = null;
     let vadAudioCtx = null;
@@ -659,21 +659,21 @@ async function startRecording() {
         const micLevel = sum / (vadData.length * 255.0);
 
         const autoSilenceCheckbox = document.getElementById('auto-silence-checkbox');
-        const autoSilenceActive = autoSilenceCheckbox ? autoSilenceCheckbox.checked : false;
+        const autoSilenceActive = autoSilenceCheckbox ? autoSilenceCheckbox.checked : true;
 
-        if (micLevel > 0.03) {
+        if (micLevel > 0.02) {
           // User is actively speaking
           speechDetected = true;
           silenceStartTime = null;
-          systemStateLabel.textContent = 'LISTENING... (Voice detected - click mic to send)';
+          systemStateLabel.textContent = 'LISTENING... (Voice detected)';
         } else {
           // Silence or natural pause
           if (autoSilenceActive && speechDetected) {
             if (silenceStartTime === null) {
               silenceStartTime = Date.now();
-            } else if (Date.now() - silenceStartTime > 3000) {
-              // 3.0s of sustained silence after speech when auto-stop is enabled
-              console.log("Natural silence detected for 3.0s after speech. Submitting.");
+            } else if (Date.now() - silenceStartTime > 1600) {
+              // 1.6s of natural silence after speech -> submit
+              console.log("Natural silence detected for 1.6s after speech. Submitting.");
               clearInterval(vadInterval);
               stopRecording();
             }
