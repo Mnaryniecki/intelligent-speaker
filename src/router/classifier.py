@@ -81,7 +81,7 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.media_prev_pattern = re.compile(
-            r"^(?:(?:previous|prev|back)(?:\s+(?:the\s+|this\s+)?(?:music|playback|audio|song|track))?|go\s+back|last\s+song)[.!?]*$",
+            r"^(?:(?:(?:go\s+)?back|previous|prev)(?:\s+(?:to\s+)?(?:the\s+|this\s+)?(?:previous\s+|last\s+)?(?:music|playback|audio|song|track))?|go\s+(?:back\s+)?to\s+(?:the\s+)?(?:start|beginning)(?:\s+of\s+(?:this\s+)?(?:song|track))?|last\s+song|previous\s+song|restart\s+(?:this\s+)?(?:song|track))[.!?]*$",
             re.IGNORECASE
         )
         self.play_playlist_pattern = re.compile(
