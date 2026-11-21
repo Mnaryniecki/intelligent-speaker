@@ -94,7 +94,7 @@ class DeviceControlService:
 
         devices = []
         try:
-            res = self._execute_cmd(["kdeconnect-cli", "-l"], timeout=1.5)
+            res = self._execute_cmd(["kdeconnect-cli", "-l"], timeout=2.0 if self.is_pc else 5.0)
             if res.returncode == 0:
                 for line in res.stdout.strip().splitlines():
                     line = line.strip()
@@ -275,14 +275,15 @@ class DeviceControlService:
         """Refreshes mprisremote playerList on a KDE Connect device and selects the best matching player."""
         dbus_path = f"/modules/kdeconnect/devices/{dev_id}/mprisremote"
         iface = "org.kde.kdeconnect.device.mprisremote"
+        cmd_timeout = 1.0 if self.is_pc else 3.0
         try:
             self._execute_cmd(
                 ["busctl", "--user", "call", "org.kde.kdeconnect", dbus_path, iface, "requestPlayerList"],
-                timeout=1.0,
+                timeout=cmd_timeout,
             )
             res = self._execute_cmd(
                 ["busctl", "--user", "get-property", "org.kde.kdeconnect", dbus_path, iface, "playerList"],
-                timeout=1.0,
+                timeout=cmd_timeout,
             )
             if res.returncode != 0 or not res.stdout.strip():
                 return None
@@ -307,7 +308,7 @@ class DeviceControlService:
             if chosen:
                 self._execute_cmd(
                     ["busctl", "--user", "set-property", "org.kde.kdeconnect", dbus_path, iface, "player", "s", chosen],
-                    timeout=1.0,
+                    timeout=cmd_timeout,
                 )
                 return chosen
             return players[0]
@@ -362,7 +363,7 @@ class DeviceControlService:
                 "sendAction", "s", act_dbus
             ]
             try:
-                res = self._execute_cmd(dbus_cmd, timeout=1.5)
+                res = self._execute_cmd(dbus_cmd, timeout=1.5 if self.is_pc else 3.0)
                 if res.returncode == 0:
                     dispatched.append(dev.get("name", dev_id))
             except Exception as e:
@@ -457,6 +458,7 @@ class DeviceControlService:
 
         # 2. Reachable KDE Connect mobile/tablet devices (e.g. Galaxy Tab S9: YouTube ReVanced, Spotify)
         try:
+            bus_timeout = 1.0 if self.is_pc else 3.0
             for dev in self.list_devices():
                 if not dev.get("reachable"):
                     continue
@@ -466,11 +468,11 @@ class DeviceControlService:
                 iface = "org.kde.kdeconnect.device.mprisremote"
                 self._execute_cmd(
                     ["busctl", "--user", "call", "org.kde.kdeconnect", dbus_path, iface, "requestPlayerList"],
-                    timeout=1.0,
+                    timeout=bus_timeout,
                 )
                 p_res = self._execute_cmd(
                     ["busctl", "--user", "get-property", "org.kde.kdeconnect", dbus_path, iface, "playerList"],
-                    timeout=1.0,
+                    timeout=bus_timeout,
                 )
                 if p_res.returncode == 0 and p_res.stdout.strip():
                     app_names = re.findall(r'"([^"]+)"', p_res.stdout)
