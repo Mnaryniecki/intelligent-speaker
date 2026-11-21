@@ -865,13 +865,14 @@ def play_speech_with_barge_in(
     max_barge_pre_roll = 6  # ~480ms rolling buffer so interrupting words aren't clipped
     # Use pre-AGC raw RMS when available (avoids WebRTC AGC squashing user/echo ratio)
     use_raw_rms = callable(raw_rms_getter)
-    echo_ratio_samples = []
-    echo_ratio_est = 0.015 if use_raw_rms else 0.12
-    calibration_end_s = 0.48
+    echo_rms_samples = []
+    echo_rms_est = 0.009 if use_raw_rms else 0.065
+    calibration_end_s = 0.55
     # Lookback window covers both I2S (~60ms) and HDMI TV (~260ms) acoustic propagation lag
-    lag_back_frames = 5 if _audio_output_target == "tv" else 3
+    lag_back_frames = 4 if _audio_output_target == "tv" else 2
     diag_max_vad = 0.0
     diag_max_rms = 0.0
+    diag_thresh = 0.0
 
     with NonBlockingKeyReader() as key_reader:
         try:
@@ -904,7 +905,7 @@ def play_speech_with_barge_in(
 
                             if score >= wake_threshold:
                                 consecutive_wake_hits += 1
-                                if consecutive_wake_hits >= 2:
+                                if consecutive_wake_hits >= 2 or score >= (wake_threshold + 0.15):
                                     stop_speaking()
                                     if hasattr(detector, "reset"):
                                         detector.reset(cooldown_seconds=0.0)
@@ -918,7 +919,7 @@ def play_speech_with_barge_in(
                             elapsed = time.perf_counter() - play_start
                             cur_fi = int(elapsed / 0.08)
                             lo_fi = max(0, cur_fi - lag_back_frames)
-                            hi_fi = min(n_frames, cur_fi + 2)
+                            hi_fi = min(n_frames, cur_fi + 1)
                             peak_tts_env = float(np.max(tts_env_frames[lo_fi:hi_fi])) if lo_fi < hi_fi else 0.0
 
                             if chunk.dtype in (np.float32, np.float64):
@@ -936,13 +937,12 @@ def play_speech_with_barge_in(
                             else:
                                 mic_rms = float(np.sqrt(np.mean(np.square(chunk_f32)))) if len(chunk_f32) > 0 else 0.0
 
-                            # Calibrate room/speaker echo coupling using median (resistant to early speech spikes)
+                            # Directly calibrate actual room echo RMS during initial playback (resistant to spikes)
                             if elapsed <= calibration_end_s:
                                 if peak_tts_env > 0.05:
-                                    cap = 0.08 if use_raw_rms else 0.16
-                                    observed_ratio = min(cap, mic_rms / max(peak_tts_env, 1e-4))
-                                    echo_ratio_samples.append(observed_ratio)
-                                    echo_ratio_est = float(np.median(echo_ratio_samples))
+                                    echo_cap = (0.015 if _audio_output_target == "speaker" else 0.030) if use_raw_rms else 0.075
+                                    echo_rms_samples.append(min(echo_cap, mic_rms))
+                                    echo_rms_est = float(np.percentile(echo_rms_samples, 80))
                                 continue
 
                             # Run Silero VAD on AGC-cleaned 512-sample sub-frames
@@ -961,23 +961,22 @@ def play_speech_with_barge_in(
                             if mic_rms > diag_max_rms:
                                 diag_max_rms = mic_rms
 
-                            expected_echo = peak_tts_env * echo_ratio_est
                             if use_raw_rms:
-                                # Pre-AGC raw signal: room floor ~0.001, echo ~0.004-0.010, user voice ~0.018-0.10+
-                                is_gap_speech = (peak_tts_env < 0.03 and mic_rms >= 0.012)
-                                is_double_talk = (mic_rms >= max(expected_echo * 2.1, 0.016))
+                                # Pre-AGC raw signal: room floor ~0.001, echo ~0.006-0.010, user voice ~0.016-0.06+
+                                rms_thresh = max(echo_rms_est * 1.45, 0.012)
+                                is_gap_speech = (peak_tts_env < 0.05 and mic_rms >= 0.009)
                             else:
-                                # Post-AGC fallback
-                                is_gap_speech = (peak_tts_env < 0.03 and mic_rms >= 0.035)
-                                is_double_talk = (mic_rms >= max(expected_echo * 1.45, 0.078))
+                                rms_thresh = max(echo_rms_est * 1.35, 0.078)
+                                is_gap_speech = (peak_tts_env < 0.05 and mic_rms >= 0.035)
+                            diag_thresh = rms_thresh
 
-                            if vad_max >= 0.60 and (is_gap_speech or is_double_talk):
+                            if vad_max >= 0.55 and (is_gap_speech or mic_rms >= rms_thresh):
                                 consecutive_speech_hits += 1
-                                if consecutive_speech_hits >= 3:  # ~240ms sustained human interruption
+                                if consecutive_speech_hits >= 2:  # ~160ms snappy human interruption
                                     stop_speaking()
                                     if detector is not None and hasattr(detector, "reset"):
                                         detector.reset(cooldown_seconds=0.0)
-                                    print(f"\n\n🎙️ >>> LIVE SPEECH BARGE-IN! (vad={vad_max:.2f}, rms={mic_rms:.4f} vs echo={expected_echo:.4f}, ratio={echo_ratio_est:.4f}, raw={use_raw_rms}) <<<")
+                                    print(f"\n\n🎙️ >>> LIVE SPEECH BARGE-IN! (vad={vad_max:.2f}, rms={mic_rms:.4f} >= thresh={rms_thresh:.4f}, echo={echo_rms_est:.4f}) <<<")
                                     return {
                                         "interrupted": True,
                                         "barge_in": True,
@@ -994,7 +993,7 @@ def play_speech_with_barge_in(
             return {"interrupted": True, "barge_in": False, "speech_barge_in": False, "key": "ctrl-c"}
 
     if vad is not None and enable_speech_barge_in and diag_max_rms > 0.0:
-        print(f"  🎚️ Barge-in monitor (raw={use_raw_rms}): echo_ratio={echo_ratio_est:.4f}, max_vad={diag_max_vad:.2f}, max_rms={diag_max_rms:.4f}")
+        print(f"  🎚️ Barge-in monitor (raw={use_raw_rms}): echo_p80={echo_rms_est:.4f}, thresh={diag_thresh:.4f}, max_vad={diag_max_vad:.2f}, max_rms={diag_max_rms:.4f}")
     stop_speaking()
     return {"interrupted": False, "barge_in": False, "speech_barge_in": False}
 
