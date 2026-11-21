@@ -10,6 +10,22 @@
 
 set -u
 
+export PATH="/usr/local/bin:/usr/bin:/bin:${HOME}/.local/bin:${PATH:-}"
+
+# Auto-detect active desktop session when invoked over headless SSH (needed for OmniRoute Electron)
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+    for sock in "${XDG_RUNTIME_DIR}"/wayland-*; do
+        if [[ -S "$sock" ]]; then
+            export WAYLAND_DISPLAY="$(basename "$sock")"
+            break
+        fi
+    done
+fi
+if [[ -z "${DISPLAY:-}" && -S /tmp/.X11-unix/X0 ]]; then
+    export DISPLAY=":0"
+fi
+
 PROJECT_DIR="/home/melgvor/Projects/engineering_project"
 VENV_PY="${PROJECT_DIR}/.venv/bin/python3"
 RELAY_SCRIPT="${PROJECT_DIR}/scripts/omniroute_relay.py"
@@ -18,6 +34,8 @@ WEBOTS_BIN="/usr/local/webots/webots"
 WEBOTS_WORLD="/usr/local/webots/projects/robots/franka_emika/panda/worlds/panda.wbt"
 OMNIROUTE_BIN="/opt/omniroute-bin/OmniRoute.AppImage"
 PI_HOST="192.168.50.164"
+IDLE_TIMEOUT_SEC="${JARVIS_IDLE_TIMEOUT:-600}"
+WATCHDOG_INTERVAL=30
 
 STATE_DIR="/tmp/jarvis-host"
 mkdir -p "$STATE_DIR"
@@ -33,6 +51,11 @@ NC='\033[0m'
 port_listening() {
     local port="$1"
     ss -tln 2>/dev/null | grep -qE ":${port}[[:space:]]"
+}
+
+pi_reachable() {
+    ping -c 1 -W 2 "$PI_HOST" >/dev/null 2>&1 || \
+        curl -fsS --max-time 2 "http://${PI_HOST}:8000/api/state" >/dev/null 2>&1
 }
 
 wait_for_port() {
@@ -150,6 +173,58 @@ start_webots() {
     fi
 }
 
+watchdog_running() {
+    local pid_file="${STATE_DIR}/watchdog.pid"
+    if [[ -f "$pid_file" ]]; then
+        local pid
+        pid=$(cat "$pid_file")
+        if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+start_watchdog() {
+    if watchdog_running; then
+        echo -e "  ${YELLOW}[SKIP]${NC} Pi Idle Watchdog already running (PID $(cat "${STATE_DIR}/watchdog.pid"))"
+        return 0
+    fi
+    local mins=$(( IDLE_TIMEOUT_SEC / 60 ))
+    setsid "$0" _watchdog </dev/null >"${STATE_DIR}/watchdog.log" 2>&1 &
+    echo $! >"${STATE_DIR}/watchdog.pid"
+    echo -e "  ${GREEN}[ OK ]${NC} Pi Idle Watchdog started (auto-stop after ${mins}m offline, PID $(cat "${STATE_DIR}/watchdog.pid"))"
+}
+
+cmd_watchdog() {
+    local offline_sec=0
+    echo "[$(date '+%F %T')] Watchdog started (Pi: ${PI_HOST}, auto-stop after ${IDLE_TIMEOUT_SEC}s offline)"
+    while true; do
+        sleep "$WATCHDOG_INTERVAL"
+        if ! port_listening 11434 && ! port_listening 20128 && ! port_listening 20129 && ! port_listening 9090; then
+            echo "[$(date '+%F %T')] All host services already stopped. Watchdog exiting."
+            rm -f "${STATE_DIR}/watchdog.pid"
+            exit 0
+        fi
+        if pi_reachable; then
+            if (( offline_sec > 0 )); then
+                echo "[$(date '+%F %T')] Pi ${PI_HOST} is back online (resetting timer from ${offline_sec}s)."
+            fi
+            offline_sec=0
+        else
+            ((offline_sec += WATCHDOG_INTERVAL))
+            echo "[$(date '+%F %T')] Pi ${PI_HOST} unreachable (${offline_sec}s / ${IDLE_TIMEOUT_SEC}s)"
+            if (( offline_sec >= IDLE_TIMEOUT_SEC )); then
+                echo "[$(date '+%F %T')] Pi unreachable for ${offline_sec}s — auto-stopping host services..."
+                cmd_stop
+                echo "[$(date '+%F %T')] Auto-stop complete. Watchdog exiting."
+                rm -f "${STATE_DIR}/watchdog.pid"
+                exit 0
+            fi
+        fi
+    done
+}
+
 stop_service() {
     local name="$1"
     local pid_file="${STATE_DIR}/${name}.pid"
@@ -181,9 +256,11 @@ stop_service() {
 
 cmd_start() {
     local with_webots=0
+    local with_watchdog=1
     for arg in "$@"; do
         case "$arg" in
-            --webots|-w) with_webots=1 ;;
+            --webots|-w)      with_webots=1 ;;
+            --no-watchdog|-n) with_watchdog=0 ;;
         esac
     done
 
@@ -193,6 +270,9 @@ cmd_start() {
     start_relay
     if (( with_webots == 1 )); then
         start_webots
+    fi
+    if (( with_watchdog == 1 )); then
+        start_watchdog
     fi
     echo ""
     echo -e "Logs directory: ${CYAN}${STATE_DIR}/${NC}"
@@ -206,9 +286,23 @@ cmd_stop() {
     stop_service "ollama" "ollama serve"
     stop_service "webots_bridge" "scripts/webots_bridge\.py"
     stop_service "webots" "webots.*panda\.wbt"
+    # Stop watchdog last (and avoid self-kill when invoked by watchdog)
+    local wd_pid_file="${STATE_DIR}/watchdog.pid"
+    if [[ -f "$wd_pid_file" ]]; then
+        local wd_pid
+        wd_pid=$(cat "$wd_pid_file")
+        if [[ -n "$wd_pid" && "$wd_pid" != "$$" ]]; then
+            stop_service "watchdog" "jarvis_host\.sh _watchdog"
+        else
+            rm -f "$wd_pid_file"
+        fi
+    else
+        pkill -u "$USER" -f "jarvis_host\.sh _watchdog" 2>/dev/null || true
+    fi
 }
 
 cmd_status() {
+    local mins=$(( IDLE_TIMEOUT_SEC / 60 ))
     echo -e "${BOLD}J.A.R.V.I.S. Host Service Status${NC}"
     echo "------------------------------------------------"
     if port_listening 11434; then
@@ -231,25 +325,32 @@ cmd_status() {
     else
         echo -e "  Webots Panda Bridge      : ${YELLOW}STOPPED${NC}  (optional: use --webots)"
     fi
+    if watchdog_running; then
+        echo -e "  Pi Idle Watchdog         : ${GREEN}RUNNING${NC}  (auto-stop after ${mins}m offline)"
+    else
+        echo -e "  Pi Idle Watchdog         : ${YELLOW}STOPPED${NC}"
+    fi
     echo "------------------------------------------------"
     if curl -fsS --max-time 1 "http://${PI_HOST}:8000/api/state" >/dev/null 2>&1; then
         echo -e "  Raspberry Pi 5 HUD       : ${GREEN}ONLINE${NC}   (http://${PI_HOST}:8000)"
+    elif ping -c 1 -W 1 "$PI_HOST" >/dev/null 2>&1; then
+        echo -e "  Raspberry Pi 5           : ${YELLOW}PING OK${NC}  (HUD offline on :8000)"
     else
-        echo -e "  Raspberry Pi 5 HUD       : ${YELLOW}UNREACHABLE${NC} (${PI_HOST}:8000)"
+        echo -e "  Raspberry Pi 5           : ${YELLOW}OFFLINE${NC}  (${PI_HOST})"
     fi
 }
 
 cmd_logs() {
     local target="${1:-all}"
     case "$target" in
-        ollama|omniroute|relay|webots|webots_bridge)
+        ollama|omniroute|relay|webots|webots_bridge|watchdog)
             tail -n 50 -f "${STATE_DIR}/${target}.log"
             ;;
         all)
             tail -n 30 -f "${STATE_DIR}"/*.log
             ;;
         *)
-            echo "Usage: $0 logs [ollama|omniroute|relay|webots_bridge|webots|all]"
+            echo "Usage: $0 logs [ollama|omniroute|relay|webots_bridge|webots|watchdog|all]"
             exit 1
             ;;
     esac
@@ -260,11 +361,14 @@ usage() {
 Usage: $(basename "$0") <command> [options]
 
 Commands:
-  start [--webots]   Start Ollama, OmniRoute, and LAN Relay (optionally Webots + Bridge)
-  stop               Stop all workstation J.A.R.V.I.S. services
-  restart [--webots] Restart all services
-  status             Show live port status and Raspberry Pi 5 connectivity
-  logs [service]     Tail logs (ollama, omniroute, relay, webots_bridge, all)
+  start [--webots] [--no-watchdog]   Start Ollama, OmniRoute, LAN Relay & 10m Pi idle watchdog
+  stop                               Stop all workstation J.A.R.V.I.S. services
+  restart [--webots] [--no-watchdog] Restart all services
+  status                             Show live port status, watchdog, and Pi 5 connectivity
+  logs [service]                     Tail logs (ollama, omniroute, relay, webots_bridge, watchdog, all)
+
+Environment:
+  JARVIS_IDLE_TIMEOUT=<seconds>      Auto-stop timeout when Pi is offline (default: 600 = 10 min)
 EOF
 }
 
@@ -272,11 +376,12 @@ ACTION="${1:-start}"
 shift || true
 
 case "$ACTION" in
-    start)   cmd_start "$@" ;;
-    stop)    cmd_stop ;;
-    restart) cmd_stop; sleep 1; cmd_start "$@" ;;
-    status)  cmd_status ;;
-    logs)    cmd_logs "$@" ;;
+    start)     cmd_start "$@" ;;
+    stop)      cmd_stop ;;
+    restart)   cmd_stop; sleep 1; cmd_start "$@" ;;
+    status)    cmd_status ;;
+    logs)      cmd_logs "$@" ;;
+    _watchdog) cmd_watchdog ;;
     -h|--help|help) usage ;;
     *)
         echo "Unknown command: $ACTION"
