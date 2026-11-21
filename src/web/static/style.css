@@ -381,9 +381,15 @@ body, html {
   color: #fff;
 }
 
+/* Mobile Tab Bar (Hidden on desktop HUD) */
+.mobile-tab-bar {
+  display: none;
+}
+
 /* Bottom Command Input Bar & Mic Button */
 .hud-footer {
   display: flex;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
   width: 100%;
@@ -581,7 +587,7 @@ body, html {
     overflow-y: auto !important;
     overflow-x: hidden !important;
     height: auto !important;
-    min-height: 100vh !important;
+    min-height: 100% !important;
     -webkit-overflow-scrolling: touch;
   }
 
@@ -592,7 +598,7 @@ body, html {
     width: 100vw !important;
     height: 100vh !important;
     z-index: 0 !important;
-    opacity: 0.55 !important;
+    opacity: 0.40 !important;
     pointer-events: none !important;
   }
 
@@ -600,74 +606,129 @@ body, html {
     position: relative !important;
     width: 100% !important;
     max-width: 100vw !important;
-    height: auto !important;
     min-height: 100vh !important;
+    height: auto !important;
     display: flex !important;
     flex-direction: column !important;
     justify-content: flex-start !important;
-    padding: 12px 14px 130px 14px !important;
+    padding: 10px 12px 140px 12px !important;
     overflow-x: hidden !important;
+    box-sizing: border-box !important;
+    gap: 8px !important;
     pointer-events: auto !important;
-    gap: 12px !important;
   }
 
   .hud-header {
     position: sticky !important;
     top: 0 !important;
-    z-index: 30 !important;
-    background: rgba(5, 8, 17, 0.90) !important;
-    backdrop-filter: blur(14px) !important;
-    -webkit-backdrop-filter: blur(14px) !important;
-    margin: -12px -14px 4px -14px !important;
-    padding: 10px 14px !important;
+    z-index: 50 !important;
+    background: rgba(5, 8, 17, 0.94) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    margin: -10px -12px 2px -12px !important;
+    padding: 10px 12px !important;
     border-bottom: 1px solid var(--border-cyan) !important;
   }
 
   .hud-glitch {
-    font-size: 20px !important;
-    letter-spacing: 2.5px !important;
+    font-size: 19px !important;
+    letter-spacing: 2px !important;
   }
 
   .hud-sub {
-    font-size: 9px !important;
+    font-size: 8.5px !important;
     letter-spacing: 1px !important;
   }
 
   .system-status-pill {
-    padding: 4px 10px !important;
-    font-size: 10px !important;
+    padding: 4px 8px !important;
+    font-size: 9.5px !important;
     letter-spacing: 1px !important;
   }
 
-  /* Response / Transcript banner sits prominently at the top on mobile */
+  /* Response / Transcript banner sits prominently under header on mobile */
   .hud-center-transcript {
     position: static !important;
     transform: none !important;
     width: 100% !important;
     max-width: 100% !important;
-    margin: 4px 0 8px 0 !important;
+    margin: 4px 0 !important;
     text-align: left !important;
     order: 1 !important;
+    box-sizing: border-box !important;
   }
 
   .speech-bubble {
     width: 100% !important;
     max-width: 100% !important;
-    padding: 12px 16px !important;
+    padding: 10px 14px !important;
     border-radius: 12px !important;
     display: block !important;
+    box-sizing: border-box !important;
   }
 
   .ai-prefix {
-    font-size: 11px !important;
+    font-size: 10.5px !important;
   }
 
   .ai-text {
-    font-size: 14px !important;
+    font-size: 13.5px !important;
     line-height: 1.4 !important;
   }
 
-  /* Cards stack cleanly in natural scroll flow */
+  /* Mobile HUD Tab Bar */
+  .mobile-tab-bar {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    background: rgba(8, 16, 28, 0.90) !important;
+    border: 1px solid var(--border-cyan) !important;
+    border-radius: 12px !important;
+    padding: 3px !important;
+    gap: 4px !important;
+    backdrop-filter: blur(14px) !important;
+    -webkit-backdrop-filter: blur(14px) !important;
+    order: 2 !important;
+    box-sizing: border-box !important;
+    margin: 4px 0 !important;
+  }
+
+  .mobile-tab-btn {
+    flex: 1 1 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 4px !important;
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    outline: none !important;
+    color: var(--text-muted) !important;
+    font-family: var(--font-hud) !important;
+    font-size: 9px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.8px !important;
+    padding: 8px 2px !important;
+    border-radius: 8px !important;
+    cursor: pointer !important;
+    transition: all 0.2s ease !important;
+    box-sizing: border-box !important;
+  }
+
+  .mobile-tab-btn svg {
+    width: 12px !important;
+    height: 12px !important;
+    flex-shrink: 0 !important;
+  }
+
+  .mobile-tab-btn.active {
+    background: rgba(0, 240, 255, 0.20) !important;
+    color: var(--primary-cyan) !important;
+    border-color: var(--primary-cyan) !important;
+    box-shadow: 0 0 10px rgba(0, 240, 255, 0.25) !important;
+  }
+
+  /* Cards on Mobile */
   .hud-card {
     position: static !important;
     width: 100% !important;
@@ -677,16 +738,17 @@ body, html {
     bottom: auto !important;
     left: auto !important;
     right: auto !important;
-    padding: 14px !important;
-    order: 2 !important;
+    padding: 12px 14px !important;
+    order: 3 !important;
     backdrop-filter: blur(16px) !important;
     -webkit-backdrop-filter: blur(16px) !important;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) !important;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5) !important;
+    box-sizing: border-box !important;
   }
 
-  .top-left-card { order: 2 !important; }
-  .top-right-card { order: 3 !important; }
-  .bottom-right-card { order: 4 !important; }
+  .hud-card.mobile-hidden {
+    display: none !important;
+  }
 
   .media-controls {
     flex-wrap: wrap !important;
@@ -708,74 +770,124 @@ body, html {
     left: 0 !important;
     right: 0 !important;
     width: 100% !important;
-    padding: 8px 12px !important;
-    background: rgba(5, 8, 17, 0.95) !important;
-    backdrop-filter: blur(16px) !important;
-    -webkit-backdrop-filter: blur(16px) !important;
+    max-width: 100vw !important;
+    padding: 8px 10px max(12px, env(safe-area-inset-bottom)) 10px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    background: rgba(5, 8, 17, 0.96) !important;
+    backdrop-filter: blur(20px) !important;
+    -webkit-backdrop-filter: blur(20px) !important;
     border-top: 1px solid var(--border-cyan) !important;
-    z-index: 100 !important;
-    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.6) !important;
+    z-index: 1000 !important;
+    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.7) !important;
+    box-sizing: border-box !important;
   }
 
   .command-bar {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
     width: 100% !important;
     max-width: 100% !important;
-    gap: 8px !important;
+    gap: 6px !important;
+    box-sizing: border-box !important;
   }
 
   .mic-button {
-    width: 46px !important;
-    height: 46px !important;
-    min-width: 46px !important;
+    width: 42px !important;
+    height: 42px !important;
+    min-width: 42px !important;
+    max-width: 42px !important;
+    flex-shrink: 0 !important;
   }
 
   .mic-icon {
-    width: 20px !important;
-    height: 20px !important;
+    width: 18px !important;
+    height: 18px !important;
   }
 
   .input-wrap {
-    padding: 4px 6px 4px 14px !important;
-    border-radius: 22px !important;
+    display: flex !important;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    align-items: center !important;
+    padding: 3px 6px 3px 12px !important;
+    border-radius: 20px !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
   }
 
   .input-wrap input {
-    font-size: 14px !important;
-    padding: 4px 0 !important;
+    display: block !important;
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    font-size: 13.5px !important;
+    padding: 4px 2px !important;
   }
 
   .input-wrap input::placeholder {
-    font-size: 12px !important;
-  }
-
-  .send-button {
-    padding: 6px 12px !important;
-    font-size: 10px !important;
-    border-radius: 16px !important;
-  }
-
-  .audio-controls-row {
-    margin-top: 6px !important;
-    gap: 10px !important;
-    justify-content: space-between !important;
-  }
-
-  .hud-checkbox-label {
     font-size: 11px !important;
   }
 
-  .compression-slider-wrap {
-    padding: 2px 8px !important;
+  .send-button {
+    flex-shrink: 0 !important;
+    padding: 6px 10px !important;
     font-size: 10px !important;
+    border-radius: 16px !important;
+    white-space: nowrap !important;
+    gap: 4px !important;
+  }
+
+  .send-button svg {
+    width: 10px !important;
+    height: 10px !important;
+  }
+
+  .audio-controls-row {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-top: 5px !important;
+    gap: 4px !important;
+    box-sizing: border-box !important;
+  }
+
+  .hud-checkbox-label {
+    font-size: 10px !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+  }
+
+  .compression-slider-wrap {
+    display: flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    padding: 2px 6px !important;
+    border-radius: 12px !important;
+    flex-shrink: 1 !important;
+    min-width: 0 !important;
+  }
+
+  .compression-slider-wrap .slider-title {
+    font-size: 8px !important;
+    letter-spacing: 0.5px !important;
   }
 
   .compression-slider-wrap input[type="range"] {
-    width: 60px !important;
+    width: 40px !important;
+    min-width: 32px !important;
   }
 
   .compression-slider-wrap .slider-val {
-    font-size: 10px !important;
-    min-width: 80px !important;
+    font-size: 8px !important;
+    min-width: auto !important;
+    white-space: nowrap !important;
   }
 }
 

@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>J.A.R.V.I.S. — Autonomous Voice Assistant (HRI Core)</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261121_1">
+  <link rel="stylesheet" href="/static/style.css?v=20261121_2">
   <!-- Google Fonts: Orbitron & Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -32,7 +32,7 @@
     </header>
 
     <!-- Top Left HUD: Spotify & Media Player Card -->
-    <aside class="hud-card top-left-card">
+    <aside class="hud-card top-left-card" data-tab="media">
       <div class="card-header">
         <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14.5v-9l6 4.5-6 4.5z"/></svg>
         <span>SPOTIFY / MEDIA STREAM</span>
@@ -53,7 +53,7 @@
     </aside>
 
     <!-- Top Right HUD: Robot Telemetry & Kinematics Card -->
-    <aside class="hud-card top-right-card">
+    <aside class="hud-card top-right-card" data-tab="robot">
       <div class="card-header">
         <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M19 8l-4 4h3c0 3.31-2.69 6-6 6-1.01 0-1.97-.25-2.8-.7l-1.46 1.46C8.97 19.54 10.43 20 12 20c4.42 0 8-3.58 8-8h3l-4-4zM6 12c0-3.31 2.69-6 6-6 1.01 0 1.97.25 2.8.7l1.46-1.46C15.03 4.46 13.57 4 12 4c-4.42 0-8 3.58-8 8H1l4 4 4-4H6z"/></svg>
         <span>ROBOT KINEMATICS & TELEMETRY</span>
@@ -91,8 +91,28 @@
       </div>
     </div>
 
+    <!-- Mobile HUD Tab Switcher (Touch-friendly card navigator on small screens) -->
+    <div class="mobile-tab-bar" id="mobile-tab-bar">
+      <button class="mobile-tab-btn active" data-tab="media">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+        <span>MEDIA</span>
+      </button>
+      <button class="mobile-tab-btn" data-tab="robot">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 8l-4 4h3c0 3.31-2.69 6-6 6-1.01 0-1.97-.25-2.8-.7l-1.46 1.46C8.97 19.54 10.43 20 12 20c4.42 0 8-3.58 8-8h3l-4-4zM6 12c0-3.31 2.69-6 6-6 1.01 0 1.97.25 2.8.7l1.46-1.46C15.03 4.46 13.57 4 12 4c-4.42 0-8 3.58-8 8H1l4 4 4-4H6z"/></svg>
+        <span>ROBOT</span>
+      </button>
+      <button class="mobile-tab-btn" data-tab="benchmark">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2.05v3.03c3.39.49 6 3.39 6 6.92 0 .9-.18 1.75-.48 2.54l2.6 1.53c.56-1.24.88-2.62.88-4.07 0-5.18-3.95-9.45-9-9.95zM12 19c-3.87 0-7-3.13-7-7 0-3.53 2.61-6.43 6-6.92V2.05c-5.06.5-9 4.76-9 9.95 0 5.52 4.47 10 9.99 10 3.31 0 6.24-1.61 8.01-4.09l-2.45-1.45C16.14 17.84 14.23 19 12 19z"/></svg>
+        <span>METRICS</span>
+      </button>
+      <button class="mobile-tab-btn" data-tab="all">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg>
+        <span>ALL</span>
+      </button>
+    </div>
+
     <!-- Bottom Right HUD: 3-Tier Latency Badge -->
-    <aside class="hud-card bottom-right-card">
+    <aside class="hud-card bottom-right-card" data-tab="benchmark">
       <div class="card-header">
         <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2.05v3.03c3.39.49 6 3.39 6 6.92 0 .9-.18 1.75-.48 2.54l2.6 1.53c.56-1.24.88-2.62.88-4.07 0-5.18-3.95-9.45-9-9.95zM12 19c-3.87 0-7-3.13-7-7 0-3.53 2.61-6.43 6-6.92V2.05c-5.06.5-9 4.76-9 9.95 0 5.52 4.47 10 9.99 10 3.31 0 6.24-1.61 8.01-4.09l-2.45-1.45C16.14 17.84 14.23 19 12 19z"/></svg>
         <span>3-TIER LATENCY BENCHMARK</span>
@@ -174,6 +194,6 @@
       }
     }
   </script>
-  <script src="/static/app.js?v=20261121_1"></script>
+  <script src="/static/app.js?v=20261121_2"></script>
 </body>
 </html>

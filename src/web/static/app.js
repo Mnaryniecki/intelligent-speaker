@@ -78,12 +78,21 @@ const ringMaterial = new THREE.MeshBasicMaterial({
 const innerRing = new THREE.Mesh(ringGeometry, ringMaterial);
 innerCore.add(innerRing);
 
-// Handle window resizing
-window.addEventListener('resize', () => {
+// Handle window resizing & responsive 3D Orb camera
+function updateCameraViewport() {
   camera.aspect = window.innerWidth / window.innerHeight;
+  if (window.innerWidth <= 600) {
+    camera.position.z = 10.5; // compact orb on mobile portrait
+  } else if (window.innerWidth <= 900) {
+    camera.position.z = 9.0;
+  } else {
+    camera.position.z = 7.5;
+  }
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-});
+}
+updateCameraViewport();
+window.addEventListener('resize', updateCameraViewport);
 
 // ============================================================================
 // 2. ANIMATION & RENDER LOOP (TTS-Reactive Displacement Only)
@@ -555,6 +564,7 @@ function getSupportedMimeType() {
   const types = [
     'audio/webm;codecs=opus',
     'audio/webm',
+    'audio/mp4',
     'audio/ogg;codecs=opus',
     'audio/ogg',
     'audio/wav'
@@ -573,7 +583,7 @@ async function startRecording() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
       const httpsUrl = `https://${location.hostname}:8443`;
-      if (confirm(`Mobile browsers require HTTPS to allow microphone access.\n\nOpen ${httpsUrl} to enable your device mic?`)) {
+      if (confirm(`Mobile browsers require HTTPS for microphone access.\n\nOpen ${httpsUrl}?\n(Accept the self-signed certificate in Safari to enable mic)`)) {
         location.href = httpsUrl;
         return;
       }
@@ -954,9 +964,57 @@ function initCompressionSlider() {
   compressionSlider.addEventListener('change', update);
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initCompressionSlider);
-} else {
+// Mobile HUD Tab Navigation
+function initMobileTabs() {
+  const tabBtns = document.querySelectorAll('.mobile-tab-btn');
+  const cards = document.querySelectorAll('.hud-card[data-tab]');
+  if (!tabBtns.length) return;
+
+  function setTab(tabName) {
+    tabBtns.forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === tabName);
+    });
+
+    cards.forEach(c => {
+      if (tabName === 'all') {
+        c.classList.remove('mobile-hidden');
+      } else {
+        const match = c.dataset.tab === tabName;
+        c.classList.toggle('mobile-hidden', !match);
+      }
+    });
+  }
+
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      setTab(btn.dataset.tab);
+    });
+  });
+
+  // Apply default filtering on mobile screens
+  if (window.innerWidth <= 900) {
+    setTab('media');
+  }
+
+  window.addEventListener('resize', () => {
+    if (window.innerWidth > 900) {
+      cards.forEach(c => c.classList.remove('mobile-hidden'));
+    } else {
+      const activeBtn = document.querySelector('.mobile-tab-btn.active');
+      const current = activeBtn ? activeBtn.dataset.tab : 'media';
+      setTab(current);
+    }
+  });
+}
+
+function initDashboard() {
   initCompressionSlider();
+  initMobileTabs();
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initDashboard);
+} else {
+  initDashboard();
 }
 
