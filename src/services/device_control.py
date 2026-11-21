@@ -420,7 +420,7 @@ class DeviceControlService:
 
     def pc_media_action(self, action: str, player: Optional[str] = None) -> Dict[str, Any]:
         """
-        Dispatches media commands across PC workstation players (Spotify, browser videos, VLC)
+        Dispatches media commands across PC workstation players (Firefox/browser videos, KDE Connect, Spotify, VLC)
         and paired KDE Connect devices.
         Actions: play, pause, play-pause, next, previous, stop
         """
@@ -428,16 +428,19 @@ class DeviceControlService:
         if act not in ("play", "pause", "play-pause", "next", "previous", "stop"):
             act = "play-pause"
 
-        # 1. Asynchronously dispatch to paired KDE Connect devices (phone/tablet)
-        try:
-            threading.Thread(target=self.kdeconnect_media_action, args=(act,), daemon=True).start()
-        except Exception:
-            pass
+        cmd_timeout = 0.5 if self.is_pc else 2.5
+
+        # 1. On pause/stop, also asynchronously pause/stop paired KDE Connect devices (phone/tablet)
+        if act in ("pause", "stop") and (player is None or player == "all"):
+            try:
+                threading.Thread(target=self.kdeconnect_media_action, args=(act,), daemon=True).start()
+            except Exception:
+                pass
 
         # 2. Universal pause/stop across ALL PC players (stops videos, Spotify, YouTube, etc.)
         if act in ("pause", "stop") and (player is None or player == "all"):
             try:
-                res = self._execute_cmd(["playerctl", "-a", act], timeout=0.4)
+                res = self._execute_cmd(["playerctl", "-a", act], timeout=cmd_timeout)
                 if res.returncode == 0:
                     return {
                         "success": True,
@@ -448,36 +451,32 @@ class DeviceControlService:
             except Exception as e:
                 logger.warning(f"Failed to execute universal PC playerctl {act}: {e}")
 
-        # 3. Targeted or active player control
+        # 3. Targeted or most-recently-active player control
         try:
             if player:
-                cmd = ["playerctl", "-p", player, "play-pause" if act == "play" else act]
+                p_act = "play-pause" if (act == "play" and player == "spotify") else act
+                cmd = ["playerctl", "-p", player, p_act]
             else:
-                # Prioritize Spotify on PC if present, otherwise active player
-                cmd = ["playerctl", "-p", "spotify", "play-pause" if act == "play" else act]
-                res = self._execute_cmd(cmd, timeout=0.4)
-                if res.returncode == 0:
-                    info = self.get_pc_media_info()
-                    track = info.get("track")
-                    artist = info.get("artist")
-                    msg = f"{act.capitalize()} dispatched to PC Spotify: '{track}' by {artist}." if track else f"{act.capitalize()} dispatched to PC Spotify."
-                    return {"success": True, "action": act, "player": "spotify", "track": track, "artist": artist, "message": msg}
+                # Use active MRU player (firefox video, kdeconnect tablet, or spotify)
+                cmd = ["playerctl", act]
 
-                # Fallback to general playerctl
-                cmd = ["playerctl", "play-pause" if act == "play" else act]
-
-            res = self._execute_cmd(cmd, timeout=0.4)
+            res = self._execute_cmd(cmd, timeout=cmd_timeout)
             if res.returncode == 0:
                 info = self.get_pc_media_info()
                 track = info.get("track")
                 artist = info.get("artist")
                 p_name = info.get("player") or player or "PC"
-                msg = f"{act.capitalize()} dispatched to {p_name}: '{track}' by {artist}." if track else f"{act.capitalize()} dispatched to {p_name}."
+                if track and artist and artist != "Unknown Artist":
+                    msg = f"{act.capitalize()} dispatched to {p_name}: '{track}' by {artist}."
+                elif track:
+                    msg = f"{act.capitalize()} dispatched to {p_name}: '{track}'."
+                else:
+                    msg = f"{act.capitalize()} dispatched to {p_name}."
                 return {"success": True, "action": act, "player": p_name, "track": track, "artist": artist, "message": msg}
         except Exception as e:
             logger.warning(f"PC media action failed: {e}")
 
-        return {"success": False, "message": f"Could not control media on PC or connected devices."}
+        return {"success": False, "message": "Could not control media on PC or connected devices."}
 
     def pc_set_volume(self, level: int) -> Dict[str, Any]:
         """

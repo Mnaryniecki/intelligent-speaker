@@ -289,7 +289,7 @@ def test_device_media_and_spotify_403_fallback(tmp_path, monkeypatch):
     ctx_vid_resume = router.process_query("Continue playback of my video")
     assert ctx_vid_resume.selected_tier == "EDGE"
     assert ctx_vid_resume.action_dispatched == "MEDIA_RESUME"
-    assert kde_calls[-1] == ("play", None, "video")
+    assert pc_calls[-1] == ("play", None)
 
     # 3. Authenticated Spotify 403 mock_fallback falls back to PC MPRIS instead of mock message
     res_play = services.media.play("some music")

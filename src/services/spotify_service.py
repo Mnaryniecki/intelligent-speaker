@@ -1290,8 +1290,17 @@ class SpotifyService:
                     dev_id = self._find_target_device()
                     if dev_id:
                         self.sp.transfer_playback(device_id=dev_id, force_play=True)
+                        resumed = True
                 except Exception:
                     pass
+            if not resumed:
+                self.status = "STOPPED"
+                return {
+                    "success": False,
+                    "status": self.status,
+                    "mode": "spotify_error",
+                    "message": "No active Spotify playback device found."
+                }
 
         live_info = self.get_current_playback_info()
         track_name = live_info.get("track") if (live_info and live_info.get("is_playing")) else None

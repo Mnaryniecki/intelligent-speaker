@@ -168,15 +168,15 @@ class MediaService:
 
     def resume(self, media_hint: Optional[str] = None) -> Dict[str, Any]:
         """Resume paused audio/video across AirPlay, Spotify, or PC Workstation / KDE Connect."""
-        # 0. Video-targeted resume bypasses Spotify and targets KDE Connect (e.g. YouTube ReVanced) / PC video players
+        # 0. Video-targeted resume bypasses Spotify and targets PC active video / KDE Connect (e.g. Firefox or YouTube ReVanced)
         if media_hint == "video" and hasattr(self, "device") and self.device:
-            kde_res = self.device.kdeconnect_media_action("play", media_hint="video")
-            if kde_res.get("success"):
-                return kde_res
             pc_res = self.device.pc_media_action("play")
             if pc_res.get("success"):
                 return pc_res
-            return {"success": False, "message": "No active video player found on tablet or PC."}
+            kde_res = self.device.kdeconnect_media_action("play", media_hint="video")
+            if kde_res.get("success"):
+                return kde_res
+            return {"success": False, "message": "No active video player found on PC or tablet."}
 
         # 1. AirPlay
         if self.airplay.is_available() and self.airplay.has_stream():
@@ -191,7 +191,7 @@ class MediaService:
             except Exception:
                 pass
 
-        # 3. PC Workstation (playerctl) & KDE Connect fallback (bypasses Spotify API 429)
+        # 3. PC Workstation (playerctl) & KDE Connect fallback (bypasses Spotify 404/429)
         if hasattr(self, "device") and self.device:
             try:
                 pc_res = self.device.pc_media_action("play")
@@ -199,8 +199,14 @@ class MediaService:
                     return pc_res
             except Exception:
                 pass
+            try:
+                kde_res = self.device.kdeconnect_media_action("play")
+                if kde_res.get("success"):
+                    return kde_res
+            except Exception:
+                pass
 
-        return self.spotify.resume()
+        return {"success": False, "message": "No active media player found to resume."} if self.spotify.is_authenticated else self.spotify.resume()
 
     def stop(self, media_hint: Optional[str] = None) -> Dict[str, Any]:
         """Stop audio/video playback across AirPlay, Spotify, PC players, and KDE Connect devices."""
