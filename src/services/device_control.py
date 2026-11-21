@@ -7,6 +7,7 @@ locking screens, sending desktop notifications, and routing media playback.
 
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -61,8 +62,8 @@ class DeviceControlService:
         dbus_env = f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{self.pc_dbus_uid}/bus"
 
         if on_pc and not self.is_pc:
-            # Running on Raspberry Pi -> execute on PC via SSH
-            cmd_str = " ".join(cmd_list)
+            # Running on Raspberry Pi -> execute on PC via SSH (properly shell-quoted)
+            cmd_str = shlex.join(cmd_list)
             remote_cmd = f"{dbus_env} {cmd_str}"
             ssh_cmd = [
                 "ssh",
