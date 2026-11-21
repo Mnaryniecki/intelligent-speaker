@@ -252,3 +252,59 @@ def test_execute_tool_with_malformed_arguments():
     # Malformed volume argument with formatted text
     res_vol = router._execute_tool("set_volume", {"level": "85%"}, ctx)
     assert "85%" in res_vol
+
+
+def test_lan_tool_result_feedback_loop(monkeypatch):
+    """Ensure Tier 2 LAN feeds actual tool execution results back to the LLM before replying."""
+    import ollama
+    from src.services.spotify_service import SpotifyService
+    from src.services.media import MediaService
+    from src.services import SpeakerServices
+
+    calls = []
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def chat(self, **kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                # Turn 1: model decides to call get_current_song tool
+                return {
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_calls": [
+                            {"function": {"name": "get_current_song", "arguments": {}}}
+                        ]
+                    }
+                }
+            # Turn 2: verify the actual tool output was fed back to the LLM
+            joined = " ".join(m.get("content", "") for m in kwargs.get("messages", []))
+            assert "Cold Hard Bitch" in joined
+            assert "tools" not in kwargs
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": "No, it is playing Cold Hard Bitch on your PC, not your phone."
+                }
+            }
+
+    monkeypatch.setattr(ollama, "Client", FakeClient)
+
+    mock_sp = SpotifyService(use_mpris=False)
+    media = MediaService(spotify=mock_sp)
+    monkeypatch.setattr(
+        media,
+        "get_current_playback_info",
+        lambda: {"is_playing": True, "track": "Cold Hard Bitch", "artist": "Jet", "device": "PC", "status": "PLAYING", "message": "Currently playing 'Cold Hard Bitch' by Jet on PC."}
+    )
+    router = HybridRouter(services=SpeakerServices(media=media))
+    ctx = router.process_query("Is the music playing on my phone?")
+
+    assert len(calls) == 2
+    assert ctx.selected_tier == "LAN"
+    assert ctx.action_dispatched == "get_current_song"
+    assert "Cold Hard Bitch" in ctx.response_text
+    assert "not your phone" in ctx.response_text

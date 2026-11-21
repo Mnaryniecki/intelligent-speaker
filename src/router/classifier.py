@@ -181,6 +181,13 @@ class DeterministicClassifier:
             r"^(?:(next|skip|previous|prev|pause|resume|stop)\s+(?:(?:the\s+)?(?:song|track|music)\s+)?on\s+(?:the\s+|my\s+)?pc)$",
             re.IGNORECASE
         )
+        self.device_media_pattern = re.compile(
+            r"(?:^|\b)(continue|resume|unpause|play|pause|stop|next|skip|previous|prev)\b"
+            r"(?:\s+(?:the\s+|my\s+|this\s+|that\s+)?(video|youtube|movie|show|episode|music|song|track|audio|media|playback|it)"
+            r"(?:\s+(?:i\s+was\s+(?:playing|watching)|that(?:'s|\s+is|\s+was)\s+(?:playing|on)))?)?"
+            r"\s+(?:on\s+)?(?:the\s+|my\s+)?(tablet|tab|galaxy\s+tab(?:\s+s9)?|s9|phone|mobile|iphone|pc|computer|workstation|desktop)\b",
+            re.IGNORECASE
+        )
 
     def classify(self, text: str) -> Optional[IntentMatch]:
         clean_text = text.strip()
@@ -256,6 +263,30 @@ class DeterministicClassifier:
                 confidence=1.0,
                 params={}
             )
+
+        # Device-targeted media control (e.g. "continue the video I was playing on my tablet", "pause YouTube on my PC")
+        for c in candidates:
+            dev_med_m = self.device_media_pattern.search(c)
+            if dev_med_m:
+                act_raw = dev_med_m.group(1).strip().lower()
+                hint_raw = (dev_med_m.group(2) or "").strip().lower()
+                target_raw = dev_med_m.group(3).strip().lower()
+                # Let explicit "play music/this on my <device>" fall through to TRANSFER_PLAYBACK if Spotify transfer was meant
+                if act_raw == "play" and hint_raw in ("", "this", "music", "playback", "it"):
+                    continue
+                act_norm = {
+                    "continue": "play",
+                    "resume": "play",
+                    "unpause": "play",
+                    "skip": "next",
+                    "prev": "previous",
+                }.get(act_raw, act_raw)
+                return IntentMatch(
+                    intent="DEVICE_MEDIA",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"action": act_norm, "target": target_raw, "media_hint": hint_raw}
+                )
 
         # Device playback transfer & PC media (prioritize over generic playback search)
         transfer_m = self.transfer_playback_pattern.match(clean_text)

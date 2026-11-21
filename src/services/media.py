@@ -40,18 +40,19 @@ class MediaService:
 
     @property
     def status(self) -> str:
-        if self.airplay.is_available():
-            if self.airplay.is_playing():
-                return "PLAYING"
-            if self.airplay.has_stream():
-                return "PAUSED"
+        if self.airplay.is_available() and self.airplay.is_playing():
+            return "PLAYING"
+        if self.spotify.status == "PLAYING":
+            return "PLAYING"
         if hasattr(self, "device") and self.device:
             try:
                 pc_info = self.device.get_pc_media_info()
-                if pc_info.get("track"):
-                    return pc_info.get("status", "STOPPED")
+                if pc_info.get("is_playing"):
+                    return "PLAYING"
             except Exception:
                 pass
+        if self.airplay.is_available() and self.airplay.has_stream():
+            return "PAUSED"
         return self.spotify.status
 
     @property
@@ -109,7 +110,19 @@ class MediaService:
                     return pc_res
             return {"success": False, "message": "Spotify API is on cooldown and no PC media player is available."}
 
-        return self.spotify.play(query)
+        res = self.spotify.play(query)
+        # If live Spotify Web API failed (e.g. 403 Restriction violated / 404), fall back to AirPlay or PC/KDE Connect
+        if self.spotify.is_authenticated and res.get("mode") in ("mock_fallback", "spotify_error"):
+            if self.airplay.is_available() and self.airplay.has_stream():
+                return self.airplay.resume()
+            if hasattr(self, "device") and self.device:
+                pc_res = self.device.pc_media_action("play")
+                if pc_res.get("success"):
+                    return pc_res
+                kde_res = self.device.kdeconnect_media_action("play", media_hint="music")
+                if kde_res.get("success"):
+                    return kde_res
+        return res
 
     def play_playlist(self, name: str) -> Dict[str, Any]:
         """Play a specific Spotify playlist by name."""

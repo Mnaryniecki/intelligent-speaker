@@ -223,3 +223,58 @@ def test_dynamic_speaker_and_voice_volume(tmp_path, monkeypatch):
     assert ctx_set.action_dispatched == "SET_VOLUME"
     assert services.media.volume == 40
     assert get_tts_volume() == 40
+
+
+def test_device_media_and_spotify_403_fallback(tmp_path, monkeypatch):
+    """Ensure tablet video commands route to KDE Connect on Tier 1 and Spotify 403 falls back cleanly."""
+    from src.services.device_control import DeviceControlService
+
+    dev = DeviceControlService()
+    kde_calls = []
+    pc_calls = []
+
+    def fake_kde(action, device_id=None, target=None, media_hint=None):
+        kde_calls.append((action, target, media_hint))
+        return {"success": True, "message": f"Resumed playback (YouTube ReVanced) on Galaxy Tab S9."}
+
+    def fake_pc(action, player=None):
+        pc_calls.append((action, player))
+        return {"success": True, "message": "Play dispatched to PC Spotify."}
+
+    monkeypatch.setattr(dev, "kdeconnect_media_action", fake_kde)
+    monkeypatch.setattr(dev, "pc_media_action", fake_pc)
+
+    mock_spotify = SpotifyService(use_mpris=False)
+    mock_spotify.is_authenticated = True
+    monkeypatch.setattr(
+        mock_spotify,
+        "play",
+        lambda q: {"success": True, "mode": "mock_fallback", "message": "Playing 'Todays Top Hits' on smart speaker."}
+    )
+
+    services = SpeakerServices(
+        media=MediaService(spotify=mock_spotify, device=dev),
+        calendar=CalendarService(storage_path=tmp_path / "cal.json"),
+        timer=TimerService(),
+        device=dev,
+    )
+    router = HybridRouter(services=services)
+
+    # 1. Tablet video resume ("Continue the video, I was playing on my tablet")
+    ctx_tab = router.process_query("Continue the video, I was playing on my tablet")
+    assert ctx_tab.selected_tier == "EDGE"
+    assert ctx_tab.action_dispatched == "DEVICE_MEDIA"
+    assert kde_calls[-1] == ("play", "tablet", "video")
+    assert "Galaxy Tab S9" in ctx_tab.response_text
+
+    # 2. Tablet video pause
+    ctx_tab_pause = router.process_query("Pause the video on my tablet")
+    assert ctx_tab_pause.selected_tier == "EDGE"
+    assert ctx_tab_pause.action_dispatched == "DEVICE_MEDIA"
+    assert kde_calls[-1] == ("pause", "tablet", "video")
+
+    # 3. Authenticated Spotify 403 mock_fallback falls back to PC MPRIS instead of mock message
+    res_play = services.media.play("some music")
+    assert res_play["success"] is True
+    assert "PC Spotify" in res_play["message"]
+    assert pc_calls[-1] == ("play", None)

@@ -410,6 +410,22 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "control_device_media",
+                    "description": "Play, resume, pause, stop, or skip videos/YouTube/media on a paired KDE Connect device (tablet, phone) or PC workstation",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "description": "Playback action: play, pause, stop, next, previous"},
+                            "target": {"type": "string", "description": "Target device: tablet, phone, or pc", "default": "tablet"},
+                            "media_hint": {"type": "string", "description": "Optional media type hint: video, youtube, music, spotify", "default": ""}
+                        },
+                        "required": ["action"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "set_volume",
                     "description": "Set speaker audio playback volume percentage (0 to 100)",
                     "parameters": {
@@ -616,6 +632,15 @@ class HybridRouter:
                 dev = _clean_str_arg(args.get("device", ""), default="pc")
                 res = self.services.media.spotify.transfer_playback(dev)
                 return res.get("message", f"Transferred playback to {dev}.")
+            elif name in ("control_device_media", "device_media"):
+                act = _clean_str_arg(args.get("action", "play"), default="play")
+                target = _clean_str_arg(args.get("target", "tablet"), default="tablet")
+                hint = _clean_str_arg(args.get("media_hint", ""), default="")
+                if target.lower() in ("pc", "computer", "workstation", "desktop", "cachyos"):
+                    res = self.services.device.pc_media_action(act, player="all" if act in ("pause", "stop") else None)
+                else:
+                    res = self.services.device.kdeconnect_media_action(act, target=target, media_hint=hint or None)
+                return res.get("message", f"Sent {act} to {target}.")
             elif name in ("set_volume", "volume"):
                 lvl = _clean_int_arg(args.get("level", 70), default=70)
                 res = self.services.media.set_volume(lvl)
@@ -866,6 +891,17 @@ class HybridRouter:
             ctx.response_text = res.get("message", f"Command {act} sent to PC.")
             ctx.execution_success = res.get("success", False)
 
+        elif match.intent == "DEVICE_MEDIA":
+            act = match.params.get("action", "play")
+            target = match.params.get("target", "tablet")
+            hint = match.params.get("media_hint") or None
+            if target in ("pc", "computer", "workstation", "desktop", "cachyos"):
+                res = self.services.device.pc_media_action(act, player="all" if act in ("pause", "stop") else None)
+            else:
+                res = self.services.device.kdeconnect_media_action(act, target=target, media_hint=hint)
+            ctx.response_text = res.get("message", f"Sent {act} to {target}.")
+            ctx.execution_success = res.get("success", False)
+
         # 2. Robot Actuation & Diagnostics
         elif match.intent == "SET_SERVO_ANGLE":
             channel = match.params.get("channel", 0)
@@ -935,8 +971,8 @@ class HybridRouter:
             "explain ", "describe ", "define "
         )
         if any(p.startswith(start) for start in info_starts):
-            # If the informational question explicitly asks for a physical robot action, re-enable
-            if not any(cue in p for cue in ("move", "arm", "gripper", "claw", "position", "play", "set timer")):
+            # If the informational question explicitly asks for a physical robot/device/speaker query, re-enable
+            if not any(cue in p for cue in ("move", "arm", "gripper", "claw", "position", "play", "set timer", "song", "music", "device", "calendar", "timer", "schedule", "tablet", "video", "phone")):
                 return False
 
         if "give me a long sentence" in p or "give me a sentence" in p:
@@ -979,6 +1015,9 @@ class HybridRouter:
 
         if fn_name in ("transfer_playback", "switch_device"):
             return any(cue in p_lower for cue in ("transfer", "switch", "move", "play on", "cast", "device", "pc", "cachyos", "tablet", "phone"))
+
+        if fn_name in ("control_device_media", "device_media"):
+            return any(cue in p_lower for cue in ("video", "youtube", "tablet", "tab", "phone", "pc", "continue", "resume", "pause", "stop", "skip", "play", "unpause", "watch"))
 
         if fn_name in ("set_volume", "volume"):
             return any(cue in p_lower for cue in ("volume", "loud", "quiet", "sound", "level", "percent", "%"))
@@ -1123,7 +1162,7 @@ class HybridRouter:
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
-                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)
@@ -1223,10 +1262,10 @@ class HybridRouter:
             ]
 
             if valid_actions:
-                messages = []
+                tool_results = []
                 for i, (fn_name, fn_args) in enumerate(valid_actions):
                     action_msg = self._execute_tool(fn_name, fn_args, ctx)
-                    messages.append(action_msg)
+                    tool_results.append((fn_name, action_msg))
                     if i < len(valid_actions) - 1:
                         # Allow physical robot actuators time to execute the trajectory step before sending next setpoint
                         if fn_name in ("set_gripper", "gripper", "control_gripper"):
@@ -1234,7 +1273,36 @@ class HybridRouter:
                         elif fn_name in ("move_cartesian", "arm_move", "step_servo", "drive", "trace_circle"):
                             time.sleep(1.2)
 
-                ctx.response_text = _format_jarvis_action_speech(prompt, valid_actions, content)
+                # Second-turn synthesis: feed real tool results back to the LLM for an accurate spoken reply
+                raw_result_fallback = " ".join(res for _, res in tool_results if res).strip()
+                tool_summary = "\n".join(f"- {fn}: {res}" for fn, res in tool_results)
+                followup_messages = list(messages)
+                followup_messages.append({
+                    "role": "assistant",
+                    "content": f"Executed tool(s) with the following actual results:\n{tool_summary}"
+                })
+                followup_messages.append({
+                    "role": "user",
+                    "content": (
+                        "Using ONLY the exact tool result(s) above, give a brief, natural spoken reply to my request "
+                        "(1-2 short sentences, no JSON, no markdown, no made-up details)."
+                    )
+                })
+                synthesized = ""
+                try:
+                    followup_resp = client.chat(
+                        model=self.lan_model,
+                        messages=followup_messages,
+                        options={"temperature": 0.3, "num_predict": 90},
+                        keep_alive=self.lan_keep_alive
+                    )
+                    cand = followup_resp.get("message", {}).get("content", "").strip()
+                    if cand and not (cand.startswith("{") or cand.startswith("[") or "```" in cand):
+                        synthesized = cand
+                except Exception as synth_err:
+                    logger.debug(f"LAN tool-result synthesis failed, using direct tool output: {synth_err}")
+
+                ctx.response_text = synthesized or raw_result_fallback or _format_jarvis_action_speech(prompt, valid_actions, content)
             else:
                 # Intercept hallucinated playback confirmations without tool invocation
                 play_hallucination = re.search(
@@ -1442,17 +1510,57 @@ class HybridRouter:
             ]
 
             if valid_actions:
-                messages = []
+                tool_results = []
                 for i, (fn_name, fn_args) in enumerate(valid_actions):
                     action_msg = self._execute_tool(fn_name, fn_args, ctx)
-                    messages.append(action_msg)
+                    tool_results.append((fn_name, action_msg))
                     if i < len(valid_actions) - 1:
                         if fn_name in ("set_gripper", "gripper", "control_gripper"):
                             time.sleep(0.9)
                         elif fn_name in ("move_cartesian", "arm_move", "step_servo", "drive", "trace_circle"):
                             time.sleep(1.2)
 
-                ctx.response_text = _format_jarvis_action_speech(prompt, valid_actions, content)
+                # Second-turn synthesis: feed real tool results back to the Cloud LLM for an accurate spoken reply
+                raw_result_fallback = " ".join(res for _, res in tool_results if res).strip()
+                tool_summary = "\n".join(f"- {fn}: {res}" for fn, res in tool_results)
+                followup_messages = list(messages)
+                followup_messages.append({
+                    "role": "assistant",
+                    "content": f"Executed tool(s) with the following actual results:\n{tool_summary}"
+                })
+                followup_messages.append({
+                    "role": "user",
+                    "content": (
+                        "Using ONLY the exact tool result(s) above, give a brief, natural spoken reply to my request "
+                        "(1-2 short sentences, no JSON, no markdown, no made-up details)."
+                    )
+                })
+                synthesized = ""
+                try:
+                    followup_payload = {
+                        "model": self.cloud_model,
+                        "messages": followup_messages,
+                        "temperature": 0.3,
+                        "max_tokens": 100,
+                    }
+                    f_req = urllib.request.Request(
+                        url,
+                        data=json.dumps(followup_payload).encode("utf-8"),
+                        headers={
+                            "Content-Type": "application/json",
+                            "Authorization": f"Bearer {self.cloud_api_key}",
+                            "User-Agent": "JARVIS-HRI-Edge/1.0"
+                        }
+                    )
+                    with urllib.request.urlopen(f_req, timeout=self.cloud_timeout_s) as f_resp:
+                        f_data = json.loads(f_resp.read().decode("utf-8"))
+                    cand = f_data.get("choices", [{}])[0].get("message", {}).get("content", "").strip()
+                    if cand and not (cand.startswith("{") or cand.startswith("[") or "```" in cand):
+                        synthesized = cand
+                except Exception as synth_err:
+                    logger.debug(f"Cloud tool-result synthesis failed, using direct tool output: {synth_err}")
+
+                ctx.response_text = synthesized or raw_result_fallback or _format_jarvis_action_speech(prompt, valid_actions, content)
             else:
                 # Intercept hallucinated playback confirmations without tool invocation
                 play_hallucination = re.search(

@@ -210,29 +210,118 @@ class DeviceControlService:
     # PC Workstation Media Controls (playerctl & KDE Connect mprisremote)
     # =========================================================================
 
-    def kdeconnect_media_action(self, action: str, device_id: Optional[str] = None) -> Dict[str, Any]:
+    def _match_kdeconnect_devices(
+        self,
+        devices: List[Dict[str, Any]],
+        device_id: Optional[str] = None,
+        target: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """Filters KDE Connect devices by explicit ID or friendly target ('tablet', 'phone', 's9')."""
+        if device_id:
+            return [d for d in devices if d.get("id") == device_id]
+
+        reachable = [d for d in devices if d.get("reachable")]
+        if not target:
+            return reachable
+
+        t = target.strip().lower()
+        tablet_aliases = ("tablet", "tab", "s9", "galaxy tab", "ipad")
+        phone_aliases = ("phone", "mobile", "iphone", "pixel", "smartphone")
+
+        matched = []
+        for dev in reachable:
+            d_name = dev.get("name", "").lower()
+            if t in d_name:
+                matched.append(dev)
+            elif any(a in t for a in tablet_aliases) and any(k in d_name for k in ("tab", "ipad", "s9", "s8", "s10")):
+                matched.append(dev)
+            elif any(a in t for a in phone_aliases) and any(k in d_name for k in ("phone", "pixel", "oneplus", "xiaomi")):
+                matched.append(dev)
+
+        return matched if matched else reachable
+
+    def _select_kdeconnect_player(self, dev_id: str, media_hint: Optional[str] = None) -> Optional[str]:
+        """Refreshes mprisremote playerList on a KDE Connect device and selects the best matching player."""
+        dbus_path = f"/modules/kdeconnect/devices/{dev_id}/mprisremote"
+        iface = "org.kde.kdeconnect.device.mprisremote"
+        try:
+            self._execute_cmd(
+                ["busctl", "--user", "call", "org.kde.kdeconnect", dbus_path, iface, "requestPlayerList"],
+                timeout=1.0,
+            )
+            res = self._execute_cmd(
+                ["busctl", "--user", "get-property", "org.kde.kdeconnect", dbus_path, iface, "playerList"],
+                timeout=1.0,
+            )
+            if res.returncode != 0 or not res.stdout.strip():
+                return None
+            # Format: as 2 "Spotify" "YouTube ReVanced"
+            players = re.findall(r'"([^"]+)"', res.stdout)
+            if not players:
+                return None
+
+            chosen = None
+            hint = (media_hint or "").lower()
+            if hint in ("video", "youtube", "movie", "show", "episode"):
+                for p in players:
+                    if any(k in p.lower() for k in ("youtube", "revanced", "vlc", "netflix", "twitch", "chrome", "firefox", "video", "plex", "mpv")):
+                        chosen = p
+                        break
+            elif hint in ("music", "song", "track", "spotify"):
+                for p in players:
+                    if any(k in p.lower() for k in ("spotify", "music", "tidal", "apple", "soundcloud", "deezer")):
+                        chosen = p
+                        break
+
+            if chosen:
+                self._execute_cmd(
+                    ["busctl", "--user", "set-property", "org.kde.kdeconnect", dbus_path, iface, "player", "s", chosen],
+                    timeout=1.0,
+                )
+                return chosen
+            return players[0]
+        except Exception as e:
+            logger.debug(f"Could not select KDE Connect player on {dev_id}: {e}")
+            return None
+
+    def kdeconnect_media_action(
+        self,
+        action: str,
+        device_id: Optional[str] = None,
+        target: Optional[str] = None,
+        media_hint: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Dispatches media playback action to paired KDE Connect devices (phones/tablets).
         Action: Play, Pause, PlayPause, Stop, Next, Previous
         """
         action_map = {
             "play": "Play",
+            "resume": "Play",
+            "continue": "Play",
+            "unpause": "Play",
             "pause": "Pause",
             "play-pause": "PlayPause",
             "playpause": "PlayPause",
             "stop": "Stop",
             "next": "Next",
+            "skip": "Next",
             "previous": "Previous",
             "prev": "Previous",
+            "back": "Previous",
         }
         act_dbus = action_map.get(action.lower(), "PlayPause")
 
         devices = self.list_devices()
-        target_devices = [d for d in devices if d.get("reachable")] if not device_id else [d for d in devices if d.get("id") == device_id]
+        target_devices = self._match_kdeconnect_devices(devices, device_id=device_id, target=target)
 
         dispatched = []
+        selected_player = None
         for dev in target_devices:
             dev_id = dev["id"]
+            if media_hint or target:
+                selected_player = self._select_kdeconnect_player(dev_id, media_hint=media_hint)
+
             dbus_path = f"/modules/kdeconnect/devices/{dev_id}/mprisremote"
             dbus_cmd = [
                 "busctl", "--user", "call",
@@ -242,15 +331,36 @@ class DeviceControlService:
                 "sendAction", "s", act_dbus
             ]
             try:
-                res = self._execute_cmd(dbus_cmd)
+                res = self._execute_cmd(dbus_cmd, timeout=1.5)
                 if res.returncode == 0:
                     dispatched.append(dev.get("name", dev_id))
             except Exception as e:
                 logger.debug(f"Failed to send KDE Connect media action to {dev_id}: {e}")
 
         if dispatched:
-            return {"success": True, "action": act_dbus, "devices": dispatched, "message": f"{act_dbus} sent to {', '.join(dispatched)} via KDE Connect."}
-        return {"success": False, "message": "No reachable KDE Connect devices with media controls."}
+            verb_map = {
+                "Play": "Resumed",
+                "Pause": "Paused",
+                "Stop": "Stopped",
+                "Next": "Skipped to next on",
+                "Previous": "Returned to previous on",
+                "PlayPause": "Toggled playback on",
+            }
+            verb = verb_map.get(act_dbus, f"{act_dbus} sent to")
+            player_suffix = f" ({selected_player})" if selected_player else ""
+            if act_dbus in ("Play", "Pause", "Stop"):
+                msg = f"{verb} playback{player_suffix} on {', '.join(dispatched)}."
+            else:
+                msg = f"{verb} {', '.join(dispatched)}{player_suffix}."
+            return {
+                "success": True,
+                "action": act_dbus,
+                "devices": dispatched,
+                "player": selected_player,
+                "message": msg,
+            }
+        target_desc = target or "connected devices"
+        return {"success": False, "message": f"No reachable KDE Connect device found for {target_desc}."}
 
     def get_pc_media_info(self) -> Dict[str, Any]:
         """
