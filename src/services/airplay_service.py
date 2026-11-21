@@ -182,6 +182,7 @@ class AirPlayService:
         """
         Instantly silences AirPlay playback (0ms latency) and dispatches pause to sender.
         Eliminates the standard 2.5-3.5s AirPlay protocol buffer drain delay.
+        Restores volume after buffer drain so subsequent playback from device is audible.
         """
         if not self._busctl_bin:
             return {"success": False, "message": "AirPlay service unavailable."}
@@ -221,6 +222,12 @@ class AirPlayService:
                 text=True,
                 timeout=0.4
             )
+
+            # 4. Safely restore volume after buffer drain (1.2s) so subsequent user play on phone is audible
+            target_vol = self._last_active_volume if self._last_active_volume > -140.0 else -12.0
+            import threading
+            threading.Timer(1.2, lambda: self.set_volume_db(target_vol)).start()
+
             return {"success": True, "message": "AirPlay playback paused instantly."}
         except Exception as e:
             return {"success": False, "message": f"Failed to pause AirPlay: {e}"}
@@ -290,6 +297,12 @@ class AirPlayService:
                 text=True,
                 timeout=0.4
             )
+
+            # Safely restore listening volume after 0.6s buffer drain so subsequent play is audible
+            target_vol = self._last_active_volume if self._last_active_volume > -140.0 else -12.0
+            import threading
+            threading.Timer(0.6, lambda: self.set_volume_db(target_vol)).start()
+
             return {"success": True, "message": "AirPlay playback stopped."}
         except Exception as e:
             return {"success": False, "message": f"Failed to stop AirPlay: {e}"}

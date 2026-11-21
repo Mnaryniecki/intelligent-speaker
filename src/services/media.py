@@ -50,10 +50,22 @@ class MediaService:
         return self.spotify.current_artist
 
     def play(self, query: str = "Daily Ambient Radio") -> Dict[str, Any]:
-        """Start or change audio playback (unpausing active AirPlay stream if generic query)."""
+        """Start or change audio playback (unpausing active AirPlay stream if generic query or matching current song)."""
         clean_q = query.strip().lower() if query else ""
-        if clean_q in ("", "the music", "music", "song", "a song", "some music") and self.airplay.is_available() and self.airplay.has_stream():
+        if clean_q in ("", "the music", "music", "song", "a song", "some music", "audio", "playback") and self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.resume()
+
+        # If query matches the currently loaded AirPlay track, resume AirPlay
+        if self.airplay.is_available() and self.airplay.has_stream():
+            meta = self.airplay.get_metadata()
+            track = (meta.get("track") or "").lower()
+            if track and (track in clean_q or clean_q in track):
+                return self.airplay.resume()
+
+        # If Spotify is rate limited and AirPlay is connected, resume AirPlay instead of failing
+        if self.airplay.is_available() and self.airplay.has_stream() and self.spotify.is_rate_limited:
+            return self.airplay.resume()
+
         return self.spotify.play(query)
 
     def play_playlist(self, name: str) -> Dict[str, Any]:
@@ -80,9 +92,15 @@ class MediaService:
 
     def stop(self) -> Dict[str, Any]:
         """Stop audio playback."""
-        if self.airplay.is_available():
+        if self.airplay.is_available() and self.airplay.has_stream():
             try:
-                self.airplay.stop()
+                res = self.airplay.stop()
+                try:
+                    if self.spotify.status == "PLAYING":
+                        self.spotify.stop()
+                except Exception:
+                    pass
+                return res
             except Exception:
                 pass
         return self.spotify.stop()

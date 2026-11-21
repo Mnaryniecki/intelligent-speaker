@@ -73,15 +73,15 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.media_resume_pattern = re.compile(
-            r"^(?:(?:resume|unpause)(?:\s+(?:playing(?:\s+the)?\s+|the\s+)?(?:music|playback|audio|song|track))?|continue\s+playing(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|continue\s+(?:the\s+)?(?:music|playback|audio|song|track)|keep\s+playing)[.!?]*$",
+            r"^(?:(?:resume|unpause)(?:\s+(?:playing(?:\s+the)?\s+|the\s+)?(?:music|playback|audio|song|track))?|continue\s+playing(?:\s+(?:the\s+)?(?:music|playback|audio|song|track))?|continue\s+(?:the\s+)?(?:music|playback|audio|song|track)|keep\s+playing|play(?:\s+(?:the\s+)?(?:music|song|playback|audio))?)[.!?]*$",
             re.IGNORECASE
         )
         self.media_next_pattern = re.compile(
-            r"^(?:(?:skip|next)(?:\s+(?:to\s+)?(?:the\s+|this\s+)?(?:next\s+)?(?:music|playback|audio|song|track))?|skip\s+this\s+song)[.!?]*$",
+            r"^(?:(?:(?:go\s+)?to\s+)?(?:the\s+)?(?:next|skip)(?:\s+(?:to\s+)?(?:the\s+|this\s+|a\s+)?(?:next\s+)?(?:music|playback|audio|song|track))?|skip\s+(?:this|the|a)\s+song|(?:go\s+to\s+)?next\s+song)[.!?]*$",
             re.IGNORECASE
         )
         self.media_prev_pattern = re.compile(
-            r"^(?:(?:(?:go\s+)?back|previous|prev)(?:\s+(?:to\s+)?(?:the\s+|this\s+)?(?:previous\s+|last\s+)?(?:music|playback|audio|song|track))?|go\s+(?:back\s+)?to\s+(?:the\s+)?(?:start|beginning)(?:\s+of\s+(?:this\s+)?(?:song|track))?|last\s+song|previous\s+song|restart\s+(?:this\s+)?(?:song|track))[.!?]*$",
+            r"^(?:(?:(?:go\s+)?back|previous|prev)(?:\s+(?:to\s+)?(?:the\s+|this\s+|a\s+)?(?:previous\s+|last\s+)?(?:music|playback|audio|song|track))?|go\s+(?:back\s+)?to\s+(?:the\s+)?(?:start|beginning)(?:\s+of\s+(?:this\s+|the\s+|a\s+)?(?:song|track))?|start\s+over|(?:replay|restart)\s+(?:this\s+|the\s+|a\s+)?(?:song|track)|last\s+song|previous\s+song)[.!?]*$",
             re.IGNORECASE
         )
         self.play_playlist_pattern = re.compile(
