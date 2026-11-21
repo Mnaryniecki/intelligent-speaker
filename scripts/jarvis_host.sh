@@ -279,6 +279,11 @@ cmd_start() {
     echo -e "Run ${BOLD}jarvis-host status${NC} to check endpoints or ${BOLD}stop-jarvis${NC} to stop."
 }
 
+cmd_stop_lan() {
+    echo -e "${BOLD}Stopping LAN Reasoning (Ollama only — keeping OmniRoute Cloud Relay alive)...${NC}"
+    stop_service "ollama" "ollama serve"
+}
+
 cmd_stop() {
     echo -e "${BOLD}Stopping J.A.R.V.I.S. Workstation Services...${NC}"
     stop_service "relay" "scripts/omniroute_relay\.py"
@@ -363,6 +368,7 @@ Usage: $(basename "$0") <command> [options]
 Commands:
   start [--webots] [--no-watchdog]   Start Ollama, OmniRoute, LAN Relay & 10m Pi idle watchdog
   stop                               Stop all workstation J.A.R.V.I.S. services
+  stop-lan                           Stop Ollama only (free GPU VRAM while keeping Cloud Relay)
   restart [--webots] [--no-watchdog] Restart all services
   status                             Show live port status, watchdog, and Pi 5 connectivity
   logs [service]                     Tail logs (ollama, omniroute, relay, webots_bridge, watchdog, all)
@@ -378,6 +384,7 @@ shift || true
 case "$ACTION" in
     start)     cmd_start "$@" ;;
     stop)      cmd_stop ;;
+    stop-lan)  cmd_stop_lan ;;
     restart)   cmd_stop; sleep 1; cmd_start "$@" ;;
     status)    cmd_status ;;
     logs)      cmd_logs "$@" ;;

@@ -193,6 +193,7 @@ class HybridRouter:
         self.lan_model = lan_model or net_cfg.get("lan_model", "qwen2.5-coder:3b")
         self.lan_timeout_s = lan_timeout_s if lan_timeout_s is not None else float(net_cfg.get("lan_timeout_s", 20.0))
         self.lan_keep_alive = kwargs.get("lan_keep_alive") or net_cfg.get("lan_keep_alive", "24h")
+        self.lan_enabled = bool(kwargs.get("lan_enabled", True))
 
         cloud_cfg = settings.get("cloud", {})
         self.cloud_enabled = cloud_cfg.get("enabled", False)
@@ -426,6 +427,21 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "set_lan_reasoning",
+                    "description": "Enable or disable Tier 2 LAN reasoning (Ollama on PC GPU) or stop/start the workstation host server",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "enabled": {"type": "boolean", "description": "False to disable LAN reasoning / stop Ollama, True to enable and start it"},
+                            "stop_all": {"type": "boolean", "description": "True to stop the entire workstation host server including OmniRoute", "default": False}
+                        },
+                        "required": ["enabled"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "set_volume",
                     "description": "Set speaker audio playback volume percentage (0 to 100)",
                     "parameters": {
@@ -641,6 +657,11 @@ class HybridRouter:
                 else:
                     res = self.services.device.kdeconnect_media_action(act, target=target, media_hint=hint or None)
                 return res.get("message", f"Sent {act} to {target}.")
+            elif name in ("set_lan_reasoning", "toggle_lan_reasoning", "stop_lan_reasoning"):
+                enabled = _clean_bool_arg(args.get("enabled", False), default=False)
+                stop_all = _clean_bool_arg(args.get("stop_all", False), default=False)
+                res = self.set_lan_reasoning(enabled=enabled, stop_all=stop_all)
+                return res.get("message", "Updated LAN reasoning state.")
             elif name in ("set_volume", "volume"):
                 lvl = _clean_int_arg(args.get("level", 70), default=70)
                 res = self.services.media.set_volume(lvl)
@@ -704,6 +725,18 @@ class HybridRouter:
             return f"Executed action: {name}"
         except Exception as e:
             return f"Action {name} executed with notice: {e}"
+
+    def set_lan_reasoning(self, enabled: bool, stop_all: bool = False) -> Dict[str, Any]:
+        """Enable or disable Tier 2 LAN reasoning and start/stop workstation Ollama/host services."""
+        self.lan_enabled = bool(enabled)
+        if self.services and getattr(self.services, "device", None):
+            return self.services.device.control_host_reasoning(enabled=self.lan_enabled, stop_all=stop_all)
+        return {
+            "success": True,
+            "enabled": self.lan_enabled,
+            "stop_all": stop_all,
+            "message": "LAN reasoning enabled." if self.lan_enabled else "LAN reasoning disabled."
+        }
 
     def _execute_tier1(self, match: IntentMatch, ctx: QueryContext) -> QueryContext:
         """Execute deterministic command immediately on-device (<1ms budget)."""
@@ -902,6 +935,13 @@ class HybridRouter:
             ctx.response_text = res.get("message", f"Sent {act} to {target}.")
             ctx.execution_success = res.get("success", False)
 
+        elif match.intent == "SET_LAN_REASONING":
+            enabled = bool(match.params.get("enabled", False))
+            stop_all = bool(match.params.get("stop_all", False))
+            res = self.set_lan_reasoning(enabled=enabled, stop_all=stop_all)
+            ctx.response_text = res.get("message", "Updated LAN reasoning.")
+            ctx.execution_success = res.get("success", True)
+
         # 2. Robot Actuation & Diagnostics
         elif match.intent == "SET_SERVO_ANGLE":
             channel = match.params.get("channel", 0)
@@ -1018,6 +1058,9 @@ class HybridRouter:
 
         if fn_name in ("control_device_media", "device_media"):
             return any(cue in p_lower for cue in ("video", "youtube", "tablet", "tab", "phone", "pc", "continue", "resume", "pause", "stop", "skip", "play", "unpause", "watch"))
+
+        if fn_name in ("set_lan_reasoning", "toggle_lan_reasoning", "stop_lan_reasoning"):
+            return any(cue in p_lower for cue in ("lan", "ollama", "host", "server", "reasoning", "gpu", "vram", "local", "offline"))
 
         if fn_name in ("set_volume", "volume"):
             return any(cue in p_lower for cue in ("volume", "loud", "quiet", "sound", "level", "percent", "%"))
@@ -1615,7 +1658,7 @@ class HybridRouter:
             ctx = self._execute_tier1(match, ctx)
         else:
             # Query requires reasoning:
-            if self.tier_preference == "cloud":
+            if self.tier_preference == "cloud" or not self.lan_enabled:
                 self._execute_tier3_cloud(normalized_query, ctx)
             else:
                 # Try Tier 2 (LAN) first

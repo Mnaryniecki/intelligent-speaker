@@ -188,6 +188,16 @@ class DeterministicClassifier:
             r"\s+(?:on\s+)?(?:the\s+|my\s+)?(tablet|tab|galaxy\s+tab(?:\s+s9)?|s9|phone|mobile|iphone|pc|computer|workstation|desktop)\b",
             re.IGNORECASE
         )
+        self.lan_reasoning_off_pattern = re.compile(
+            r"(?:turn\s+off|disable|shut\s*down|kill|stop)\s+(?:the\s+)?(lan\s+(?:reasoning|llm|server|model|mode)|local\s+(?:reasoning|llm|model)|ollama|host\s+server)\b|"
+            r"\b(?:lan\s+reasoning|host\s+server|ollama)\s+off\b",
+            re.IGNORECASE
+        )
+        self.lan_reasoning_on_pattern = re.compile(
+            r"(?:turn\s+on|enable|start|resume|wake\s+up)\s+(?:the\s+)?(lan\s+(?:reasoning|llm|server|model|mode)|local\s+(?:reasoning|llm|model)|ollama|host\s+server)\b|"
+            r"\b(?:lan\s+reasoning|host\s+server|ollama)\s+on\b",
+            re.IGNORECASE
+        )
 
     def classify(self, text: str) -> Optional[IntentMatch]:
         clean_text = text.strip()
@@ -219,6 +229,27 @@ class DeterministicClassifier:
                 confidence=1.0,
                 params={}
             )
+
+        # 0b. LAN Reasoning / Host Server Toggle (prioritize before generic stop/media patterns)
+        for c in candidates:
+            lan_off_m = self.lan_reasoning_off_pattern.search(c)
+            if lan_off_m:
+                target_phrase = (lan_off_m.group(1) or c).lower()
+                stop_all = "host server" in target_phrase or "host server" in c.lower()
+                return IntentMatch(
+                    intent="SET_LAN_REASONING",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"enabled": False, "stop_all": stop_all}
+                )
+            lan_on_m = self.lan_reasoning_on_pattern.search(c)
+            if lan_on_m:
+                return IntentMatch(
+                    intent="SET_LAN_REASONING",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"enabled": True, "stop_all": False}
+                )
 
         # 1. Media Stop / Pause / Resume / Skip / Current Track
         if any(self.media_stop_pattern.search(c) for c in candidates):

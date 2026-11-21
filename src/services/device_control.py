@@ -206,6 +206,36 @@ class DeviceControlService:
 
         return {"success": False, "message": "Unable to lock PC session."}
 
+    def control_host_reasoning(self, enabled: bool, stop_all: bool = False) -> Dict[str, Any]:
+        """
+        Starts or stops the workstation LAN reasoning services (Ollama / OmniRoute) asynchronously.
+        - enabled=False, stop_all=False -> stops Ollama only (frees GPU VRAM, keeps Cloud Relay)
+        - enabled=False, stop_all=True  -> stops entire host server (Ollama + OmniRoute + Relay)
+        - enabled=True                  -> starts host services via start-jarvis
+        """
+        if enabled:
+            cmd = ["/home/melgvor/.local/bin/start-jarvis"]
+            msg = "LAN reasoning enabled. Starting workstation host services."
+        elif stop_all:
+            cmd = ["/home/melgvor/.local/bin/stop-jarvis"]
+            msg = "LAN reasoning disabled and workstation host server stopped."
+        else:
+            cmd = ["/home/melgvor/.local/bin/jarvis-host", "stop-lan"]
+            msg = "LAN reasoning disabled and Ollama stopped to free GPU memory."
+
+        def _dispatch():
+            try:
+                self._execute_cmd(cmd, on_pc=True, timeout=15.0)
+            except Exception as e:
+                logger.debug(f"Host reasoning command failed ({cmd}): {e}")
+
+        try:
+            threading.Thread(target=_dispatch, daemon=True).start()
+        except Exception:
+            pass
+
+        return {"success": True, "enabled": enabled, "stop_all": stop_all, "message": msg}
+
     # =========================================================================
     # PC Workstation Media Controls (playerctl & KDE Connect mprisremote)
     # =========================================================================

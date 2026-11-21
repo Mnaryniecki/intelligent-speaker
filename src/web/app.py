@@ -74,6 +74,11 @@ class VolumeRequest(BaseModel):
     level: int
 
 
+class LanReasoningRequest(BaseModel):
+    enabled: bool
+    stop_all: bool = False
+
+
 @app.get("/")
 def get_index():
     """Serves the J.A.R.V.I.S. 3D point cloud dashboard."""
@@ -220,6 +225,7 @@ def get_system_state() -> Dict[str, Any]:
         "telemetry": router.robot.get_telemetry() if router.robot else {},
         "media": router.services.media.get_status() if router.services else {},
         "voice_state": getattr(router, "voice_state", "IDLE"),
+        "lan_enabled": getattr(router, "lan_enabled", True),
         "last_query": getattr(router, "last_query_text", ""),
         "last_response": getattr(router, "last_response_text", ""),
         "last_tier": getattr(router, "last_tier", "EDGE"),
@@ -243,6 +249,12 @@ def toggle_media_playback() -> Dict[str, Any]:
 def set_media_volume(req: VolumeRequest) -> Dict[str, Any]:
     """Sets volume level (0-100%)."""
     return router.services.media.set_volume(req.level)
+
+
+@app.post("/api/router/lan")
+def set_lan_reasoning_endpoint(req: LanReasoningRequest) -> Dict[str, Any]:
+    """Enables or disables Tier 2 LAN reasoning (Ollama) and optionally stops the workstation host server."""
+    return router.set_lan_reasoning(enabled=req.enabled, stop_all=req.stop_all)
 
 
 # Mount static assets (CSS, JS, fonts)

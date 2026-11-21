@@ -308,3 +308,48 @@ def test_lan_tool_result_feedback_loop(monkeypatch):
     assert ctx.action_dispatched == "get_current_song"
     assert "Cold Hard Bitch" in ctx.response_text
     assert "not your phone" in ctx.response_text
+
+
+def test_toggle_lan_reasoning_command_and_routing(monkeypatch):
+    """Ensure LAN reasoning can be turned off/on by voice command or tool action and bypasses Tier 2 when off."""
+    from src.services.device_control import DeviceControlService
+    from src.services import SpeakerServices
+
+    dev = DeviceControlService()
+    host_calls = []
+
+    def fake_host_ctrl(enabled, stop_all=False):
+        host_calls.append((enabled, stop_all))
+        return {"success": True, "enabled": enabled, "stop_all": stop_all, "message": f"host enabled={enabled} stop_all={stop_all}"}
+
+    monkeypatch.setattr(dev, "control_host_reasoning", fake_host_ctrl)
+    router = HybridRouter(services=SpeakerServices(device=dev))
+    assert router.lan_enabled is True
+
+    # 1. Turn off LAN reasoning (stops Ollama only, keeps Cloud Relay)
+    ctx_off = router.process_query("turn off LAN reasoning")
+    assert ctx_off.selected_tier == "EDGE"
+    assert ctx_off.action_dispatched == "SET_LAN_REASONING"
+    assert router.lan_enabled is False
+    assert host_calls[-1] == (False, False)
+
+    # 2. Verify reasoning query skips Tier 2 LAN when lan_enabled=False
+    lan_called = []
+    monkeypatch.setattr(router, "_execute_tier2_lan", lambda q, c: (lan_called.append(q), True)[1])
+    monkeypatch.setattr(router, "_execute_tier3_cloud", lambda q, c: (setattr(c, "selected_tier", "CLOUD"), setattr(c, "response_text", "Cloud reply"), True)[2])
+    ctx_q = router.process_query("Explain quantum entanglement briefly")
+    assert len(lan_called) == 0
+    assert ctx_q.selected_tier == "CLOUD"
+
+    # 3. Stop entire host server
+    ctx_host_off = router.process_query("stop the host server")
+    assert ctx_host_off.selected_tier == "EDGE"
+    assert ctx_host_off.action_dispatched == "SET_LAN_REASONING"
+    assert host_calls[-1] == (False, True)
+
+    # 4. Turn LAN reasoning back on
+    ctx_on = router.process_query("turn on LAN reasoning")
+    assert ctx_on.selected_tier == "EDGE"
+    assert ctx_on.action_dispatched == "SET_LAN_REASONING"
+    assert router.lan_enabled is True
+    assert host_calls[-1] == (True, False)
