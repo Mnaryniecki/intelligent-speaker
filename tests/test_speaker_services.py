@@ -222,12 +222,17 @@ def test_dynamic_speaker_and_voice_volume(tmp_path, monkeypatch):
     assert services.media.volume == 70
     assert get_tts_volume() == 70
 
-    # Max volume shortcut ("max volume" -> 100%)
+    # Max volume shortcut ("max volume" / "Turn them volume to the max, I cannot hear you" -> 100%)
     ctx_max = router.process_query("max volume")
     assert ctx_max.selected_tier == "EDGE"
     assert ctx_max.action_dispatched == "SET_VOLUME"
     assert services.media.volume == 100
-    assert get_tts_volume_scale() == 1.15
+    assert get_tts_volume_scale() == 2.4
+
+    ctx_max2 = router.process_query("Turn them volume to the max, I cannot hear you")
+    assert ctx_max2.selected_tier == "EDGE"
+    assert ctx_max2.action_dispatched == "SET_VOLUME"
+    assert services.media.volume == 100
 
     # Explicit phrasing ("set your volume to 40 percent")
     ctx_set = router.process_query("set your volume to 40 percent")

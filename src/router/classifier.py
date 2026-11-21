@@ -110,7 +110,8 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.volume_max_pattern = re.compile(
-            r"\b(?:max(?:imum)?|full)\s+(?:speaker\s+|voice\s+)?volume\b|\b(?:speaker\s+|voice\s+)?volume\s+(?:to\s+)?(?:max(?:imum)?|full)\b",
+            r"\b(?:max(?:imum)?|full)\s+(?:out\s+)?(?:(?:the|your|my|them)\s+)?(?:(?:speaker|voice|tts)\s+)?volume\b|"
+            r"\b(?:(?:speaker|voice|tts)\s+)?volume\s+(?:up\s+)?(?:to\s+(?:the\s+)?)?(?:max(?:imum)?|full)\b",
             re.IGNORECASE
         )
         self.volume_up_pattern = re.compile(

@@ -70,10 +70,10 @@ PIPER_VOICE_ALIASES: Dict[str, str] = {
 def apply_audio_compression(
     samples: np.ndarray,
     sample_rate: int = 22050,
-    threshold_db: float = -15.0,
-    ratio: float = 2.5,
-    release_ms: float = 60.0,
-    makeup_gain_db: float = 2.0,
+    threshold_db: float = -20.0,
+    ratio: float = 3.5,
+    release_ms: float = 45.0,
+    makeup_gain_db: float = 4.5,
 ) -> np.ndarray:
     """
     Standard dynamic range compressor:
@@ -492,11 +492,11 @@ def get_tts_volume() -> int:
 
 
 def get_tts_volume_scale() -> float:
-    """Converts _tts_volume_percent (0-100) into a perceptual linear drive (0.0-1.15, soft-limited)."""
+    """Converts _tts_volume_percent (0-100) into a perceptual linear drive (0.0-2.4, soft-limited)."""
     if _tts_volume_percent <= 0:
         return 0.0
-    # Perceptual curve: 50% -> ~0.44, 70% -> ~0.70, 85% -> ~0.92, 100% -> 1.15 (soft-limited by tanh)
-    return round(((float(_tts_volume_percent) / 100.0) ** 1.4) * 1.15, 4)
+    # Perceptual curve: 50% -> ~0.91, 70% -> ~1.46, 85% -> ~1.91, 100% -> 2.40 (soft-limited by tanh)
+    return round(((float(_tts_volume_percent) / 100.0) ** 1.4) * 2.4, 4)
 
 
 def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, volume_scale: Optional[float] = None):
@@ -519,7 +519,7 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
 
     driven = samples * volume_scale
     # Soft-limit high gain to maximize perceived loudness without harsh square-wave clipping
-    scaled = np.tanh(driven) * 0.92 if volume_scale > 0.70 else np.clip(driven, -0.95, 0.95)
+    scaled = np.tanh(driven) * 0.96 if volume_scale > 0.50 else np.clip(driven, -0.96, 0.96)
     s16 = (scaled * 32767).astype(np.int16)
 
     import os
