@@ -477,3 +477,31 @@ def test_hdmi_and_raspberry_pi_deferred_post_speech_power_commands(tmp_path, mon
     router.run_post_speech_action(ctx_pi_reb_yes, drain_delay_s=0.0)
     assert executed == [("pi", "reboot")]
 
+    # 6. HDMI-CEC TV Power & Input Switching (standby deferred post-speech; audio routing untouched)
+    tv_calls = []
+    monkeypatch.setattr(dev, "control_tv_power", lambda on: (tv_calls.append(("tv_power", on)) or {"success": True, "on": on, "message": f"TV={'on' if on else 'off'}"}))
+    monkeypatch.setattr(dev, "switch_tv_input_to_jarvis", lambda: (tv_calls.append(("tv_switch", "jarvis")) or {"success": True, "message": "Switched TV to Jarvis."}))
+
+    ctx_tv_off = router.process_query("Turn off the TV")
+    assert ctx_tv_off.selected_tier == "EDGE"
+    assert ctx_tv_off.action_dispatched == "TV_POWER_OFF"
+    assert ctx_tv_off.end_conversation is True
+    assert ctx_tv_off.metadata["post_speech_action"] == "tv_power_off"
+    assert tv_calls == []  # Deferred until after speech finishes!
+    router.run_post_speech_action(ctx_tv_off, drain_delay_s=0.0)
+    assert tv_calls == [("tv_power", False)]
+
+    ctx_tv_on = router.process_query("Turn on the TV")
+    assert ctx_tv_on.selected_tier == "EDGE"
+    assert ctx_tv_on.action_dispatched == "TV_POWER_ON"
+    assert tv_calls[-1] == ("tv_power", True)
+
+    ctx_tv_sw = router.process_query("Switch TV to Jarvis")
+    assert ctx_tv_sw.selected_tier == "EDGE"
+    assert ctx_tv_sw.action_dispatched == "TV_SWITCH_JARVIS"
+    assert tv_calls[-1] == ("tv_switch", "jarvis")
+
+    # Verify "Switch audio to TV" still routes to SET_AUDIO_OUTPUT (no collision!)
+    ctx_aud = router.process_query("Switch audio to TV")
+    assert ctx_aud.action_dispatched == "SET_AUDIO_OUTPUT"
+

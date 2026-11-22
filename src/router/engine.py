@@ -586,6 +586,20 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "control_tv_cec",
+                    "description": "Control the connected TV over HDMI-CEC: turn the TV on ('on'), put the TV into standby/off ('off'), or switch the TV's active HDMI input to Jarvis ('switch_to_jarvis')",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "description": "Action: 'on', 'off', or 'switch_to_jarvis'"}
+                        },
+                        "required": ["action"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "control_hdmi_display",
                     "description": "Shut down (turn off) or wake up (turn on) the Raspberry Pi HDMI display output and TV kiosk HUD after finishing speaking",
                     "parameters": {
@@ -898,6 +912,17 @@ class HybridRouter:
                 lvl = _clean_int_arg(args.get("level", 70), default=70)
                 res = self.services.media.set_volume(lvl)
                 return res.get("message", f"Volume set to {lvl}%.")
+            elif name in ("control_tv_cec", "tv_power", "switch_tv_input"):
+                act = _clean_str_arg(args.get("action", "on"), default="on").lower()
+                if act in ("off", "standby", "sleep", "shutdown"):
+                    ctx.end_conversation = True
+                    ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "tv_power_off"}
+                    return "Turning off the TV now."
+                if act in ("switch", "switch_to_jarvis", "jarvis", "input"):
+                    res = self.services.device.switch_tv_input_to_jarvis()
+                    return res.get("message", "Switched the TV input to Jarvis.")
+                res = self.services.device.control_tv_power(on=True)
+                return res.get("message", "Turning on the TV now.")
             elif name in ("control_hdmi_display", "shutdown_hdmi", "wake_hdmi"):
                 enabled = _clean_bool_arg(args.get("enabled", name == "wake_hdmi"), default=(name == "wake_hdmi"))
                 if enabled:
@@ -1024,6 +1049,8 @@ class HybridRouter:
             return self.services.device.control_hdmi_display(enabled=False)
         if action == "wake_hdmi":
             return self.services.device.control_hdmi_display(enabled=True)
+        if action == "tv_power_off":
+            return self.services.device.control_tv_power(on=False)
         if action == "shutdown_pi":
             return self.services.device.shutdown_raspberry_pi()
         if action == "reboot_pi":
@@ -1265,6 +1292,22 @@ class HybridRouter:
             ctx.response_text = res.get("message", "Turning the HDMI output back on.")
             ctx.execution_success = bool(res.get("success", True))
 
+        elif match.intent == "TV_POWER_OFF":
+            ctx.end_conversation = True
+            ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "tv_power_off"}
+            ctx.response_text = "Turning off the TV now."
+            ctx.execution_success = True
+
+        elif match.intent == "TV_POWER_ON":
+            res = self.services.device.control_tv_power(on=True)
+            ctx.response_text = res.get("message", "Turning on the TV now.")
+            ctx.execution_success = bool(res.get("success", True))
+
+        elif match.intent == "TV_SWITCH_JARVIS":
+            res = self.services.device.switch_tv_input_to_jarvis()
+            ctx.response_text = res.get("message", "Switched the TV input to Jarvis.")
+            ctx.execution_success = bool(res.get("success", True))
+
         elif match.intent == "SHUTDOWN_PI":
             ctx.response_text = self._queue_power_confirmation("shutdown_pi", ctx)
             ctx.execution_success = True
@@ -1438,6 +1481,9 @@ class HybridRouter:
         if fn_name in ("set_lan_reasoning", "toggle_lan_reasoning", "stop_lan_reasoning"):
             return any(cue in p_lower for cue in ("lan", "ollama", "host", "server", "reasoning", "gpu", "vram", "local", "offline"))
 
+        if fn_name in ("control_tv_cec", "tv_power", "switch_tv_input"):
+            return any(cue in p_lower for cue in ("tv", "television", "hdmi", "screen", "display", "sleep", "standby"))
+
         if fn_name in ("control_hdmi_display", "shutdown_hdmi", "wake_hdmi"):
             return any(cue in p_lower for cue in ("hdmi", "display", "screen", "hud", "kiosk", "tv"))
 
@@ -1606,7 +1652,7 @@ class HybridRouter:
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "move_linear", "linear_move", "orient_gripper", "point_gripper", "tilt_gripper", "reset_simulation", "undo_robot_move", "get_movement_history", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
-                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "calibrate_audio_delay", "control_hdmi_display", "shutdown_raspberry_pi", "reboot_raspberry_pi", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "calibrate_audio_delay", "control_tv_cec", "control_hdmi_display", "shutdown_raspberry_pi", "reboot_raspberry_pi", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)

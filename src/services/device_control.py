@@ -583,14 +583,51 @@ class DeviceControlService:
                 return False
         return False
 
-    def control_hdmi_display(self, enabled: bool) -> Dict[str, Any]:
+    def _ensure_cec_playback(
+        self,
+        cec_dev: str = "/dev/cec0",
+        osd_name: str = "J.A.R.V.I.S.",
+        wait_edid_s: float = 2.0,
+    ) -> Optional[str]:
         """
-        Shuts down or wakes up the Raspberry Pi 5 HDMI output (kiosk HUD + DRM connector + HDMI-CEC).
-        When shutting down HDMI, also falls back TTS audio output to built-in speaker if it was routed to TV.
+        Waits for a valid HDMI-CEC Physical Address (not f.f.f.f) and allocates a Playback
+        logical address on /dev/cec0 with OSD name 'J.A.R.V.I.S.'. Returns physical address (e.g. '2.0.0.0').
         """
-        import glob
+        import re
         import shutil
         from pathlib import Path
+
+        if not (Path(cec_dev).exists() and shutil.which("cec-ctl")):
+            return None
+
+        deadline = time.time() + max(0.0, float(wait_edid_s))
+        phys_addr = None
+        while True:
+            try:
+                res = subprocess.run(
+                    ["sudo", "-n", "cec-ctl", "-d", cec_dev, "--playback", "--osd-name", osd_name],
+                    capture_output=True, text=True, timeout=3.0, check=False,
+                )
+                out = (res.stdout or "") + "\n" + (res.stderr or "")
+                m = re.search(r"Physical Address\s*:\s*([0-9a-fA-F]+\.[0-9a-fA-F]+\.[0-9a-fA-F]+\.[0-9a-fA-F]+)", out)
+                if m and m.group(1).lower() != "f.f.f.f":
+                    phys_addr = m.group(1)
+                    break
+            except Exception as exc:
+                logger.debug(f"CEC playback registration attempt failed: {exc}")
+                break
+            if time.time() >= deadline:
+                break
+            time.sleep(0.35)
+        return phys_addr
+
+    def control_hdmi_display(self, enabled: bool) -> Dict[str, Any]:
+        """
+        Shuts down or wakes up the Raspberry Pi 5 HDMI output (HDMI-CEC + kiosk HUD + DRM connector).
+        When shutting down HDMI, sends CEC standby while physical address is still valid, then drops DRM
+        and falls back TTS audio output to built-in speaker if it was routed to TV.
+        """
+        import glob
 
         if not self.is_raspberry_pi():
             action = "wake" if enabled else "shut down"
@@ -602,11 +639,20 @@ class DeviceControlService:
             }
 
         drm_statuses = sorted(glob.glob("/sys/class/drm/card*-HDMI-A-*/status"))
-        cec_dev = "/dev/cec0" if Path("/dev/cec0").exists() else None
-        has_cec = bool(cec_dev and shutil.which("cec-ctl"))
 
         if not enabled:
-            # 1. Stop Wayland kiosk compositor so DRM master is released cleanly
+            # 1. Send HDMI-CEC standby FIRST while EDID/physical address (e.g. 2.0.0.0) is still valid
+            phys_addr = self._ensure_cec_playback(wait_edid_s=0.5)
+            if phys_addr:
+                try:
+                    subprocess.run(
+                        ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--standby"],
+                        capture_output=True, text=True, timeout=3.0, check=False,
+                    )
+                except Exception as exc:
+                    logger.debug(f"HDMI-CEC standby skipped: {exc}")
+
+            # 2. Stop Wayland kiosk compositor so DRM master is released cleanly
             try:
                 subprocess.run(
                     ["sudo", "-n", "systemctl", "stop", "jarvis-kiosk.service"],
@@ -614,16 +660,6 @@ class DeviceControlService:
                 )
             except Exception as exc:
                 logger.warning(f"Failed stopping jarvis-kiosk.service: {exc}")
-
-            # 2. Send best-effort HDMI-CEC standby to put connected TV to sleep
-            if has_cec:
-                try:
-                    subprocess.run(
-                        ["sudo", "-n", "cec-ctl", "-d", cec_dev, "--to", "0", "--standby"],
-                        capture_output=True, text=True, timeout=3.0, check=False,
-                    )
-                except Exception as exc:
-                    logger.debug(f"HDMI-CEC standby skipped: {exc}")
 
             # 3. Force DRM HDMI transmitter completely off (drops TMDS signal)
             for st_path in drm_statuses:
@@ -656,11 +692,16 @@ class DeviceControlService:
             except Exception as exc:
                 logger.warning(f"Failed restoring {st_path}: {exc}")
 
-        # 2. Send best-effort HDMI-CEC wake to TV
-        if has_cec:
+        # 2. Wait for TV EDID / CEC physical address, then wake TV & switch active source to J.A.R.V.I.S.
+        phys_addr = self._ensure_cec_playback(wait_edid_s=2.5)
+        if phys_addr:
             try:
                 subprocess.run(
-                    ["sudo", "-n", "cec-ctl", "-d", cec_dev, "--to", "0", "--image-view-on"],
+                    ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--image-view-on"],
+                    capture_output=True, text=True, timeout=3.0, check=False,
+                )
+                subprocess.run(
+                    ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--active-source", f"phys-addr={phys_addr}"],
                     capture_output=True, text=True, timeout=3.0, check=False,
                 )
             except Exception as exc:
@@ -675,7 +716,69 @@ class DeviceControlService:
         except Exception as exc:
             logger.warning(f"Failed starting jarvis-kiosk.service: {exc}")
 
-        return {"success": True, "enabled": True, "message": "HDMI output turned back on."}
+        return {"success": True, "enabled": True, "phys_addr": phys_addr, "message": "HDMI output turned back on."}
+
+    def control_tv_power(self, on: bool) -> Dict[str, Any]:
+        """
+        Controls the connected TV's power state over HDMI-CEC (--image-view-on + --active-source / --standby).
+        Keeps DRM HDMI detection active on standby so 'turn on the TV' can wake it back up over CEC.
+        """
+        import glob
+
+        if not self.is_raspberry_pi():
+            return {
+                "success": True,
+                "simulated": True,
+                "on": on,
+                "message": f"Simulated TV power {'ON' if on else 'OFF'} via HDMI-CEC (not running on Raspberry Pi)."
+            }
+
+        drm_statuses = sorted(glob.glob("/sys/class/drm/card*-HDMI-A-*/status"))
+        # Ensure DRM connector isn't forced off so CEC physical address is reachable
+        for st_path in drm_statuses:
+            try:
+                subprocess.run(
+                    ["sudo", "-n", "tee", st_path],
+                    input="detect\n", text=True, capture_output=True, timeout=2.0, check=False,
+                )
+            except Exception:
+                pass
+
+        phys_addr = self._ensure_cec_playback(wait_edid_s=2.5)
+        if not phys_addr:
+            return {"success": False, "on": on, "message": "HDMI-CEC could not reach the TV. Check the HDMI connection."}
+
+        if on:
+            subprocess.run(
+                ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--image-view-on"],
+                capture_output=True, text=True, timeout=3.0, check=False,
+            )
+            subprocess.run(
+                ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--active-source", f"phys-addr={phys_addr}"],
+                capture_output=True, text=True, timeout=3.0, check=False,
+            )
+            subprocess.run(
+                ["sudo", "-n", "systemctl", "start", "jarvis-kiosk.service"],
+                capture_output=True, text=True, timeout=5.0, check=False,
+            )
+            return {"success": True, "on": True, "phys_addr": phys_addr, "message": "TV turned on and switched to Jarvis."}
+
+        # Standby / Power OFF TV
+        subprocess.run(
+            ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--standby"],
+            capture_output=True, text=True, timeout=3.0, check=False,
+        )
+        try:
+            from src.audio.tts import get_audio_output, set_audio_output
+            if get_audio_output() == "tv":
+                set_audio_output("speaker")
+        except Exception:
+            pass
+        return {"success": True, "on": False, "phys_addr": phys_addr, "message": "TV put into standby via HDMI-CEC."}
+
+    def switch_tv_input_to_jarvis(self) -> Dict[str, Any]:
+        """Switches the TV's active HDMI input straight to J.A.R.V.I.S. over HDMI-CEC."""
+        return self.control_tv_power(on=True)
 
     def shutdown_raspberry_pi(self) -> Dict[str, Any]:
         """Gracefully powers off the Raspberry Pi 5 (no-op safeguard on non-Pi hosts)."""

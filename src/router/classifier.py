@@ -231,6 +231,22 @@ class DeterministicClassifier:
             r"\b(?:hdmi|display|screen|hud)\s+on\b",
             re.IGNORECASE
         )
+        self.tv_off_pattern = re.compile(
+            r"(?:turn\s+off|shut\s*down|power\s+off|power\s+down|sleep)\s+(?:the\s+|my\s+)?(?:tv|television)\b|"
+            r"put\s+(?:the\s+|my\s+)?(?:tv|television)\s+to\s+sleep\b|"
+            r"^(?:tv|television)\s+(?:off|standby|sleep)$",
+            re.IGNORECASE
+        )
+        self.tv_on_pattern = re.compile(
+            r"(?:turn\s+on|power\s+on|wake(?:\s+up)?)\s+(?:the\s+|my\s+)?(?:tv|television)\b|"
+            r"^(?:tv|television)\s+on$",
+            re.IGNORECASE
+        )
+        self.tv_switch_jarvis_pattern = re.compile(
+            r"(?:switch|change|set)\s+(?:the\s+|my\s+)?(?:tv|television)(?:\s+input)?\s+to\s+(?:jarvis|the\s+pi|raspberry\s+pi|hdmi(?:\s*2)?)\b|"
+            r"(?:show|put|display)\s+jarvis\s+on\s+(?:the\s+|my\s+)?(?:tv|television)\b",
+            re.IGNORECASE
+        )
         self.pi_shutdown_pattern = re.compile(
             r"(?:shut\s*down|power\s+off|power\s+down|turn\s+off|halt)\s+"
             r"(?:the\s+)?(?:raspberry\s+pi(?:\s*5)?|raspi|rpi|pi(?:\s*5)?|yourself|jarvis|this\s+device|system)\b|"
@@ -334,6 +350,27 @@ class DeterministicClassifier:
             if self.hdmi_on_pattern.search(c):
                 return IntentMatch(
                     intent="WAKE_HDMI",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={}
+                )
+            if self.tv_off_pattern.search(c):
+                return IntentMatch(
+                    intent="TV_POWER_OFF",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={}
+                )
+            if self.tv_on_pattern.search(c):
+                return IntentMatch(
+                    intent="TV_POWER_ON",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={}
+                )
+            if self.tv_switch_jarvis_pattern.search(c):
+                return IntentMatch(
+                    intent="TV_SWITCH_JARVIS",
                     tier="EDGE",
                     confidence=1.0,
                     params={}
