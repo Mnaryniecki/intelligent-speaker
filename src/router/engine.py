@@ -1533,6 +1533,14 @@ class HybridRouter:
                             clean_content = followup.get("message", {}).get("content", "").strip()
                         except Exception:
                             clean_content = "I couldn't formulate a spoken reply for that."
+                    # If tiny LAN coder model triggers a spurious refusal and Cloud is available, escalate to Cloud
+                    lower_clean = (clean_content or "").lower()
+                    if (
+                        self.cloud_enabled
+                        and self.cloud_api_key
+                        and any(ref in lower_clean for ref in ("can't help with that", "cannot help with that", "cannot assist with that", "can't assist with that"))
+                    ):
+                        return False
                     ctx.response_text = clean_content if (clean_content and not clean_content.startswith("{")) else "I couldn't formulate a spoken reply for that."
 
         except Exception:
@@ -1768,6 +1776,9 @@ class HybridRouter:
         """
         if not (self.cloud_enabled and self.cloud_api_key):
             return False
+        # Pure informational/reasoning questions (even about the robot's limits/state) are far better answered by Cloud
+        if not self._should_enable_tools(prompt):
+            return True
         p = prompt.strip().lower()
         local_tool_cues = (
             "servo", "cartesian", "coordinate", "gripper", "claw", "block", "stack",
