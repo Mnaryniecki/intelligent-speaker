@@ -145,8 +145,16 @@ start_relay() {
 start_webots() {
     if ! pgrep -f "webots.*panda\.wbt" >/dev/null 2>&1; then
         if [[ -x "$WEBOTS_BIN" && -f "$WEBOTS_WORLD" ]]; then
+            # Rolling-release compat shim: Webots links libsndio.so.7 while newer Arch/CachyOS ships libsndio.so.9
+            local compat_dir="${STATE_DIR}/webots-compat"
+            local extra_ld=""
+            if [[ ! -e /usr/lib/libsndio.so.7 && -e /usr/lib/libsndio.so ]]; then
+                mkdir -p "$compat_dir"
+                ln -sf /usr/lib/libsndio.so "${compat_dir}/libsndio.so.7"
+                extra_ld="${compat_dir}:"
+            fi
             echo -e "  ${CYAN}[....]${NC} Launching Webots (panda.wbt)..."
-            setsid "$WEBOTS_BIN" "$WEBOTS_WORLD" </dev/null >"${STATE_DIR}/webots.log" 2>&1 &
+            LD_LIBRARY_PATH="${extra_ld}${LD_LIBRARY_PATH:-}" setsid "$WEBOTS_BIN" "$WEBOTS_WORLD" </dev/null >"${STATE_DIR}/webots.log" 2>&1 &
             echo $! >"${STATE_DIR}/webots.pid"
             sleep 3
         else
