@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>J.A.R.V.I.S. — Autonomous Voice Assistant (HRI Core)</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261122_4">
+  <link rel="stylesheet" href="/static/style.css?v=20261122_5">
   <!-- Google Fonts: Orbitron & Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -88,36 +88,95 @@
       </aside>
     </div>
 
-    <!-- Top Right HUD: Robot Telemetry & Kinematics Card -->
-    <aside class="hud-card top-right-card" data-tab="robot">
-      <div class="card-header">
-        <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M19 8l-4 4h3c0 3.31-2.69 6-6 6-1.01 0-1.97-.25-2.8-.7l-1.46 1.46C8.97 19.54 10.43 20 12 20c4.42 0 8-3.58 8-8h3l-4-4zM6 12c0-3.31 2.69-6 6-6 1.01 0 1.97.25 2.8.7l1.46-1.46C15.03 4.46 13.57 4 12 4c-4.42 0-8 3.58-8 8H1l4 4 4-4H6z"/></svg>
-        <span>ROBOT KINEMATICS & TELEMETRY</span>
-      </div>
-      <div class="card-body">
-        <div class="telemetry-grid">
-          <div class="tele-item">
-            <span class="tele-label">PLATFORM</span>
-            <span class="tele-val" id="robot-platform">ARM (3-DOF)</span>
+    <!-- Right HUD Stack: Robot Telemetry + Live Kinect 3D Vision + Latency Benchmark -->
+    <div class="hud-right-stack">
+      <aside class="hud-card top-right-card" data-tab="robot">
+        <div class="card-header">
+          <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M19 8l-4 4h3c0 3.31-2.69 6-6 6-1.01 0-1.97-.25-2.8-.7l-1.46 1.46C8.97 19.54 10.43 20 12 20c4.42 0 8-3.58 8-8h3l-4-4zM6 12c0-3.31 2.69-6 6-6 1.01 0 1.97.25 2.8.7l1.46-1.46C15.03 4.46 13.57 4 12 4c-4.42 0-8 3.58-8 8H1l4 4 4-4H6z"/></svg>
+          <span>ROBOT KINEMATICS & TELEMETRY</span>
+        </div>
+        <div class="card-body">
+          <div class="telemetry-grid">
+            <div class="tele-item">
+              <span class="tele-label">PLATFORM</span>
+              <span class="tele-val" id="robot-platform">ARM (3-DOF)</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">BATTERY</span>
+              <span class="tele-val" id="robot-battery">72%</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">CARTESIAN POSE</span>
+              <span class="tele-val" id="robot-pose">X: 15.0 cm | Y: 12.0 cm</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">MOTOR LOAD</span>
+              <span class="tele-val" id="robot-current">0.39 A</span>
+            </div>
           </div>
-          <div class="tele-item">
-            <span class="tele-label">BATTERY</span>
-            <span class="tele-val" id="robot-battery">72%</span>
-          </div>
-          <div class="tele-item">
-            <span class="tele-label">CARTESIAN POSE</span>
-            <span class="tele-val" id="robot-pose">X: 15.0 cm | Y: 12.0 cm</span>
-          </div>
-          <div class="tele-item">
-            <span class="tele-label">MOTOR LOAD</span>
-            <span class="tele-val" id="robot-current">0.39 A</span>
+          <div class="joints-strip" id="joints-display">
+            <span>J0: 90°</span><span>J1: 90°</span><span>J2: 90°</span><span>J3: 90°</span>
           </div>
         </div>
-        <div class="joints-strip" id="joints-display">
-          <span>J0: 90°</span><span>J1: 90°</span><span>J2: 90°</span><span>J3: 90°</span>
+      </aside>
+
+      <!-- Live Kinect 3D Vision & Room Calibration Card (auto-shows when Kinect bridge online) -->
+      <aside class="hud-card vision-card hidden" id="vision-card" data-tab="robot">
+        <div class="card-header vision-header">
+          <div class="vision-header-left">
+            <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg>
+            <span>KINECT 3D VISION</span>
+          </div>
+          <span class="vision-cal-pill" id="vision-cal-pill">UNCALIBRATED</span>
         </div>
-      </div>
-    </aside>
+        <div class="vision-frame-wrap">
+          <img id="vision-feed-img" class="vision-feed-img" alt="Kinect 3D Vision" />
+        </div>
+        <div class="vision-objects-strip" id="vision-objects-strip">Scanning room...</div>
+        <div class="vision-controls-row">
+          <button id="vision-mode-btn" class="vision-btn" title="Toggle RGB / 3D Depth">RGB</button>
+          <button id="vision-tilt-down" class="vision-btn" title="Tilt Down">-5°</button>
+          <button id="vision-tilt-up" class="vision-btn" title="Tilt Up">+5°</button>
+          <button id="vision-cal-btn" class="vision-btn vision-btn-accent" title="Calibrate 3D Room Baseline">CAL ROOM</button>
+        </div>
+      </aside>
+
+      <!-- Bottom Right HUD: 3-Tier Latency Badge -->
+      <aside class="hud-card bottom-right-card" data-tab="benchmark">
+        <div class="card-header">
+          <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2.05v3.03c3.39.49 6 3.39 6 6.92 0 .9-.18 1.75-.48 2.54l2.6 1.53c.56-1.24.88-2.62.88-4.07 0-5.18-3.95-9.45-9-9.95zM12 19c-3.87 0-7-3.13-7-7 0-3.53 2.61-6.43 6-6.92V2.05c-5.06.5-9 4.76-9 9.95 0 5.52 4.47 10 9.99 10 3.31 0 6.24-1.61 8.01-4.09l-2.45-1.45C16.14 17.84 14.23 19 12 19z"/></svg>
+          <span>3-TIER LATENCY BENCHMARK</span>
+        </div>
+        <div class="card-body">
+          <div class="tier-pill-row">
+            <span class="tier-badge" id="tier-badge">EDGE</span>
+            <span class="tier-reason" id="tier-reason">DETERMINISTIC_INTENT</span>
+          </div>
+          <div class="latency-metrics">
+            <div class="lat-row">
+              <span>Total Latency:</span>
+              <strong id="lat-total">0.05 ms</strong>
+            </div>
+            <div class="lat-row">
+              <span>Decision (Tier Match):</span>
+              <span id="lat-routing">0.008 ms</span>
+            </div>
+            <div class="lat-row">
+              <span>Execution / Inference:</span>
+              <span id="lat-inference">0.02 ms</span>
+            </div>
+            <div class="lat-row">
+              <span>Voice Synthesis (TTS):</span>
+              <span id="lat-tts" style="color: #38bdf8;">-- ms</span>
+            </div>
+            <div class="lat-row">
+              <span>Audio Payload:</span>
+              <span id="audio-size-metric" style="color: #38bdf8;">-- KB (100%)</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
 
     <!-- Center Display: User Input + Subtitles / Response Banner -->
     <div class="hud-center-transcript" id="transcript-banner">
@@ -150,42 +209,6 @@
         <span>ALL</span>
       </button>
     </div>
-
-    <!-- Bottom Right HUD: 3-Tier Latency Badge -->
-    <aside class="hud-card bottom-right-card" data-tab="benchmark">
-      <div class="card-header">
-        <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2.05v3.03c3.39.49 6 3.39 6 6.92 0 .9-.18 1.75-.48 2.54l2.6 1.53c.56-1.24.88-2.62.88-4.07 0-5.18-3.95-9.45-9-9.95zM12 19c-3.87 0-7-3.13-7-7 0-3.53 2.61-6.43 6-6.92V2.05c-5.06.5-9 4.76-9 9.95 0 5.52 4.47 10 9.99 10 3.31 0 6.24-1.61 8.01-4.09l-2.45-1.45C16.14 17.84 14.23 19 12 19z"/></svg>
-        <span>3-TIER LATENCY BENCHMARK</span>
-      </div>
-      <div class="card-body">
-        <div class="tier-pill-row">
-          <span class="tier-badge" id="tier-badge">EDGE</span>
-          <span class="tier-reason" id="tier-reason">DETERMINISTIC_INTENT</span>
-        </div>
-        <div class="latency-metrics">
-          <div class="lat-row">
-            <span>Total Latency:</span>
-            <strong id="lat-total">0.05 ms</strong>
-          </div>
-          <div class="lat-row">
-            <span>Decision (Tier Match):</span>
-            <span id="lat-routing">0.008 ms</span>
-          </div>
-          <div class="lat-row">
-            <span>Execution / Inference:</span>
-            <span id="lat-inference">0.02 ms</span>
-          </div>
-          <div class="lat-row">
-            <span>Voice Synthesis (TTS):</span>
-            <span id="lat-tts" style="color: #38bdf8;">-- ms</span>
-          </div>
-          <div class="lat-row">
-            <span>Audio Payload:</span>
-            <span id="audio-size-metric" style="color: #38bdf8;">-- KB (100%)</span>
-          </div>
-        </div>
-      </div>
-    </aside>
 
     <!-- Bottom Center HUD: Futuristic Command Input Bar & Mic -->
     <footer class="hud-footer">
@@ -234,6 +257,6 @@
       }
     }
   </script>
-  <script src="/static/app.js?v=20261122_4"></script>
+  <script src="/static/app.js?v=20261122_5"></script>
 </body>
 </html>

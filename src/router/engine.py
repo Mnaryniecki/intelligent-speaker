@@ -921,6 +921,63 @@ class HybridRouter:
                         "required": ["action"]
                     }
                 }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_detected_objects",
+                    "description": "Get the live list of 3D objects currently detected by the Kinect RGB-D camera with exact distances (cm/m), room positions, and foreground/new flags vs the calibrated room",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "only_new": {"type": "boolean", "description": "If true, list only new/foreground objects relative to the calibrated room baseline", "default": False}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "analyze_camera_view",
+                    "description": "Inspect the live Kinect camera image with multimodal vision to answer detailed visual questions ('what am I holding?', 'describe what you see', 'what color is...', 'read this text')",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "question": {"type": "string", "description": "The visual question to answer about the live camera snapshot"}
+                        },
+                        "required": ["question"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "tilt_camera",
+                    "description": "Physically tilt the motorized Kinect camera up, down, or to a specific angle (-30 to +30 degrees, 0 is level)",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "degrees": {"type": "integer", "description": "Absolute tilt angle in degrees (-30 to +30, 0=level)"},
+                            "delta": {"type": "integer", "description": "Relative tilt change in degrees (positive=up, negative=down)"}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "calibrate_room",
+                    "description": "Calibrate the 3D Kinect room baseline depth map and static furniture layout so Jarvis can detect new/foreground objects and leveled room distances",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "reset_room_calibration",
+                    "description": "Clear the persisted 3D Kinect room calibration baseline",
+                    "parameters": {"type": "object", "properties": {}}
+                }
             }
         ]
 
@@ -1170,6 +1227,51 @@ class HybridRouter:
                 if act not in ("shutdown_pi", "reboot_pi"):
                     act = "shutdown_pi"
                 return self._queue_power_confirmation(act, ctx)
+            elif name == "get_detected_objects":
+                only_new = _clean_bool_arg(args.get("only_new", False))
+                scene = self.services.vision.get_scene(force=True)
+                if not scene.get("online"):
+                    return "The Kinect 3D vision bridge is currently offline."
+                objs = scene.get("new_objects", []) if only_new else scene.get("objects", [])
+                if not objs:
+                    return "No new foreground objects detected in the calibrated room." if only_new else "No objects currently detected in view."
+                parts = []
+                for o in objs[:10]:
+                    d = o.get("distance_cm")
+                    ds = f"{d / 100.0:.2f}m" if isinstance(d, (int, float)) else "unknown distance"
+                    tag = " [new]" if o.get("is_new") else ""
+                    parts.append(f"{o['label']} at {ds} ({o.get('sector', 'center')}){tag}")
+                return "Kinect 3D vision detects: " + ", ".join(parts) + "."
+            elif name == "analyze_camera_view":
+                question = _clean_str_arg(args.get("question"), "Describe what you see.")
+                lang_instr = ""
+                try:
+                    from src.services.language_manager import get_language_manager
+                    lang_instr = get_language_manager().get_active_llm_instruction()
+                except Exception:
+                    pass
+                res = self.services.vision.analyze_with_vlm(
+                    question=question,
+                    cloud_base_url=self.cloud_base_url,
+                    cloud_api_key=self.cloud_api_key,
+                    cloud_model=self.cloud_model,
+                    language_instruction=lang_instr,
+                )
+                return res.get("description") or res.get("message") or "Unable to inspect the camera feed right now."
+            elif name == "tilt_camera":
+                deg = args.get("degrees")
+                delta = args.get("delta")
+                res = self.services.vision.tilt_camera(
+                    degrees=_clean_int_arg(deg, 0) if deg is not None else None,
+                    delta=_clean_int_arg(delta, 0) if delta is not None else None,
+                )
+                return res.get("message", "Camera tilt updated.")
+            elif name == "calibrate_room":
+                res = self.services.vision.calibrate_room()
+                return res.get("message", "Room calibration complete.")
+            elif name == "reset_room_calibration":
+                res = self.services.vision.reset_room_calibration()
+                return res.get("message", "Room calibration cleared.")
             return f"Executed action: {name}"
         except Exception as e:
             return f"Action {name} executed with notice: {e}"
@@ -1520,6 +1622,24 @@ class HybridRouter:
             )
             ctx.execution_success = True
 
+        elif match.intent == "CALIBRATE_ROOM":
+            res = self.services.vision.calibrate_room()
+            ctx.response_text = res.get("message", "Room calibration completed.")
+            ctx.execution_success = bool(res.get("success", False))
+
+        elif match.intent == "RESET_ROOM_CALIBRATION":
+            res = self.services.vision.reset_room_calibration()
+            ctx.response_text = res.get("message", "Room calibration cleared.")
+            ctx.execution_success = bool(res.get("success", False))
+
+        elif match.intent == "TILT_CAMERA":
+            res = self.services.vision.tilt_camera(
+                degrees=match.params.get("degrees"),
+                delta=match.params.get("delta"),
+            )
+            ctx.response_text = res.get("message", "Camera tilt adjusted.")
+            ctx.execution_success = bool(res.get("success", False))
+
         # 2. Robot Actuation & Diagnostics
         elif match.intent == "SET_SERVO_ANGLE":
             channel = match.params.get("channel", 0)
@@ -1592,6 +1712,16 @@ class HybridRouter:
         (knowledge questions, explanations, jokes, random words) to prevent hallucinated tool calls.
         """
         p = prompt.strip().lower()
+
+        # Always enable tools for Kinect 3D vision / camera / room inspection queries
+        vision_cues = (
+            "what do you see", "what can you see", "do you see", "what am i holding",
+            "holding", "in front of you", "in front of the camera", "camera", "kinect",
+            "look at", "describe the room", "in the room", "what's new", "what changed",
+            "calibrate the room", "co widzisz", "co trzymam", "w pokoju", "kamera",
+        )
+        if any(vc in p for vc in vision_cues):
+            return True
 
         # Generative text requests (words, jokes, stories, poems) do not need tools
         text_gens = (
@@ -1709,6 +1839,12 @@ class HybridRouter:
         media_msg = ""
         taste_msg = ""
         playlists_msg = ""
+        vision_msg = ""
+        if hasattr(self, "services") and hasattr(self.services, "vision"):
+            try:
+                vision_msg = self.services.vision.get_scene_prompt_context()
+            except Exception:
+                vision_msg = ""
         if hasattr(self, "services") and hasattr(self.services, "media"):
             try:
                 media_info = self.services.media.get_current_playback_info()
@@ -1753,6 +1889,7 @@ class HybridRouter:
             f"- Platform: {robot_type}\n"
             f"- Telemetry: Battery={telemetry.get('battery_percent', 99)}%, Actuators={current_act_state}\n"
             f"{move_hist_msg}"
+            f"{vision_msg}"
             f"{media_msg}"
             f"{taste_msg}"
             f"{playlists_msg}"

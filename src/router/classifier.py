@@ -235,6 +235,20 @@ class DeterministicClassifier:
             r"jakie\s+języki\s+(?:masz|obsługujesz|są\s+zainstalowane)",
             re.IGNORECASE,
         )
+        # 4c. Kinect 3D Room Calibration & Camera Tilt Patterns
+        self.calibrate_room_pattern = re.compile(
+            r"(?:calibrate|scan|map|baseline)\s+(?:the\s+|my\s+)?(?:room|kinect(?:\s+room)?|camera(?:\s+room)?|3d\s+room|background)\b|"
+            r"\broom\s+calibration\b",
+            re.IGNORECASE,
+        )
+        self.reset_room_cal_pattern = re.compile(
+            r"(?:reset|clear|delete|remove)\s+(?:the\s+)?(?:room|kinect)\s+(?:calibration|baseline|map)\b",
+            re.IGNORECASE,
+        )
+        self.tilt_camera_pattern = re.compile(
+            r"(?:tilt|angle|pitch|point|move)\s+(?:the\s+)?(?:kinect|camera)\s+(?:(up|down|level|center|straight)(?:\s+(?:by\s+)?(\d+))?|to\s+(-?\d+)(?:\s*degrees?)?)",
+            re.IGNORECASE,
+        )
         self.lan_reasoning_on_pattern = re.compile(
             r"(?:turn\s+on|enable|start|resume|wake\s+up)\s+(?:the\s+)?(lan\s+(?:reasoning|llm|server|model|mode)|local\s+(?:reasoning|llm|model)|ollama|host\s+server)\b|"
             r"\b(?:lan\s+reasoning|host\s+server|ollama)\s+on\b",
@@ -526,6 +540,40 @@ class DeterministicClassifier:
                     tier="EDGE",
                     confidence=1.0,
                     params={},
+                )
+            if self.reset_room_cal_pattern.search(c):
+                return IntentMatch(
+                    intent="RESET_ROOM_CALIBRATION",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={},
+                )
+            if self.calibrate_room_pattern.search(c):
+                return IntentMatch(
+                    intent="CALIBRATE_ROOM",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={},
+                )
+            tilt_m = self.tilt_camera_pattern.search(c)
+            if tilt_m:
+                direction = (tilt_m.group(1) or "").strip().lower()
+                delta_s = tilt_m.group(2)
+                abs_s = tilt_m.group(3)
+                params: Dict[str, Any] = {}
+                if abs_s is not None:
+                    params["degrees"] = int(abs_s)
+                elif direction in ("level", "center", "straight"):
+                    params["degrees"] = 0
+                elif direction == "up":
+                    params["delta"] = int(delta_s) if delta_s else 8
+                elif direction == "down":
+                    params["delta"] = -(int(delta_s) if delta_s else 8)
+                return IntentMatch(
+                    intent="TILT_CAMERA",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params=params,
                 )
 
         # 1. Media Stop / Pause / Resume / Skip / Current Track

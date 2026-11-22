@@ -12,6 +12,7 @@ from .spotify_service import SpotifyService, normalize_artist_entity, parse_musi
 from .calendar import CalendarService
 from .timer import TimerService
 from .device_control import DeviceControlService
+from .vision_service import VisionService
 
 
 class SpeakerServices:
@@ -22,12 +23,14 @@ class SpeakerServices:
         media: Optional[MediaService] = None,
         calendar: Optional[CalendarService] = None,
         timer: Optional[TimerService] = None,
-        device: Optional[DeviceControlService] = None
+        device: Optional[DeviceControlService] = None,
+        vision: Optional[VisionService] = None,
     ):
         self.device = device or DeviceControlService()
         self.media = media or MediaService(device=self.device)
         self.calendar = calendar or CalendarService()
         self.timer = timer or TimerService()
+        self.vision = vision or VisionService()
 
 
 # Singleton instance for easy shared access

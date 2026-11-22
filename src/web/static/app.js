@@ -1184,6 +1184,89 @@ if (audioOutputBtn) {
   });
 }
 
+// ============================================================================
+// 6C. LIVE KINECT 3D VISION & ROOM CALIBRATION HUD CONTROLLER
+// ============================================================================
+const visionUiState = {
+  online: false,
+  mode: 'rgb', // 'rgb' or 'depth'
+  lastFrameFetchMs: 0,
+};
+
+function updateVisionHUD(vision) {
+  const card = document.getElementById('vision-card');
+  const pill = document.getElementById('vision-cal-pill');
+  const strip = document.getElementById('vision-objects-strip');
+  const img = document.getElementById('vision-feed-img');
+  if (!card) return;
+
+  const isOnline = Boolean(vision && vision.online);
+  visionUiState.online = isOnline;
+  card.classList.toggle('hidden', !isOnline);
+  if (!isOnline) return;
+
+  const cal = vision.room_calibration || {};
+  if (pill) {
+    if (cal.calibrated) {
+      pill.textContent = `CAL ${cal.median_depth_m || '--'}m`;
+      pill.classList.add('calibrated');
+    } else {
+      pill.textContent = 'UNCALIBRATED';
+      pill.classList.remove('calibrated');
+    }
+  }
+
+  if (strip) {
+    const newCount = Array.isArray(vision.new_objects) ? vision.new_objects.length : 0;
+    const prefix = newCount > 0 ? `[${newCount} NEW] ` : '';
+    strip.textContent = prefix + (vision.summary || 'Scanning room...');
+  }
+
+  // Refresh live snapshot at ~2.5 FPS without hammering Pi CPU
+  const nowMs = performance.now();
+  if (img && (nowMs - visionUiState.lastFrameFetchMs) >= 400) {
+    visionUiState.lastFrameFetchMs = nowMs;
+    const ep = visionUiState.mode === 'depth' ? '/api/vision/depth.jpg' : '/api/vision/snapshot.jpg';
+    img.src = `${ep}?t=${Date.now()}`;
+  }
+}
+
+const visionModeBtn = document.getElementById('vision-mode-btn');
+if (visionModeBtn) {
+  visionModeBtn.addEventListener('click', () => {
+    visionUiState.mode = visionUiState.mode === 'rgb' ? 'depth' : 'rgb';
+    visionModeBtn.textContent = visionUiState.mode === 'depth' ? 'DEPTH' : 'RGB';
+    visionUiState.lastFrameFetchMs = 0;
+  });
+}
+
+const visionTiltUp = document.getElementById('vision-tilt-up');
+if (visionTiltUp) {
+  visionTiltUp.addEventListener('click', async () => {
+    try { await fetch('/api/vision/tilt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delta: 5 }) }); } catch (e) {}
+  });
+}
+
+const visionTiltDown = document.getElementById('vision-tilt-down');
+if (visionTiltDown) {
+  visionTiltDown.addEventListener('click', async () => {
+    try { await fetch('/api/vision/tilt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delta: -5 }) }); } catch (e) {}
+  });
+}
+
+const visionCalBtn = document.getElementById('vision-cal-btn');
+if (visionCalBtn) {
+  visionCalBtn.addEventListener('click', async () => {
+    const orig = visionCalBtn.textContent;
+    visionCalBtn.textContent = 'SCANNING...';
+    try {
+      await fetch('/api/vision/calibrate_room', { method: 'POST' });
+      fetchState();
+    } catch (e) {}
+    visionCalBtn.textContent = orig;
+  });
+}
+
 // Enable TV Kiosk Mode cleanly when ?kiosk=1 is passed
 if (new URLSearchParams(window.location.search).get('kiosk') === '1') {
   document.body.classList.add('kiosk-mode');
@@ -1196,6 +1279,7 @@ async function fetchState() {
     const data = await res.json();
     updateTelemetry(data.state, data.telemetry);
     updateMedia(data.media);
+    updateVisionHUD(data.vision);
     if (data.media && typeof data.media.volume === 'number' && document.activeElement !== volSlider) {
       volSlider.value = data.media.volume;
       document.getElementById('vol-label').textContent = `${data.media.volume}%`;

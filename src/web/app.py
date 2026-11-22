@@ -95,6 +95,11 @@ class LanguageRequest(BaseModel):
     force: bool = False
 
 
+class CameraTiltRequest(BaseModel):
+    degrees: Optional[int] = None
+    delta: Optional[int] = None
+
+
 @app.get("/")
 def get_index():
     """Serves the J.A.R.V.I.S. 3D point cloud dashboard."""
@@ -254,6 +259,7 @@ def get_system_state() -> Dict[str, Any]:
         "state": router.robot.get_state() if router.robot else {},
         "telemetry": router.robot.get_telemetry() if router.robot else {},
         "media": router.services.media.get_status() if router.services else {},
+        "vision": router.services.vision.get_scene() if (router.services and hasattr(router.services, "vision")) else {"online": False},
         "voice_state": getattr(router, "voice_state", "IDLE"),
         "mic_telemetry": getattr(router, "mic_telemetry", {}),
         "lan_enabled": getattr(router, "lan_enabled", True),
@@ -347,6 +353,48 @@ def select_language_endpoint(req: LanguageRequest) -> Dict[str, Any]:
     """Switches active STT, Piper TTS, and LLM language live (auto-installing if enabled)."""
     from ..services.language_manager import get_language_manager
     return get_language_manager().set_active_language(req.language, auto_install=req.auto_install)
+
+
+@app.get("/api/vision/scene")
+def get_vision_scene_endpoint() -> Dict[str, Any]:
+    """Returns live Kinect 3D object detection scene and room calibration state."""
+    return router.services.vision.get_scene(force=True)
+
+
+@app.get("/api/vision/snapshot.jpg")
+def get_vision_snapshot_endpoint(raw: bool = False):
+    """Proxies latest annotated (or raw) Kinect RGB JPEG from the workstation bridge."""
+    data = router.services.vision.fetch_snapshot_bytes(raw=raw, depth=False)
+    if not data:
+        raise HTTPException(status_code=503, detail="Kinect vision bridge offline")
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/vision/depth.jpg")
+def get_vision_depth_endpoint():
+    """Proxies latest colorized Kinect 3D depth JPEG from the workstation bridge."""
+    data = router.services.vision.fetch_snapshot_bytes(raw=False, depth=True)
+    if not data:
+        raise HTTPException(status_code=503, detail="Kinect vision bridge offline")
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/vision/tilt")
+def tilt_vision_camera_endpoint(req: CameraTiltRequest) -> Dict[str, Any]:
+    """Physically tilts the Kinect motor (-30..+30 deg or relative delta)."""
+    return router.services.vision.tilt_camera(degrees=req.degrees, delta=req.delta)
+
+
+@app.post("/api/vision/calibrate_room")
+def calibrate_vision_room_endpoint() -> Dict[str, Any]:
+    """Captures a multi-frame Kinect 3D room depth baseline & static furniture map."""
+    return router.services.vision.calibrate_room()
+
+
+@app.post("/api/vision/reset_room")
+def reset_vision_room_endpoint() -> Dict[str, Any]:
+    """Clears the persisted Kinect 3D room calibration."""
+    return router.services.vision.reset_room_calibration()
 
 
 # Mount static assets (CSS, JS, fonts)
