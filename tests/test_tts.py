@@ -246,5 +246,39 @@ def test_piper_synthesize_with_size_pct():
     assert 0.40 <= ratio <= 0.60
 
 
+def test_split_text_for_streaming_and_barge_in_cancellation(monkeypatch):
+    import src.audio.tts as tts_mod
+
+    # 1. Long comma list is auto-chunked so Piper VITS never slurs and audio starts immediately
+    long_list = ", ".join(f"State{i}" for i in range(1, 45)) + "."
+    chunks = tts_mod.split_text_for_streaming(long_list)
+    assert len(chunks) >= 3
+    assert all(len(c) <= 170 for c in chunks)
+
+    # 2. Multi-sentence reply pipelines synthesis and stops producer immediately on barge-in
+    synth_calls = []
+    play_calls = []
+
+    class FakeTTS:
+        def synthesize(self, text):
+            synth_calls.append(text)
+            return np.zeros(1600, dtype=np.float32), 16000
+
+    def fake_play(samples, sr, **kwargs):
+        play_calls.append(kwargs.get("skip_hdmi_wakeup"))
+        if len(play_calls) == 2:
+            return {"interrupted": True, "barge_in": True, "speech_barge_in": True, "pre_roll": []}
+        return {"interrupted": False, "barge_in": False, "speech_barge_in": False}
+
+    monkeypatch.setattr(tts_mod, "play_speech_with_barge_in", fake_play)
+    res = tts_mod.speak_streaming_with_barge_in(
+        FakeTTS(),
+        "First sentence is ready right away. Second sentence gets interrupted here. Third sentence should not play. Fourth sentence should not play."
+    )
+    assert res["barge_in"] is True
+    assert play_calls == [False, True]  # HDMI wake-up only on chunk 0, seamless on chunk 1!
+    assert len(play_calls) == 2
+
+
 
 

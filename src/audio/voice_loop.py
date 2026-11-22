@@ -492,19 +492,18 @@ def run_voice_loop(
                                 if router is not None:
                                     router.voice_state = "SPEAKING"
                                 try:
-                                    from src.audio.tts import play_speech_with_barge_in
-                                    samples, sr = tts.synthesize(ctx.response_text)
-                                    barge_res = play_speech_with_barge_in(
-                                        samples,
-                                        sr,
+                                    from src.audio.tts import speak_streaming_with_barge_in
+                                    barge_res = speak_streaming_with_barge_in(
+                                        tts,
+                                        ctx.response_text,
                                         detector=detector,
                                         audio_q=audio_q,
+                                        raw_audio_q=raw_audio_q,
+                                        vad=recorder.vad,
                                         wake_threshold=0.30,
                                         allow_keyboard_interrupt=True,
-                                        vad=recorder.vad,
                                         enable_speech_barge_in=True,
                                         raw_rms_getter=lambda: latest_raw_rms[0],
-                                        raw_audio_q=raw_audio_q,
                                     )
                                     if barge_res.get("barge_in"):
                                         pending_barge_in = True
@@ -641,18 +640,18 @@ def run_voice_loop(
                             if router is not None:
                                 router.voice_state = "SPEAKING"
                             try:
-                                samples, sr = tts.synthesize(ctx.response_text)
-                                barge_res = play_speech_with_barge_in(
-                                    samples,
-                                    sr,
+                                from src.audio.tts import speak_streaming_with_barge_in
+                                barge_res = speak_streaming_with_barge_in(
+                                    tts,
+                                    ctx.response_text,
                                     detector=detector,
                                     audio_q=audio_q,
+                                    raw_audio_q=raw_audio_q,
+                                    vad=recorder.vad,
                                     wake_threshold=0.30,
                                     allow_keyboard_interrupt=True,
-                                    vad=recorder.vad,
                                     enable_speech_barge_in=True,
                                     raw_rms_getter=lambda: latest_raw_rms[0],
-                                    raw_audio_q=raw_audio_q,
                                 )
                                 if barge_res.get("barge_in"):
                                     pending_barge_in = True

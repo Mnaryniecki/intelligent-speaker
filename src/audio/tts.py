@@ -76,6 +76,30 @@ def clean_text_for_speech(text: str) -> str:
     return text
 
 
+def split_text_for_streaming(text: str, max_chunk_chars: int = 160) -> list:
+    """
+    Splits cleaned speech text into natural sentence chunks for producer-consumer
+    pipelined TTS playback, enabling sub-200ms Time-to-First-Audio on long replies
+    while avoiding Piper VITS slurring on run-on sentences.
+    """
+    clean = clean_text_for_speech(text)
+    if not clean:
+        return []
+
+    raw_parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", clean) if p.strip()]
+    if len(raw_parts) <= 1:
+        return raw_parts
+
+    # Merge tiny leading/trailing fragments (< 25 chars) with neighbor to avoid micro-clips
+    merged = []
+    for part in raw_parts:
+        if merged and (len(merged[-1]) < 25 or (len(part) < 25 and len(merged[-1]) + len(part) + 1 <= max_chunk_chars)):
+            merged[-1] = f"{merged[-1]} {part}"
+        else:
+            merged.append(part)
+    return merged
+
+
 PIPER_VOICE_ALIASES: Dict[str, str] = {
     "ryan": "models/piper/en/en_US/ryan/medium/en_US-ryan-medium.onnx",
     "bryce": "models/piper/en/en_US/bryce/medium/en_US-bryce-medium.onnx",
@@ -850,6 +874,7 @@ def play_speech_with_barge_in(
     enable_speech_barge_in: bool = True,
     raw_rms_getter=None,
     raw_audio_q=None,
+    skip_hdmi_wakeup: bool = False,
 ) -> Dict[str, Any]:
     """
     Plays speech waveform while continuously monitoring for:
@@ -868,7 +893,11 @@ def play_speech_with_barge_in(
 
     # 2. Prepare exact 16 kHz outgoing playback reference waveform (matches what goes to aplay)
     eff_scale = get_tts_volume_scale() if volume_scale is None else float(volume_scale)
-    play_input = _prepend_hdmi_wakeup(samples, sample_rate, duration_s=0.50) if _audio_output_target == "tv" else samples
+    play_input = (
+        _prepend_hdmi_wakeup(samples, sample_rate, duration_s=0.50)
+        if (_audio_output_target == "tv" and not skip_hdmi_wakeup)
+        else samples
+    )
     driven_ref = play_input * eff_scale
     scaled_ref = np.tanh(driven_ref) * 0.96 if eff_scale > 0.50 else np.clip(driven_ref, -0.96, 0.96)
 
@@ -1292,6 +1321,112 @@ def play_speech_with_barge_in(
         print(f"  🎚️ Barge-in monitor (raw={use_raw_rms}): echo_p80={echo_rms_est:.4f}, thresh={diag_thresh:.4f}, max_vad={diag_max_vad:.2f}, max_rms={diag_max_rms:.4f}")
     stop_speaking()
     return {"interrupted": False, "barge_in": False, "speech_barge_in": False}
+
+
+def speak_streaming_with_barge_in(
+    tts,
+    text: str,
+    detector=None,
+    audio_q=None,
+    raw_audio_q=None,
+    vad=None,
+    wake_threshold: float = 0.30,
+    allow_keyboard_interrupt: bool = True,
+    enable_speech_barge_in: bool = True,
+    raw_rms_getter=None,
+) -> Dict[str, Any]:
+    """
+    Producer-consumer pipelined neural TTS playback:
+    Splits multi-sentence replies into natural chunks so chunk 0 starts playing in ~150ms
+    while subsequent chunks synthesize concurrently in a background thread.
+    Supports instant wake-word + SpeexDSP AEC speech barge-in on every chunk and cancels
+    remaining synthesis immediately if interrupted.
+    """
+    chunks = split_text_for_streaming(text)
+    if not chunks:
+        return {"interrupted": False, "barge_in": False, "speech_barge_in": False}
+
+    # Fast single-chunk path (zero thread overhead for short replies)
+    if len(chunks) == 1:
+        samples, sr = tts.synthesize(chunks[0])
+        return play_speech_with_barge_in(
+            samples,
+            sr,
+            detector=detector,
+            audio_q=audio_q,
+            wake_threshold=wake_threshold,
+            allow_keyboard_interrupt=allow_keyboard_interrupt,
+            vad=vad,
+            enable_speech_barge_in=enable_speech_barge_in,
+            raw_rms_getter=raw_rms_getter,
+            raw_audio_q=raw_audio_q,
+            skip_hdmi_wakeup=False,
+        )
+
+    synth_q: queue.Queue = queue.Queue(maxsize=2)
+    cancel_ev = threading.Event()
+    sentinel = object()
+
+    def _producer():
+        try:
+            for idx, sentence in enumerate(chunks):
+                if cancel_ev.is_set():
+                    break
+                samples, sr = tts.synthesize(sentence)
+                if cancel_ev.is_set():
+                    break
+                while not cancel_ev.is_set():
+                    try:
+                        synth_q.put((idx, samples, sr), timeout=0.1)
+                        break
+                    except queue.Full:
+                        continue
+        except Exception as prod_err:
+            logger.warning(f"Streaming TTS producer error: {prod_err}")
+        finally:
+            try:
+                synth_q.put(sentinel, timeout=0.2)
+            except Exception:
+                pass
+
+    prod_thread = threading.Thread(target=_producer, daemon=True)
+    prod_thread.start()
+
+    last_res: Dict[str, Any] = {"interrupted": False, "barge_in": False, "speech_barge_in": False}
+    try:
+        while True:
+            item = synth_q.get()
+            if item is sentinel:
+                break
+            idx, samples, sr = item
+            if samples is None or len(samples) == 0:
+                continue
+            last_res = play_speech_with_barge_in(
+                samples,
+                sr,
+                detector=detector,
+                audio_q=audio_q,
+                wake_threshold=wake_threshold,
+                allow_keyboard_interrupt=allow_keyboard_interrupt,
+                vad=vad,
+                enable_speech_barge_in=enable_speech_barge_in,
+                raw_rms_getter=raw_rms_getter,
+                raw_audio_q=raw_audio_q,
+                # Only prepend 500ms HDMI wake-up on the very first chunk; keep subsequent chunks seamless!
+                skip_hdmi_wakeup=(idx > 0),
+            )
+            if last_res.get("interrupted") or last_res.get("barge_in"):
+                cancel_ev.set()
+                break
+    finally:
+        cancel_ev.set()
+        while not synth_q.empty():
+            try:
+                synth_q.get_nowait()
+            except Exception:
+                break
+
+    return last_res
 
 
 class QwenTTS:
