@@ -100,6 +100,10 @@ class CameraTiltRequest(BaseModel):
     delta: Optional[int] = None
 
 
+class CameraTrackingRequest(BaseModel):
+    enabled: bool = True
+
+
 @app.get("/")
 def get_index():
     """Serves the J.A.R.V.I.S. 3D point cloud dashboard."""
@@ -395,6 +399,18 @@ def calibrate_vision_room_endpoint() -> Dict[str, Any]:
 def reset_vision_room_endpoint() -> Dict[str, Any]:
     """Clears the persisted Kinect 3D room calibration."""
     return router.services.vision.reset_room_calibration()
+
+
+@app.post("/api/vision/find_person")
+def find_vision_person_endpoint() -> Dict[str, Any]:
+    """Sweeps the Kinect tilt motor vertically to find and center on a person."""
+    return router.services.vision.find_person(enable_tracking=False)
+
+
+@app.post("/api/vision/tracking")
+def set_vision_tracking_endpoint(req: CameraTrackingRequest) -> Dict[str, Any]:
+    """Enables or disables continuous Insta360-style motorized person auto-tracking."""
+    return router.services.vision.set_tracking(enabled=req.enabled)
 
 
 # Mount static assets (CSS, JS, fonts)

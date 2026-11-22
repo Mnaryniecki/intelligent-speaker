@@ -978,6 +978,33 @@ class HybridRouter:
                     "description": "Clear the persisted 3D Kinect room calibration baseline",
                     "parameters": {"type": "object", "properties": {}}
                 }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "set_camera_tracking",
+                    "description": "Enable or disable continuous motorized person tracking (follow-me mode) on the Kinect camera",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "enabled": {"type": "boolean", "description": "true to continuously follow the person, false to stop"}
+                        },
+                        "required": ["enabled"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "find_person",
+                    "description": "Sweep the Kinect tilt motor vertically to find and center on the user in the room",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "enable_tracking": {"type": "boolean", "description": "Whether to keep tracking after finding the person", "default": False}
+                        }
+                    }
+                }
             }
         ]
 
@@ -1272,6 +1299,14 @@ class HybridRouter:
             elif name == "reset_room_calibration":
                 res = self.services.vision.reset_room_calibration()
                 return res.get("message", "Room calibration cleared.")
+            elif name == "set_camera_tracking":
+                en = _clean_bool_arg(args.get("enabled", True))
+                res = self.services.vision.set_tracking(enabled=en)
+                return res.get("message", "Camera tracking updated.")
+            elif name == "find_person":
+                en = _clean_bool_arg(args.get("enable_tracking", False))
+                res = self.services.vision.find_person(enable_tracking=en)
+                return res.get("message", "Finished scanning for a person.")
             return f"Executed action: {name}"
         except Exception as e:
             return f"Action {name} executed with notice: {e}"
@@ -1638,6 +1673,16 @@ class HybridRouter:
                 delta=match.params.get("delta"),
             )
             ctx.response_text = res.get("message", "Camera tilt adjusted.")
+            ctx.execution_success = bool(res.get("success", False))
+
+        elif match.intent == "CAMERA_TRACKING":
+            res = self.services.vision.set_tracking(enabled=bool(match.params.get("enabled", True)))
+            ctx.response_text = res.get("message", "Camera tracking updated.")
+            ctx.execution_success = bool(res.get("success", False))
+
+        elif match.intent == "FIND_PERSON":
+            res = self.services.vision.find_person(enable_tracking=False)
+            ctx.response_text = res.get("message", "Finished scanning for a person.")
             ctx.execution_success = bool(res.get("success", False))
 
         # 2. Robot Actuation & Diagnostics

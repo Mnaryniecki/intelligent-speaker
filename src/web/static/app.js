@@ -1190,13 +1190,16 @@ if (audioOutputBtn) {
 const visionUiState = {
   online: false,
   mode: 'rgb', // 'rgb' or 'depth'
+  trackingEnabled: false,
   lastFrameFetchMs: 0,
 };
 
 function updateVisionHUD(vision) {
   const card = document.getElementById('vision-card');
   const pill = document.getElementById('vision-cal-pill');
-  const strip = document.getElementById('vision-objects-strip');
+  const listEl = document.getElementById('vision-objects-list');
+  const countEl = document.getElementById('vision-obj-count');
+  const followBtn = document.getElementById('vision-follow-btn');
   const img = document.getElementById('vision-feed-img');
   if (!card) return;
 
@@ -1205,9 +1208,18 @@ function updateVisionHUD(vision) {
   card.classList.toggle('hidden', !isOnline);
   if (!isOnline) return;
 
+  visionUiState.trackingEnabled = Boolean(vision.tracking_enabled);
+  if (followBtn) {
+    followBtn.classList.toggle('active', visionUiState.trackingEnabled);
+    followBtn.textContent = visionUiState.trackingEnabled ? 'FOLLOW ON' : 'FOLLOW';
+  }
+
   const cal = vision.room_calibration || {};
   if (pill) {
-    if (cal.calibrated) {
+    if (visionUiState.trackingEnabled) {
+      pill.textContent = `FOLLOW ${vision.tilt_deg >= 0 ? '+' : ''}${vision.tilt_deg || 0}°`;
+      pill.classList.add('calibrated');
+    } else if (cal.calibrated) {
       pill.textContent = `CAL ${cal.median_depth_m || '--'}m`;
       pill.classList.add('calibrated');
     } else {
@@ -1216,10 +1228,44 @@ function updateVisionHUD(vision) {
     }
   }
 
-  if (strip) {
-    const newCount = Array.isArray(vision.new_objects) ? vision.new_objects.length : 0;
-    const prefix = newCount > 0 ? `[${newCount} NEW] ` : '';
-    strip.textContent = prefix + (vision.summary || 'Scanning room...');
+  const objs = Array.isArray(vision.objects) ? vision.objects : [];
+  if (countEl) countEl.textContent = String(objs.length);
+  if (listEl) {
+    if (!objs.length) {
+      listEl.innerHTML = '<div class="vision-obj-empty">No objects detected in view</div>';
+    } else {
+      const frag = document.createDocumentFragment();
+      objs.slice(0, 8).forEach((o) => {
+        const row = document.createElement('div');
+        row.className = 'vision-obj-row';
+        if (o.label === 'person') row.classList.add('is-person');
+        if (o.is_new === true) row.classList.add('is-new');
+
+        const nameWrap = document.createElement('span');
+        nameWrap.className = 'vision-obj-name';
+        nameWrap.textContent = String(o.label || 'object').toUpperCase();
+        if (o.is_new === true) {
+          const badge = document.createElement('span');
+          badge.className = 'vision-new-tag';
+          badge.textContent = 'NEW';
+          nameWrap.appendChild(badge);
+        }
+
+        const meta = document.createElement('span');
+        meta.className = 'vision-obj-meta';
+        const d = o.distance_cm;
+        const distTxt = typeof d === 'number' ? (d >= 100 ? `${(d / 100).toFixed(2)}m` : `${Math.round(d)}cm`) : '--';
+        const confTxt = typeof o.confidence === 'number' ? `${Math.round(o.confidence * 100)}%` : '';
+        const secTxt = o.sector ? String(o.sector).toUpperCase() : '';
+        meta.textContent = `${distTxt} · ${secTxt} · ${confTxt}`;
+
+        row.appendChild(nameWrap);
+        row.appendChild(meta);
+        frag.appendChild(row);
+      });
+      listEl.innerHTML = '';
+      listEl.appendChild(frag);
+    }
   }
 
   // Refresh live snapshot at ~2.5 FPS without hammering Pi CPU
@@ -1240,17 +1286,30 @@ if (visionModeBtn) {
   });
 }
 
-const visionTiltUp = document.getElementById('vision-tilt-up');
-if (visionTiltUp) {
-  visionTiltUp.addEventListener('click', async () => {
-    try { await fetch('/api/vision/tilt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delta: 5 }) }); } catch (e) {}
+const visionFollowBtn = document.getElementById('vision-follow-btn');
+if (visionFollowBtn) {
+  visionFollowBtn.addEventListener('click', async () => {
+    try {
+      await fetch('/api/vision/tracking', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !visionUiState.trackingEnabled }),
+      });
+      fetchState();
+    } catch (e) {}
   });
 }
 
-const visionTiltDown = document.getElementById('vision-tilt-down');
-if (visionTiltDown) {
-  visionTiltDown.addEventListener('click', async () => {
-    try { await fetch('/api/vision/tilt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delta: -5 }) }); } catch (e) {}
+const visionFindBtn = document.getElementById('vision-find-btn');
+if (visionFindBtn) {
+  visionFindBtn.addEventListener('click', async () => {
+    const orig = visionFindBtn.textContent;
+    visionFindBtn.textContent = 'SEEK...';
+    try {
+      await fetch('/api/vision/find_person', { method: 'POST' });
+      fetchState();
+    } catch (e) {}
+    visionFindBtn.textContent = orig;
   });
 }
 
@@ -1258,7 +1317,7 @@ const visionCalBtn = document.getElementById('vision-cal-btn');
 if (visionCalBtn) {
   visionCalBtn.addEventListener('click', async () => {
     const orig = visionCalBtn.textContent;
-    visionCalBtn.textContent = 'SCANNING...';
+    visionCalBtn.textContent = 'CAL...';
     try {
       await fetch('/api/vision/calibrate_room', { method: 'POST' });
       fetchState();

@@ -104,21 +104,53 @@ class VisionService:
             new_note = f" | Foreground/New vs calibrated room: {new_names}"
         return f"- Live Kinect 3D Vision (tilt {tilt:+d}°{cal_note}): {summary}{new_note}\n"
 
-    def calibrate_room(self, frames: int = 18) -> Dict[str, Any]:
-        """Captures a multi-frame 3D Kinect depth baseline and static room map."""
+    def calibrate_room(self, frames: int = 16, home_motor: bool = True, find_person: bool = True) -> Dict[str, Any]:
+        """Homes gravity 0 deg, captures a multi-frame 3D Kinect depth baseline, and locates a person."""
         req = urllib.request.Request(
             f"{self.bridge_url}/calibrate_room",
-            data=json.dumps({"frames": int(frames)}).encode("utf-8"),
+            data=json.dumps({"frames": int(frames), "home_motor": bool(home_motor), "find_person": bool(find_person)}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=8.0) as resp:
+            with urllib.request.urlopen(req, timeout=22.0) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="ignore"))
                 self._last_poll_ts = 0.0
                 return data
         except Exception as exc:
             return {"success": False, "message": f"Could not calibrate room because the Kinect vision bridge is offline ({exc})."}
+
+    def find_person(self, enable_tracking: bool = False) -> Dict[str, Any]:
+        """Actively sweeps Kinect tilt angles until a person is located and centered."""
+        req = urllib.request.Request(
+            f"{self.bridge_url}/find_person",
+            data=json.dumps({"enable_tracking": bool(enable_tracking)}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=16.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                self._last_poll_ts = 0.0
+                return data
+        except Exception as exc:
+            return {"success": False, "message": f"Kinect vision bridge is offline ({exc})."}
+
+    def set_tracking(self, enabled: bool) -> Dict[str, Any]:
+        """Enables or disables Insta360-style continuous motorized person tracking."""
+        req = urllib.request.Request(
+            f"{self.bridge_url}/tracking",
+            data=json.dumps({"enabled": bool(enabled)}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                self._last_poll_ts = 0.0
+                return data
+        except Exception as exc:
+            return {"success": False, "message": f"Kinect vision bridge is offline ({exc})."}
 
     def reset_room_calibration(self) -> Dict[str, Any]:
         """Clears the persisted Kinect room calibration baseline."""

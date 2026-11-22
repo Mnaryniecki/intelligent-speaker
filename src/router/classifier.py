@@ -249,6 +249,18 @@ class DeterministicClassifier:
             r"(?:tilt|angle|pitch|point|move)\s+(?:the\s+)?(?:kinect|camera)\s+(?:(up|down|level|center|straight)(?:\s+(?:by\s+)?(\d+))?|to\s+(-?\d+)(?:\s*degrees?)?)",
             re.IGNORECASE,
         )
+        self.camera_follow_on_pattern = re.compile(
+            r"(?:follow\s+me|track\s+me|enable\s+(?:camera\s+|person\s+)?tracking|turn\s+on\s+(?:camera\s+|person\s+)?tracking|start\s+(?:following|tracking)\s+me|lock\s+(?:the\s+)?camera\s+on\s+me)\b",
+            re.IGNORECASE,
+        )
+        self.camera_follow_off_pattern = re.compile(
+            r"(?:stop\s+(?:following|tracking)(?:\s+me)?|disable\s+(?:camera\s+|person\s+)?tracking|turn\s+off\s+(?:camera\s+|person\s+)?tracking)\b",
+            re.IGNORECASE,
+        )
+        self.camera_find_me_pattern = re.compile(
+            r"(?:find\s+me|look\s+for\s+me|locate\s+me|where\s+am\s+i(?:\s+on\s+camera)?|center\s+(?:the\s+)?camera\s+on\s+me)\b",
+            re.IGNORECASE,
+        )
         self.lan_reasoning_on_pattern = re.compile(
             r"(?:turn\s+on|enable|start|resume|wake\s+up)\s+(?:the\s+)?(lan\s+(?:reasoning|llm|server|model|mode)|local\s+(?:reasoning|llm|model)|ollama|host\s+server)\b|"
             r"\b(?:lan\s+reasoning|host\s+server|ollama)\s+on\b",
@@ -574,6 +586,27 @@ class DeterministicClassifier:
                     tier="EDGE",
                     confidence=1.0,
                     params=params,
+                )
+            if self.camera_follow_off_pattern.search(c):
+                return IntentMatch(
+                    intent="CAMERA_TRACKING",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"enabled": False},
+                )
+            if self.camera_follow_on_pattern.search(c):
+                return IntentMatch(
+                    intent="CAMERA_TRACKING",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"enabled": True},
+                )
+            if self.camera_find_me_pattern.search(c):
+                return IntentMatch(
+                    intent="FIND_PERSON",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={},
                 )
 
         # 1. Media Stop / Pause / Resume / Skip / Current Track

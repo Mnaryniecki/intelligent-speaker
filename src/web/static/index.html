@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>J.A.R.V.I.S. — Autonomous Voice Assistant (HRI Core)</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261122_5">
+  <link rel="stylesheet" href="/static/style.css?v=20261122_6">
   <!-- Google Fonts: Orbitron & Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -132,12 +132,18 @@
         <div class="vision-frame-wrap">
           <img id="vision-feed-img" class="vision-feed-img" alt="Kinect 3D Vision" />
         </div>
-        <div class="vision-objects-strip" id="vision-objects-strip">Scanning room...</div>
+        <div class="vision-objects-header">
+          <span>DETECTED OBJECTS</span>
+          <span id="vision-obj-count">0</span>
+        </div>
+        <div class="vision-objects-list" id="vision-objects-list">
+          <div class="vision-obj-empty">Scanning room...</div>
+        </div>
         <div class="vision-controls-row">
           <button id="vision-mode-btn" class="vision-btn" title="Toggle RGB / 3D Depth">RGB</button>
-          <button id="vision-tilt-down" class="vision-btn" title="Tilt Down">-5°</button>
-          <button id="vision-tilt-up" class="vision-btn" title="Tilt Up">+5°</button>
-          <button id="vision-cal-btn" class="vision-btn vision-btn-accent" title="Calibrate 3D Room Baseline">CAL ROOM</button>
+          <button id="vision-follow-btn" class="vision-btn" title="Toggle Insta360 Person Follow Mode">FOLLOW</button>
+          <button id="vision-find-btn" class="vision-btn" title="Sweep Camera to Find Person">FIND</button>
+          <button id="vision-cal-btn" class="vision-btn vision-btn-accent" title="Home 0° & Calibrate 3D Room">CAL ROOM</button>
         </div>
       </aside>
 
@@ -257,6 +263,6 @@
       }
     }
   </script>
-  <script src="/static/app.js?v=20261122_5"></script>
+  <script src="/static/app.js?v=20261122_6"></script>
 </body>
 </html>

@@ -48,6 +48,15 @@ def test_vision_tier1_classifier_and_router_tools(monkeypatch):
     m_lvl = clf.classify("tilt camera level")
     assert m_lvl is not None and m_lvl.intent == "TILT_CAMERA" and m_lvl.params["degrees"] == 0
 
+    m_fol = clf.classify("follow me")
+    assert m_fol is not None and m_fol.intent == "CAMERA_TRACKING" and m_fol.params["enabled"] is True
+
+    m_stop = clf.classify("stop following me")
+    assert m_stop is not None and m_stop.intent == "CAMERA_TRACKING" and m_stop.params["enabled"] is False
+
+    m_find = clf.classify("find me")
+    assert m_find is not None and m_find.intent == "FIND_PERSON"
+
     router = HybridRouter()
     assert router._should_enable_tools("what do you see right now") is True
     assert router._should_enable_tools("what am I holding") is True

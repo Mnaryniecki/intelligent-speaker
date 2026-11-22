@@ -12,8 +12,10 @@ Endpoints:
   GET  /stream.mjpg       -> Live MJPEG video stream (?mode=depth for depth stream)
   POST /tilt              -> Motorized Kinect tilt {"degrees": -30..30} or {"delta": -10..10}
   POST /led               -> Kinect LED {"mode": "off"|"green"|"red"|"yellow"|"blink_green"}
-  POST /calibrate_room    -> Captures multi-frame 3D room depth baseline & static furniture map
+  POST /calibrate_room    -> Homes gravity 0°, sweeps room baseline, & searches for a person
   POST /reset_room        -> Clears persisted room calibration baseline
+  POST /find_person       -> Actively sweeps tilt motor to locate & center on a person
+  POST /tracking          -> Enables/disables Insta360-style continuous person follow mode
 """
 
 from __future__ import annotations
@@ -63,6 +65,20 @@ LED_MODES = {
     "blink_red_yellow": 6,
 }
 
+TILT_STATUS_STOPPED = 0x00
+TILT_STATUS_LIMIT = 0x01
+TILT_STATUS_MOVING = 0x04
+
+
+class _FreenectRawTiltState(ctypes.Structure):
+    _fields_ = [
+        ("accelerometer_x", ctypes.c_int16),
+        ("accelerometer_y", ctypes.c_int16),
+        ("accelerometer_z", ctypes.c_int16),
+        ("tilt_angle", ctypes.c_int8),
+        ("tilt_status", ctypes.c_int32),
+    ]
+
 
 class KinectSyncDriver:
     """Zero-compile ctypes wrapper around /usr/lib/libfreenect_sync.so."""
@@ -72,6 +88,7 @@ class KinectSyncDriver:
         self._lib = self._load_lib()
         self._lock = threading.Lock()
         self.tilt_deg: int = 0
+        self.zero_offset_deg: int = 0
 
     @staticmethod
     def _load_lib() -> ctypes.CDLL:
@@ -102,6 +119,12 @@ class KinectSyncDriver:
                 lib.freenect_sync_set_tilt_degs.argtypes = [ctypes.c_int, ctypes.c_int]
                 lib.freenect_sync_set_tilt_degs.restype = ctypes.c_int
 
+                lib.freenect_sync_get_tilt_state.argtypes = [
+                    ctypes.POINTER(ctypes.POINTER(_FreenectRawTiltState)),
+                    ctypes.c_int,
+                ]
+                lib.freenect_sync_get_tilt_state.restype = ctypes.c_int
+
                 lib.freenect_sync_set_led.argtypes = [ctypes.c_int, ctypes.c_int]
                 lib.freenect_sync_set_led.restype = ctypes.c_int
 
@@ -111,6 +134,68 @@ class KinectSyncDriver:
             except OSError:
                 continue
         raise RuntimeError("libfreenect_sync.so not found on system")
+
+    def get_tilt_telemetry(self) -> Dict[str, Any]:
+        """Reads Kinect's built-in 3-axis accelerometer and motor encoder state."""
+        with self._lock:
+            state_ptr = ctypes.POINTER(_FreenectRawTiltState)()
+            rc = self._lib.freenect_sync_get_tilt_state(ctypes.byref(state_ptr), self.device_index)
+            if rc != 0 or not state_ptr:
+                return {"ok": False, "tilt_deg": self.tilt_deg, "accel_pitch_deg": 0.0, "status": 0}
+            st = state_ptr.contents
+            ax, ay, az = float(st.accelerometer_x), float(st.accelerometer_y), float(st.accelerometer_z)
+            # Kinect accelerometer: +Y points UP along gravity (~819 counts/g), +Z points forward
+            # Pitch relative to true horizontal gravity plane:
+            horiz = math.sqrt(ax * ax + ay * ay)
+            accel_pitch = math.degrees(math.atan2(az, max(1.0, horiz))) if ay >= 0 else -math.degrees(math.atan2(az, max(1.0, horiz)))
+            # Raw tilt_angle is in half-degrees (or -64 invalid sentinel)
+            enc_deg = round(float(st.tilt_angle) / 2.0, 1) if st.tilt_angle != -64 else float(self.tilt_deg)
+            return {
+                "ok": True,
+                "ax": int(st.accelerometer_x),
+                "ay": int(st.accelerometer_y),
+                "az": int(st.accelerometer_z),
+                "encoder_deg": enc_deg,
+                "accel_pitch_deg": round(accel_pitch, 1),
+                "status": int(st.tilt_status),
+            }
+
+    def wait_tilt_settled(self, timeout_s: float = 2.5) -> Dict[str, Any]:
+        deadline = time.perf_counter() + timeout_s
+        time.sleep(0.25)
+        last = self.get_tilt_telemetry()
+        while time.perf_counter() < deadline:
+            last = self.get_tilt_telemetry()
+            if last.get("ok") and last.get("status") != TILT_STATUS_MOVING:
+                break
+            time.sleep(0.12)
+        return last
+
+    def home_gravity_zero(self) -> Dict[str, Any]:
+        """
+        Physically exercises the tilt motor (-10 -> +10 -> 0) and uses the built-in 3-axis
+        accelerometer to locate true gravity-level 0 degrees (compensating for shelf/monitor angle).
+        """
+        self.set_tilt(-10)
+        self.wait_tilt_settled(1.6)
+        self.set_tilt(10)
+        self.wait_tilt_settled(1.6)
+        self.set_tilt(0)
+        tel = self.wait_tilt_settled(1.8)
+        pitch = float(tel.get("accel_pitch_deg", 0.0)) if tel.get("ok") else 0.0
+        # If the Kinect base sits on a tilted surface, nudge motor to cancel residual gravity pitch
+        if abs(pitch) >= 2.0 and abs(pitch) <= 22.0:
+            corr = max(-20, min(20, int(round(-pitch))))
+            self.set_tilt(corr)
+            tel = self.wait_tilt_settled(1.5)
+            self.zero_offset_deg = corr
+        else:
+            self.zero_offset_deg = 0
+        return {
+            "zero_motor_deg": self.zero_offset_deg,
+            "accel_pitch_deg": tel.get("accel_pitch_deg", 0.0),
+            "encoder_deg": tel.get("encoder_deg", 0.0),
+        }
 
     def grab_rgbd(self) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
         """Returns (rgb_640x480_uint8, depth_mm_640x480_uint16) copies."""
@@ -273,6 +358,7 @@ def render_hud_annotated_bgr(
     fps: float,
     tilt_deg: int,
     room_calibrated: bool = False,
+    tracking_enabled: bool = False,
 ) -> np.ndarray:
     """Draws sleek cyan J.A.R.V.I.S. corner-bracket detections and distance overlays on the RGB frame."""
     bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
@@ -312,8 +398,9 @@ def render_hud_annotated_bgr(
     cv2.rectangle(overlay, (0, 0), (KINECT_W, 24), (18, 12, 6), -1)
     cv2.addWeighted(overlay, 0.72, bgr, 0.28, 0, bgr)
     cal_tag = "ROOM CAL" if room_calibrated else "UNCAL"
-    hud_txt = f"KINECT 3D VISION  |  {fps:4.1f} FPS  |  {cal_tag}  |  TILT {tilt_deg:+d}  |  OBJ: {len(objects)}"
-    cv2.putText(bgr, hud_txt, (10, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.42, cyan, 1, cv2.LINE_AA)
+    trk_tag = " | FOLLOW ON" if tracking_enabled else ""
+    hud_txt = f"KINECT 3D | {fps:4.1f} FPS | {cal_tag}{trk_tag} | TILT {tilt_deg:+d} | OBJ:{len(objects)}"
+    cv2.putText(bgr, hud_txt, (8, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.40, amber if tracking_enabled else cyan, 1, cv2.LINE_AA)
     return bgr
 
 
@@ -372,7 +459,158 @@ class KinectVisionEngine:
         self._calibrating_frames: List[np.ndarray] = []
         self._calibrating_target: int = 0
         self._cal_done_evt = threading.Event()
+        self._calibration_busy: bool = False
+
+        # Budget Insta360-style motorized person auto-tracking ("follow me")
+        self._tracking_enabled: bool = False
+        self._last_track_move_ts: float = 0.0
+        self._last_person_seen_ts: float = 0.0
+        self._search_angles: List[int] = [0, 12, -10, 22, -20]
+        self._search_idx: int = 0
+
         self._load_room_calibration()
+
+    def _find_best_person(self, objects: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
+        objs = objects if objects is not None else self._objects
+        people = [o for o in objs if o.get("label") == "person"]
+        if not people:
+            return None
+        # Prefer closest person with highest confidence
+        people.sort(key=lambda o: (o.get("distance_cm") is None, o.get("distance_cm") or 9999.0, -o.get("confidence", 0.0)))
+        return people[0]
+
+    def _center_on_person_once(self) -> Optional[Dict[str, Any]]:
+        """Adjusts Kinect tilt proportionally to frame the nearest person's head/shoulders cleanly."""
+        with self._lock:
+            person = self._find_best_person(list(self._objects))
+        if not person:
+            return None
+        _, y1, _, y2 = person["bbox"]
+        # Aim at upper third of person box (head & shoulders framing, like Insta360)
+        target_y = y1 + 0.34 * max(20, y2 - y1)
+        err_px = 215.0 - target_y  # positive -> person is high in frame -> tilt UP
+        if abs(err_px) > 38.0:
+            delta = max(-10, min(10, int(round(err_px * 0.065))))
+            if delta != 0:
+                self.driver.set_tilt(self.driver.tilt_deg + delta)
+                self.driver.wait_tilt_settled(1.2)
+        return person
+
+    def find_person(self, enable_tracking: bool = False) -> Dict[str, Any]:
+        """Sweeps Kinect tilt angles until a person is detected, then centers on them."""
+        base_zero = self.driver.zero_offset_deg
+        sweep = [self.driver.tilt_deg, base_zero, base_zero + 10, base_zero - 10, base_zero + 20, base_zero - 20]
+        seen_angles: List[int] = []
+        found_person = None
+
+        try:
+            self.driver.set_led("yellow")
+        except Exception:
+            pass
+
+        for ang in sweep:
+            clamped = max(-28, min(28, int(ang)))
+            if clamped in seen_angles:
+                continue
+            seen_angles.append(clamped)
+            if clamped != self.driver.tilt_deg:
+                self.driver.set_tilt(clamped)
+                self.driver.wait_tilt_settled(1.3)
+            # Wait ~0.45s for fresh YOLO frames at this angle
+            time.sleep(0.45)
+            with self._lock:
+                person = self._find_best_person(list(self._objects))
+            if person:
+                found_person = self._center_on_person_once() or person
+                break
+
+        if enable_tracking:
+            self._tracking_enabled = True
+            self._last_person_seen_ts = time.monotonic()
+
+        try:
+            self.driver.set_led("blink_green" if self._tracking_enabled else "green")
+        except Exception:
+            pass
+
+        if found_person:
+            dist = found_person.get("distance_cm")
+            dist_s = f"{dist / 100.0:.2f} meters" if isinstance(dist, (int, float)) else "unknown distance"
+            sec = found_person.get("sector", "center")
+            track_note = " Auto-tracking is now active." if self._tracking_enabled else ""
+            return {
+                "success": True,
+                "found": True,
+                "tilt_deg": self.driver.tilt_deg,
+                "person": found_person,
+                "tracking_enabled": self._tracking_enabled,
+                "message": f"Found you at {dist_s} ({sec}), camera tilted to {self.driver.tilt_deg} degrees.{track_note}",
+            }
+
+        self.driver.set_tilt(base_zero)
+        return {
+            "success": True,
+            "found": False,
+            "tilt_deg": self.driver.tilt_deg,
+            "tracking_enabled": self._tracking_enabled,
+            "message": "I swept the room vertically but couldn't spot anyone in view right now.",
+        }
+
+    def set_tracking(self, enabled: bool) -> Dict[str, Any]:
+        """Toggles continuous Insta360-style person auto-tracking on/off."""
+        self._tracking_enabled = bool(enabled)
+        self._last_person_seen_ts = time.monotonic()
+        self._last_track_move_ts = 0.0
+        try:
+            self.driver.set_led("blink_green" if self._tracking_enabled else "green")
+        except Exception:
+            pass
+        if self._tracking_enabled:
+            with self._lock:
+                person = self._find_best_person(list(self._objects))
+            if not person:
+                # Immediately kick off a background person search so voice response returns fast
+                threading.Thread(target=self.find_person, kwargs={"enable_tracking": True}, daemon=True).start()
+            return {
+                "success": True,
+                "tracking_enabled": True,
+                "message": "Person tracking enabled. I'll keep the camera locked on you.",
+            }
+        return {
+            "success": True,
+            "tracking_enabled": False,
+            "message": "Person tracking paused. Camera tilt locked in place.",
+        }
+
+    def _update_auto_tracking(self, detected: List[Dict[str, Any]]) -> None:
+        """Gentle closed-loop vertical tilt tracking (like an Insta360 gimbal) when follow-me is enabled."""
+        if not self._tracking_enabled or self._calibration_busy:
+            return
+        now = time.monotonic()
+        if (now - self._last_track_move_ts) < 0.70:
+            return
+
+        person = self._find_best_person(detected)
+        if person is not None:
+            self._last_person_seen_ts = now
+            _, y1, _, y2 = person["bbox"]
+            target_y = y1 + 0.34 * max(20, y2 - y1)
+            err_px = 215.0 - target_y
+            # Deadband of +-45px keeps the Kinect worm gear completely silent when framed well
+            if abs(err_px) > 45.0:
+                delta = max(-6, min(6, int(round(err_px * 0.055))))
+                if delta != 0:
+                    new_deg = max(-28, min(28, self.driver.tilt_deg + delta))
+                    if new_deg != self.driver.tilt_deg:
+                        self.driver.set_tilt(new_deg)
+                        self._last_track_move_ts = now
+        elif (now - self._last_person_seen_ts) > 4.0:
+            # Lost sight of person for >4s -> slowly sweep next vertical angle to reacquire
+            base = self.driver.zero_offset_deg
+            target_ang = max(-28, min(28, base + self._search_angles[self._search_idx % len(self._search_angles)]))
+            self._search_idx += 1
+            self.driver.set_tilt(target_ang)
+            self._last_track_move_ts = now + 1.0  # Give motor + YOLO extra settle time during search
 
     def _load_room_calibration(self) -> None:
         try:
@@ -389,88 +627,124 @@ class KinectVisionEngine:
         except Exception as exc:
             logger.warning(f"Could not load persisted room calibration: {exc}")
 
-    def calibrate_room(self, num_frames: int = 18, timeout_s: float = 6.0) -> Dict[str, Any]:
-        """Captures a multi-frame median 3D depth baseline and static furniture map of the room."""
+    def calibrate_room(
+        self,
+        num_frames: int = 16,
+        timeout_s: float = 6.0,
+        home_motor: bool = True,
+        find_person: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Full 3D room calibration sequence:
+          1. Moves the Kinect motor (-10 -> +10 -> gravity 0 deg) using its 3-axis accelerometer
+             so the camera knows true horizontal 0 degrees.
+          2. Captures a multi-frame median 3D depth baseline & static furniture map (masking out
+             any person bbox so people stay tagged as foreground [NEW]).
+          3. Optionally sweeps vertically to locate and center on a person in the room.
+        """
         n = max(5, min(40, int(num_frames)))
+        self._calibration_busy = True
         try:
-            self.driver.set_led("blink_green")
-        except Exception:
-            pass
+            try:
+                self.driver.set_led("blink_green")
+            except Exception:
+                pass
 
-        with self._lock:
-            self._calibrating_frames = []
-            self._calibrating_target = n
-            self._cal_done_evt.clear()
+            home_info = {"zero_motor_deg": self.driver.zero_offset_deg, "accel_pitch_deg": 0.0}
+            if home_motor:
+                try:
+                    home_info = self.driver.home_gravity_zero()
+                    time.sleep(0.35)
+                except Exception as exc:
+                    logger.warning(f"Kinect gravity-zero homing skipped: {exc}")
 
-        finished = self._cal_done_evt.wait(timeout=timeout_s)
-        try:
-            self.driver.set_led("green")
-        except Exception:
-            pass
+            with self._lock:
+                self._calibrating_frames = []
+                self._calibrating_target = n
+                self._cal_done_evt.clear()
 
-        with self._lock:
-            frames = list(self._calibrating_frames)
-            self._calibrating_target = 0
-            self._calibrating_frames = []
-            static_objs = [
-                {"label": o["label"], "distance_cm": o.get("distance_cm"), "sector": o.get("sector")}
-                for o in self._objects
-                if o.get("label") != "person"
-            ]
+            finished = self._cal_done_evt.wait(timeout=timeout_s)
 
-        if not finished or len(frames) < 3:
-            return {
-                "success": False,
-                "message": "Room calibration timed out waiting for Kinect depth frames.",
+            with self._lock:
+                frames = list(self._calibrating_frames)
+                self._calibrating_target = 0
+                self._calibrating_frames = []
+                static_objs = [
+                    {"label": o["label"], "distance_cm": o.get("distance_cm"), "sector": o.get("sector")}
+                    for o in self._objects
+                    if o.get("label") != "person"
+                ]
+
+            if not finished or len(frames) < 3:
+                return {
+                    "success": False,
+                    "message": "Room calibration timed out waiting for Kinect depth frames.",
+                }
+
+            stack = np.stack(frames, axis=0).astype(np.float32)
+            # Replace invalid 0 depth with NaN so median ignores IR shadows cleanly
+            stack[(stack < 350.0) | (stack > 6000.0)] = np.nan
+            with np.errstate(all="ignore"):
+                med = np.nanmedian(stack, axis=0)
+            med = np.nan_to_num(med, nan=0.0).astype(np.uint16)
+            valid = med[(med >= 350) & (med <= 6000)]
+            if valid.size < 1000:
+                return {"success": False, "message": "Not enough valid Kinect depth readings to calibrate the room."}
+
+            min_m = round(float(np.percentile(valid, 5)) / 1000.0, 2)
+            med_m = round(float(np.median(valid)) / 1000.0, 2)
+            max_m = round(float(np.percentile(valid, 95)) / 1000.0, 2)
+            coverage_pct = round(100.0 * float(valid.size) / float(KINECT_H * KINECT_W), 1)
+
+            meta = {
+                "calibrated": True,
+                "frames_averaged": len(frames),
+                "tilt_deg": int(self.driver.tilt_deg),
+                "zero_motor_deg": int(home_info.get("zero_motor_deg", 0)),
+                "accel_pitch_deg": float(home_info.get("accel_pitch_deg", 0.0)),
+                "min_depth_m": min_m,
+                "median_depth_m": med_m,
+                "max_depth_m": max_m,
+                "depth_coverage_pct": coverage_pct,
+                "static_objects": static_objs,
+                "calibrated_at": round(time.time(), 1),
             }
 
-        stack = np.stack(frames, axis=0).astype(np.float32)
-        # Replace invalid 0 depth with NaN so median ignores IR shadows cleanly
-        stack[(stack < 350.0) | (stack > 6000.0)] = np.nan
-        with np.errstate(all="ignore"):
-            med = np.nanmedian(stack, axis=0)
-        med = np.nan_to_num(med, nan=0.0).astype(np.uint16)
-        valid = med[(med >= 350) & (med <= 6000)]
-        if valid.size < 1000:
-            return {"success": False, "message": "Not enough valid Kinect depth readings to calibrate the room."}
+            try:
+                self._room_cal_json.parent.mkdir(parents=True, exist_ok=True)
+                np.save(self._room_cal_npy, med)
+                self._room_cal_json.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+            except Exception as exc:
+                logger.warning(f"Failed to persist room calibration files: {exc}")
 
-        min_m = round(float(np.percentile(valid, 5)) / 1000.0, 2)
-        med_m = round(float(np.median(valid)) / 1000.0, 2)
-        max_m = round(float(np.percentile(valid, 95)) / 1000.0, 2)
-        coverage_pct = round(100.0 * float(valid.size) / float(KINECT_H * KINECT_W), 1)
+            with self._lock:
+                self._baseline_depth_mm = med
+                self._room_calibration = meta
 
-        meta = {
-            "calibrated": True,
-            "frames_averaged": len(frames),
-            "tilt_deg": int(self.driver.tilt_deg),
-            "min_depth_m": min_m,
-            "median_depth_m": med_m,
-            "max_depth_m": max_m,
-            "depth_coverage_pct": coverage_pct,
-            "static_objects": static_objs,
-            "calibrated_at": round(time.time(), 1),
-        }
+            person_note = ""
+            if find_person:
+                fp = self.find_person(enable_tracking=self._tracking_enabled)
+                if fp.get("found"):
+                    p = fp["person"]
+                    d = p.get("distance_cm")
+                    ds = f"{d / 100.0:.2f} meters" if isinstance(d, (int, float)) else "view"
+                    person_note = f" Located you at {ds} and centered the camera at {self.driver.tilt_deg} degrees."
 
-        try:
-            self._room_cal_json.parent.mkdir(parents=True, exist_ok=True)
-            np.save(self._room_cal_npy, med)
-            self._room_cal_json.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-        except Exception as exc:
-            logger.warning(f"Failed to persist room calibration files: {exc}")
-
-        with self._lock:
-            self._baseline_depth_mm = med
-            self._room_calibration = meta
-
-        obj_msg = f", {len(static_objs)} static background objects mapped" if static_objs else ""
-        return {
-            "success": True,
-            "calibration": meta,
-            "message": (
-                f"Room calibrated from {len(frames)} depth frames. "
-                f"Baseline depth spans {min_m} to {max_m} meters (median {med_m} meters, tilt {self.driver.tilt_deg} degrees{obj_msg})."
-            ),
-        }
+            obj_msg = f", {len(static_objs)} static objects mapped" if static_objs else ""
+            return {
+                "success": True,
+                "calibration": meta,
+                "message": (
+                    f"Room calibrated and leveled to gravity zero (offset {meta['zero_motor_deg']} degrees). "
+                    f"Room depth spans {min_m} to {max_m} meters{obj_msg}.{person_note}"
+                ),
+            }
+        finally:
+            self._calibration_busy = False
+            try:
+                self.driver.set_led("blink_green" if self._tracking_enabled else "green")
+            except Exception:
+                pass
 
     def reset_room_calibration(self) -> Dict[str, Any]:
         with self._lock:
@@ -593,6 +867,9 @@ class KinectVisionEngine:
                 # Sort nearest objects first (with unknown-depth objects last)
                 detected.sort(key=lambda o: (o["distance_cm"] is None, o["distance_cm"] or 9999.0, -o["confidence"]))
 
+                # Closed-loop Insta360-style vertical person auto-tracking
+                self._update_auto_tracking(detected)
+
                 dt = max(1e-3, time.perf_counter() - t0)
                 inst_fps = 1.0 / dt
                 ema_fps = inst_fps if ema_fps == 0.0 else (0.85 * ema_fps + 0.15 * inst_fps)
@@ -604,6 +881,7 @@ class KinectVisionEngine:
                     ema_fps,
                     self.driver.tilt_deg,
                     room_calibrated=bool(base_depth is not None),
+                    tracking_enabled=self._tracking_enabled,
                 )
                 depth_bgr = render_depth_colormap_bgr(depth_mm)
 
@@ -643,6 +921,8 @@ class KinectVisionEngine:
                 "model": self.model_name,
                 "fps": self._fps,
                 "tilt_deg": self.driver.tilt_deg,
+                "zero_offset_deg": self.driver.zero_offset_deg,
+                "tracking_enabled": self._tracking_enabled,
                 "frame_count": self._frame_count,
                 "object_count": len(self._objects),
                 "object_counts": counts,
@@ -767,13 +1047,27 @@ def make_handler(engine: KinectVisionEngine):
                 return
 
             if parsed.path == "/calibrate_room":
-                n_frames = int(body.get("frames", 18))
-                res = engine.calibrate_room(num_frames=n_frames)
+                n_frames = int(body.get("frames", 16))
+                home_motor = bool(body.get("home_motor", True))
+                find_person = bool(body.get("find_person", True))
+                res = engine.calibrate_room(num_frames=n_frames, home_motor=home_motor, find_person=find_person)
                 self._send_json(res, status=200 if res.get("success") else 503)
                 return
 
             if parsed.path == "/reset_room":
                 res = engine.reset_room_calibration()
+                self._send_json(res)
+                return
+
+            if parsed.path == "/find_person":
+                enable_trk = bool(body.get("enable_tracking", False))
+                res = engine.find_person(enable_tracking=enable_trk)
+                self._send_json(res)
+                return
+
+            if parsed.path == "/tracking":
+                enabled = bool(body.get("enabled", True))
+                res = engine.set_tracking(enabled=enabled)
                 self._send_json(res)
                 return
 
