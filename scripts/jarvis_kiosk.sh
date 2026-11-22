@@ -19,6 +19,19 @@ for _ in $(seq 1 45); do
     sleep 1
 done
 
+# Automatically wake the connected HDMI-CEC TV on boot and switch input to J.A.R.V.I.S.
+if [[ -e /dev/cec0 ]] && command -v cec-ctl >/dev/null 2>&1; then
+    (
+        sudo -n cec-ctl -d /dev/cec0 --playback -o "J.A.R.V.I.S." >/dev/null 2>&1 || true
+        sudo -n cec-ctl -d /dev/cec0 --to 0 --image-view-on >/dev/null 2>&1 || true
+        sleep 2.5
+        PHYS="$(cec-ctl -d /dev/cec0 2>/dev/null | grep -oE 'Physical Address\s*:\s*[0-9a-f.]+' | awk '{print $NF}' | head -n1 || true)"
+        if [[ -n "$PHYS" && "$PHYS" != "f.f.f.f" ]]; then
+            sudo -n cec-ctl -d /dev/cec0 --active-source "phys-addr=${PHYS}" >/dev/null 2>&1 || true
+        fi
+    ) &
+fi
+
 exec /usr/bin/cage -s -- /usr/bin/chromium \
     --kiosk \
     --noerrdialogs \
