@@ -225,8 +225,8 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.calibrate_audio_pattern = re.compile(
-            r"(?:calibrate|measure|sync|calculate|test)\s+(?:the\s+|your\s+)?(?:(tv|television|hdmi|speaker|built[- ]?in)\s+)?(?:audio|sound|echo|mic|microphone|speaker|tv|hdmi)?\s*(?:delay|latency|echo|cancellation|aec|offset|sync)\b|"
-            r"\b(?:calibrate|measure)\s+(?:the\s+|your\s+)?(?:(tv|television|hdmi|speaker|built[- ]?in)\s+)?(?:audio|echo|mic|microphone)\b",
+            r"(?:calibrat\w*|color\s*brat\w*|measure|sync|calculate|test)\s+(?:the\s+|your\s+)?(?:(tv|television|hdmi|speaker|built[- ]?in)\s+)?(?:audio|sound|echo|mic|microphone|speaker|tv|hdmi)?\s*(?:delay|latency|echo|cancellation|aec|offset|sync)\b|"
+            r"\b(?:calibrat\w*|color\s*brat\w*|measure)\s+(?:the\s+|your\s+)?(?:(tv|television|hdmi|speaker|built[- ]?in)\s+)?(?:audio|sound|echo|mic|microphone)\b",
             re.IGNORECASE
         )
 

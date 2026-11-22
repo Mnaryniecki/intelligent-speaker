@@ -1143,7 +1143,7 @@ class HybridRouter:
             return any(cue in p_lower for cue in ("tv", "television", "hdmi", "speaker", "audio", "sound", "output", "voice", "switch", "route"))
 
         if fn_name in ("calibrate_audio_delay", "calibrate_echo", "measure_audio_delay"):
-            return any(cue in p_lower for cue in ("calibrate", "delay", "latency", "echo", "aec", "sync", "measure", "offset"))
+            return any(cue in p_lower for cue in ("calibrat", "colorbrat", "delay", "latency", "echo", "aec", "sync", "measure", "offset", "audio"))
 
         if fn_name in ("set_volume", "volume"):
             return any(cue in p_lower for cue in ("volume", "loud", "quiet", "sound", "level", "percent", "%"))

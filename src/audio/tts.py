@@ -793,6 +793,7 @@ def play_speech_with_barge_in(
     use_aec = bool(raw_audio_q is not None and vad is not None and enable_speech_barge_in)
     ref_16k = None
     aec = None
+    aec_backend = "none"
     cal_entry = None
     if use_aec:
         try:
@@ -807,6 +808,7 @@ def play_speech_with_barge_in(
                 echo_suppress_db=-40,
                 echo_suppress_active_db=-15,
             )
+            aec_backend = aec.backend
         except Exception as aec_err:
             logger.warning(f"AEC init failed, falling back to envelope barge-in: {aec_err}")
             use_aec = False
@@ -1188,7 +1190,7 @@ def play_speech_with_barge_in(
         mean_out = float(np.mean(aec_out_rms_list))
         erle_db = 20.0 * np.log10(max(mean_in, 1e-6) / max(mean_out, 1e-6))
         print(
-            f"  🎚️ AEC monitor ({aec.backend if aec else 'none'}): "
+            f"  🎚️ AEC monitor ({aec_backend}): "
             f"lag={aec_est_lag/16.0:.0f}ms (corr={aec_lag_conf:.2f}), "
             f"in_rms={mean_in:.4f} -> aec_rms={mean_out:.4f} (ERLE={erle_db:.1f}dB), "
             f"floor={aec_floor_rms:.4f}, max_res={aec_max_res_rms:.4f}, max_vad={aec_max_vad:.2f}"
