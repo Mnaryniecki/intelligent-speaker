@@ -261,11 +261,44 @@ def run_voice_loop(
     try:
         from webrtc_noise_gain import AudioProcessor
         cleaner = AudioProcessor(auto_gain=20, noise_suppression=1)
+        wake_aec_cleaner = AudioProcessor(auto_gain=20, noise_suppression=1)
         print("🛡️ Hardware Audio Processor: WebRTC Noise Suppression (Level 1) + Auto-Gain (+20 dB)")
     except Exception:
         cleaner = None
+        wake_aec_cleaner = None
+
+    # Initialize Smooth Sidechain Music Ducking & Continuous Music AEC (Pi HdmiMix bus)
+    from src.audio.ducking import MusicDuckController
+    from src.audio.aec import ContinuousMusicAEC
+
+    music_duck = MusicDuckController(duck_level_pct=16, full_level_pct=100)
+    if music_duck.is_available():
+        music_duck.restore(duration_s=0.0, blocking=True)
+        print("🎚️ Sidechain Music Ducking active (MusicDuck smooth fade 100% -> 5% -> 100%)")
+
+    music_aec = ContinuousMusicAEC(tap_device="hdmi_tap")
+    if music_aec.start():
+        print("🎧 Continuous Music Echo Cancellation active (hdmi_tap -> SpeexDSP 256ms MDF)")
+    else:
+        music_aec = None
 
     latest_raw_rms = [0.0]
+    wake_raw_q: queue.Queue = queue.Queue(maxsize=32)
+
+    def _clean_for_wake(samples_16k: np.ndarray, proc) -> np.ndarray:
+        out = samples_16k
+        if proc is not None:
+            pcm16 = (np.clip(out, -1.0, 1.0) * 32767).astype(np.int16)
+            raw_b = pcm16.tobytes()
+            clean_b = []
+            for off in range(0, len(raw_b), 320):
+                sl = raw_b[off : off + 320]
+                if len(sl) == 320:
+                    clean_b.append(proc.Process10ms(sl).audio)
+            if clean_b:
+                clean_i16 = np.frombuffer(b"".join(clean_b), dtype=np.int16)
+                out = clean_i16.astype(np.float32) / 32768.0
+        return np.clip(out * 1.35, -1.0, 1.0)
 
     def input_callback(indata, frames, time_info, status):
         # Extract channel 0 (Left / Mic) if multichannel
@@ -285,29 +318,18 @@ def run_voice_loop(
 
         # Capture true pre-AGC raw 16kHz frame for Real-Time SpeexDSP Acoustic Echo Cancellation
         latest_raw_rms[0] = float(np.sqrt(np.mean(np.square(raw_frame)))) if len(raw_frame) > 0 else 0.0
-        try:
-            raw_audio_q.put_nowait(raw_frame)
-        except queue.Full:
+        for q_raw in (raw_audio_q, wake_raw_q):
             try:
-                raw_audio_q.get_nowait()
-                raw_audio_q.put_nowait(raw_frame)
-            except Exception:
-                pass
+                q_raw.put_nowait(raw_frame)
+            except queue.Full:
+                try:
+                    q_raw.get_nowait()
+                    q_raw.put_nowait(raw_frame)
+                except Exception:
+                    pass
 
         # Clean audio with WebRTC Noise Suppression + Auto Gain Control
-        if cleaner is not None:
-            pcm16 = (np.clip(ch0_16k, -1.0, 1.0) * 32767).astype(np.int16)
-            raw_b = pcm16.tobytes()
-            clean_b = []
-            for off in range(0, len(raw_b), 320):
-                sl = raw_b[off : off + 320]
-                if len(sl) == 320:
-                    clean_b.append(cleaner.Process10ms(sl).audio)
-            clean_i16 = np.frombuffer(b"".join(clean_b), dtype=np.int16)
-            ch0_16k = clean_i16.astype(np.float32) / 32768.0
-
-        # Enclosure acoustic compensation boost (compensates for lid sound attenuation)
-        ch0_16k = np.clip(ch0_16k * 1.35, -1.0, 1.0)
+        ch0_16k = _clean_for_wake(ch0_16k, cleaner)
 
         try:
             audio_q.put_nowait(ch0_16k.copy())
@@ -357,20 +379,35 @@ def run_voice_loop(
             while True:
                 if not pending_barge_in:
                     chunk = audio_q.get()
+                    raw_chunk = None
+                    try:
+                        while not wake_raw_q.empty():
+                            raw_chunk = wake_raw_q.get_nowait()
+                    except Exception:
+                        pass
                     chunks_processed += 1
 
-                    pre_roll_chunks.append(chunk)
+                    wake_chunk = chunk
+                    if music_aec is not None and raw_chunk is not None:
+                        try:
+                            aec_raw = music_aec.process_mic_chunk(raw_chunk)
+                            if aec_raw is not None:
+                                wake_chunk = _clean_for_wake(aec_raw, wake_aec_cleaner)
+                        except Exception as exc:
+                            logger.debug(f"Continuous music AEC frame error: {exc}")
+
+                    pre_roll_chunks.append(wake_chunk)
                     if len(pre_roll_chunks) > max_pre_roll:
                         pre_roll_chunks.pop(0)
 
-                    is_detected, name, score = detector.is_detected(chunk)
+                    is_detected, name, score = detector.is_detected(wake_chunk)
                     if score > recent_max_score:
                         recent_max_score = score
 
                     now_t = time.time()
                     if router is not None and (now_t - last_tel_update) >= 1.0:
-                        clean_rms_now = float(np.sqrt(np.mean(np.square(chunk)))) if len(chunk) > 0 else 0.0
-                        router.mic_telemetry = {
+                        clean_rms_now = float(np.sqrt(np.mean(np.square(wake_chunk)))) if len(wake_chunk) > 0 else 0.0
+                        tel = {
                             "raw_rms": round(latest_raw_rms[0], 5),
                             "clean_rms": round(clean_rms_now, 5),
                             "recent_wake_score": round(recent_max_score, 4),
@@ -378,6 +415,9 @@ def run_voice_loop(
                             "chunks_processed": chunks_processed,
                             "updated_at": round(now_t, 1),
                         }
+                        if music_aec is not None:
+                            tel.update(music_aec.get_telemetry())
+                        router.mic_telemetry = tel
                         recent_max_score = 0.0
                         last_tel_update = now_t
 
@@ -389,7 +429,11 @@ def run_voice_loop(
                         sys.stdout.flush()
                     elif not is_detected and score >= 0.08 and (now_t - last_nearmiss_log) >= 1.5:
                         last_nearmiss_log = now_t
-                        print(f"  🔎 Wake-word near-miss (score: {score:.3f}, threshold: {detector.threshold:.2f}, raw_rms: {latest_raw_rms[0]:.4f})")
+                        extra = ""
+                        if music_aec is not None and music_aec.get_telemetry().get("music_aec_active"):
+                            mt = music_aec.get_telemetry()
+                            extra = f", music_erle: {mt['music_erle_db']:.1f}dB"
+                        print(f"  🔎 Wake-word near-miss (score: {score:.3f}, threshold: {detector.threshold:.2f}, raw_rms: {latest_raw_rms[0]:.4f}{extra})")
 
                     if not is_detected:
                         continue
@@ -403,9 +447,16 @@ def run_voice_loop(
                 pending_speech_barge_in = False
                 pending_barge_pre_roll = None
 
-                # Acoustic ducking: pause any active music so mic records clean command audio
+                # Smooth Sidechain Music Ducking:
+                # On Pi with `MusicDuck` softvol bus, smoothly fade music 100% -> ~5% background bed
+                # while J.A.R.V.I.S. listens & speaks at full 100% volume on `hdmi_tv` (zero hard cuts!).
+                # Fallback when `MusicDuck` is unavailable: pause/resume active media service.
                 was_music_playing = False
-                if router and hasattr(router, "services") and hasattr(router.services, "media"):
+                if music_duck.is_available():
+                    if not music_duck.is_ducked:
+                        print("🎚️ Smoothly fading music down to 5% background bed...")
+                        music_duck.duck(duration_s=0.42, blocking=False)
+                elif router and hasattr(router, "services") and hasattr(router.services, "media"):
                     try:
                         m_stat = router.services.media.get_status()
                         if m_stat.get("status") in ("PLAYING", "playing"):
@@ -430,11 +481,16 @@ def run_voice_loop(
                     except Exception:
                         pass
 
-                    # Purge chime audio and wake-phrase from queue before recording command
-                    time.sleep(0.05)
+                    # Wait briefly for chime tail & smooth music fade-out to settle before VAD opens
+                    time.sleep(0.12 if music_duck.is_available() else 0.05)
                     while not audio_q.empty():
                         try:
                             audio_q.get_nowait()
+                        except Exception:
+                            break
+                    while not wake_raw_q.empty():
+                        try:
+                            wake_raw_q.get_nowait()
                         except Exception:
                             break
                     pre_roll_chunks.clear()
@@ -449,41 +505,12 @@ def run_voice_loop(
                         except queue.Empty:
                             break
 
-                # Temporarily mute Pi HDMI ALSA PCM during command capture so Bluetooth/TV audio never stalls Silero VAD
-                _hdmi_pcm_ducked = False
-                try:
-                    import shutil as _shutil
-                    import subprocess as _subproc
-                    if _shutil.which("amixer") and os.path.exists("/proc/asound/vc4hdmi0"):
-                        _subproc.run(
-                            ["amixer", "-c", "vc4hdmi0", "-q", "set", "PCM", "0%"],
-                            capture_output=True,
-                            timeout=0.4,
-                            check=False,
-                        )
-                        _hdmi_pcm_ducked = True
-                except Exception:
-                    pass
-
-                try:
-                    recorded_speech = recorder.record_until_silence(
-                        stream_generator(),
-                        pre_roll_chunks=captured_barge_pre_roll if is_live_speech_interrupt else None,
-                        speech_already_started=is_live_speech_interrupt,
-                        on_chunk_recorded=(lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   ")) if sys.stdout.isatty() else None,
-                    )
-                finally:
-                    if _hdmi_pcm_ducked:
-                        try:
-                            import subprocess as _subproc
-                            _subproc.run(
-                                ["amixer", "-c", "vc4hdmi0", "-q", "set", "PCM", "100%"],
-                                capture_output=True,
-                                timeout=0.4,
-                                check=False,
-                            )
-                        except Exception:
-                            pass
+                recorded_speech = recorder.record_until_silence(
+                    stream_generator(),
+                    pre_roll_chunks=captured_barge_pre_roll if is_live_speech_interrupt else None,
+                    speech_already_started=is_live_speech_interrupt,
+                    on_chunk_recorded=(lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   ")) if sys.stdout.isatty() else None,
+                )
 
                 # Purge any residual chunks recorded while VAD was finishing
                 while not audio_q.empty():
@@ -741,8 +768,11 @@ def run_voice_loop(
                         if router is not None:
                             router.voice_state = "IDLE"
 
-                # Restore music playback if ducked and not silenced by user
-                if was_music_playing and router and hasattr(router, "services") and hasattr(router.services, "media"):
+                # Smoothly fade music back up to 100% (or resume if paused on non-MusicDuck platforms)
+                if music_duck.is_available() and music_duck.is_ducked:
+                    print("🎚️ Smoothly fading music back up to 100%...")
+                    music_duck.restore(duration_s=1.15, blocking=False)
+                elif was_music_playing and router and hasattr(router, "services") and hasattr(router.services, "media"):
                     try:
                         print("🎵 Resuming music playback after interaction...")
                         router.services.media.resume()
@@ -754,6 +784,11 @@ def run_voice_loop(
                 time.sleep(0.1)
                 while not audio_q.empty():
                     audio_q.get_nowait()
+                while not wake_raw_q.empty():
+                    try:
+                        wake_raw_q.get_nowait()
+                    except Exception:
+                        break
                 pre_roll_chunks.clear()
                 detector.reset()
                 if router is not None:
@@ -764,6 +799,16 @@ def run_voice_loop(
     except KeyboardInterrupt:
         print("\n\n👋 Voice loop stopped.")
     finally:
+        try:
+            if music_duck.is_available():
+                music_duck.restore(duration_s=0.0, blocking=True)
+        except Exception:
+            pass
+        try:
+            if music_aec is not None:
+                music_aec.stop()
+        except Exception:
+            pass
         try:
             from src.audio.aec import register_raw_audio_queue
             register_raw_audio_queue(None)

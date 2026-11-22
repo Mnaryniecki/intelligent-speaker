@@ -613,3 +613,267 @@ class SpeexEchoCanceller:
             self.close()
         except Exception:
             pass
+
+
+class ContinuousMusicAEC:
+    """
+    Continuous real-time Music Echo Canceller for hands-free wake-word detection over loud playback.
+    Captures a sample-locked digital tap of the outgoing mixed music bus (`hdmi_tap` ALSA dsnoop)
+    in a background thread, automatically aligns the acoustic propagation lag via phase-invariant
+    envelope cross-correlation, and subtracts the playing music from the raw INMP441 microphone
+    stream using SpeexDSP MDF adaptive filtering before openWakeWord.
+
+    When no music is playing (`ref_rms < active_threshold`), it is 100% bypassed so quiet-room
+    far-field wake-word sensitivity is completely unaffected.
+    """
+
+    def __init__(
+        self,
+        tap_device: str = "hdmi_tap",
+        sample_rate: int = 16000,
+        chunk_samples: int = 1280,
+        active_threshold: float = 0.0035,
+    ):
+        self.tap_device = tap_device
+        self.sample_rate = int(sample_rate)
+        self.chunk_samples = int(chunk_samples)
+        self.active_threshold = float(active_threshold)
+
+        self._ring_len = self.sample_rate * 2  # 2.0s circular reference buffer
+        self._ref_ring = np.zeros(self._ring_len, dtype=np.float32)
+        self._ref_write_total = 0
+        self._ref_lock = threading.Lock()
+
+        # Rolling 1.5s history for automatic online lag lock
+        self._hist_len = int(self.sample_rate * 1.5)
+        self._mic_hist = np.zeros(self._hist_len, dtype=np.float32)
+        self._ref_hist = np.zeros(self._hist_len, dtype=np.float32)
+        self._hist_filled = 0
+
+        self._lag_samples: int = 1600  # ~100ms initial default for TV HDMI
+        self._lag_locked: bool = False
+        self._last_lag_check: float = 0.0
+        self._last_output_mode: str = ""
+        self._last_active_ts: float = 0.0
+        self._erle_ema_db: float = 0.0
+        self._last_ref_rms: float = 0.0
+        self._is_active_now: bool = False
+
+        # SpeexDSP 256ms adaptive tail (frame_size=256 divides 1280 cleanly: 5 frames per 80ms chunk)
+        self._aec = SpeexEchoCanceller(
+            sample_rate=self.sample_rate,
+            frame_size=256,
+            filter_length=4096,
+            enable_preprocess=True,
+            echo_suppress_db=-36,
+            echo_suppress_active_db=-12,
+        )
+
+        self._stop_evt = threading.Event()
+        self._proc = None
+        self._thread: Optional[threading.Thread] = None
+        self._seed_calibrated_lag()
+
+    @staticmethod
+    def is_tap_available(tap_device: str = "hdmi_tap") -> bool:
+        import shutil
+        if not shutil.which("arecord"):
+            return False
+        try:
+            asound = Path("/etc/asound.conf")
+            return asound.is_file() and f"pcm.{tap_device}" in asound.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            return False
+
+    def _seed_calibrated_lag(self) -> None:
+        try:
+            from src.audio.tts import get_audio_output
+            out_mode = get_audio_output()
+        except Exception:
+            out_mode = "tv"
+        if out_mode != self._last_output_mode:
+            self._last_output_mode = out_mode
+            self._lag_locked = False
+            cal = get_calibrated_lag(out_mode)
+            if cal and cal.get("lag_samples") is not None:
+                # Account for ~20ms causal headroom before direct sound
+                self._lag_samples = max(160, min(self._ring_len - self.chunk_samples - 320, int(cal["lag_samples"]) - 320))
+            else:
+                self._lag_samples = 1600 if out_mode == "tv" else 320
+
+    def start(self) -> bool:
+        if not self.is_tap_available(self.tap_device):
+            return False
+        if self._thread is not None and self._thread.is_alive():
+            return True
+        self._stop_evt.clear()
+        self._thread = threading.Thread(target=self._reader_loop, daemon=True, name="music-aec-tap")
+        self._thread.start()
+        return True
+
+    def stop(self) -> None:
+        self._stop_evt.set()
+        proc = self._proc
+        if proc is not None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.5)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+            self._proc = None
+        if self._aec is not None:
+            self._aec.close()
+
+    def _reader_loop(self) -> None:
+        import subprocess
+        # Read 48 kHz stereo S16_LE in 20ms blocks (960 frames * 4 bytes = 3840 bytes -> 320 samples @ 16kHz)
+        block_bytes = 960 * 4
+        while not self._stop_evt.is_set():
+            proc = None
+            try:
+                proc = subprocess.Popen(
+                    [
+                        "arecord",
+                        "-D",
+                        self.tap_device,
+                        "-q",
+                        "-f",
+                        "S16_LE",
+                        "-r",
+                        "48000",
+                        "-c",
+                        "2",
+                        "-t",
+                        "raw",
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+                self._proc = proc
+                stdout = proc.stdout
+                while not self._stop_evt.is_set() and stdout is not None:
+                    buf = stdout.read(block_bytes)
+                    if not buf or len(buf) < block_bytes:
+                        break
+                    arr = np.frombuffer(buf, dtype=np.int16).reshape(-1, 2)
+                    mono_48k = arr.mean(axis=1, dtype=np.float32) / 32768.0
+                    mono_16k = mono_48k.reshape(-1, 3).mean(axis=1)
+                    n = len(mono_16k)
+                    with self._ref_lock:
+                        self._ref_ring = np.roll(self._ref_ring, -n)
+                        self._ref_ring[-n:] = mono_16k
+                        self._ref_write_total += n
+            except Exception as exc:
+                logger.debug(f"Music AEC tap reader error: {exc}")
+            finally:
+                if proc is not None:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=0.3)
+                    except Exception:
+                        pass
+                self._proc = None
+            if not self._stop_evt.is_set():
+                time.sleep(0.5)
+
+    def _read_aligned_ref(self, n: int, lag_samples: int) -> Optional[np.ndarray]:
+        with self._ref_lock:
+            if self._ref_write_total < lag_samples + n:
+                return None
+            if lag_samples <= 0:
+                return self._ref_ring[-n:].copy()
+            start = self._ring_len - lag_samples - n
+            end = self._ring_len - lag_samples
+            if start < 0:
+                return None
+            return self._ref_ring[start:end].copy()
+
+    def process_mic_chunk(self, raw_mic_16k: np.ndarray) -> Optional[np.ndarray]:
+        """
+        Cancels currently playing music from `raw_mic_16k` (16 kHz pre-AGC float32).
+        Returns echo-cancelled float32 array when music is active, or None to bypass when quiet.
+        """
+        self._seed_calibrated_lag()
+        n = len(raw_mic_16k)
+        if n == 0:
+            return None
+
+        # Check recent un-delayed tap RMS to know whether music is active right now
+        recent_ref = self._read_aligned_ref(n, 0)
+        if recent_ref is None:
+            self._is_active_now = False
+            self._last_ref_rms = 0.0
+            return None
+
+        ref_rms = float(np.sqrt(np.mean(np.square(recent_ref))))
+        self._last_ref_rms = ref_rms
+        now = time.monotonic()
+        if ref_rms >= self.active_threshold:
+            self._last_active_ts = now
+
+        # Bypass completely during quiet rooms (>0.5s since last music activity)
+        if (now - self._last_active_ts) > 0.5:
+            self._is_active_now = False
+            self._erle_ema_db = 0.0
+            return None
+
+        self._is_active_now = True
+
+        # Update rolling 1.5s history for automatic online lag lock
+        self._mic_hist = np.roll(self._mic_hist, -n)
+        self._mic_hist[-n:] = raw_mic_16k
+        self._ref_hist = np.roll(self._ref_hist, -n)
+        self._ref_hist[-n:] = recent_ref
+        self._hist_filled = min(self._hist_len, self._hist_filled + n)
+
+        if (
+            self._hist_filled >= self._hist_len
+            and ref_rms >= 0.008
+            and (not self._lag_locked and (now - self._last_lag_check) >= 2.0 or (now - self._last_lag_check) >= 12.0)
+        ):
+            self._last_lag_check = now
+            try:
+                est_lag, conf = estimate_envelope_lag(
+                    self._mic_hist,
+                    self._ref_hist,
+                    min_lag_ms=10.0,
+                    max_lag_ms=360.0,
+                    sample_rate=self.sample_rate,
+                )
+                if conf >= 0.30:
+                    # Lead mic by 20ms (320 samples) so SpeexDSP's 256ms filter stays strictly causal
+                    new_lag = max(0, min(self._ring_len - n - 320, int(est_lag) - 320))
+                    if abs(new_lag - self._lag_samples) >= 96 or not self._lag_locked:
+                        self._lag_samples = new_lag
+                        self._lag_locked = True
+                        logger.info(
+                            f"Music AEC locked acoustic lag: raw={est_lag / 16.0:.1f}ms, "
+                            f"aligned={self._lag_samples / 16.0:.1f}ms (conf={conf:.2f})"
+                        )
+            except Exception as exc:
+                logger.debug(f"Music AEC lag estimation skipped: {exc}")
+
+        aligned_ref = self._read_aligned_ref(n, self._lag_samples)
+        if aligned_ref is None:
+            return None
+
+        cleaned = self._aec.process_chunk(raw_mic_16k, aligned_ref)
+        mic_rms = float(np.sqrt(np.mean(np.square(raw_mic_16k))))
+        out_rms = float(np.sqrt(np.mean(np.square(cleaned))))
+        if mic_rms > 1e-4:
+            inst_erle = 20.0 * float(np.log10(mic_rms / max(out_rms, 1e-5)))
+            self._erle_ema_db = 0.85 * self._erle_ema_db + 0.15 * max(-6.0, min(40.0, inst_erle))
+        return cleaned
+
+    def get_telemetry(self) -> Dict[str, Any]:
+        return {
+            "music_aec_active": bool(self._is_active_now),
+            "music_ref_rms": round(self._last_ref_rms, 5),
+            "music_erle_db": round(self._erle_ema_db, 1),
+            "music_lag_ms": round(self._lag_samples / 16.0, 1),
+            "music_lag_locked": bool(self._lag_locked),
+        }
+

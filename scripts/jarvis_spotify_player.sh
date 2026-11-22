@@ -6,7 +6,7 @@
 set -euo pipefail
 
 PROFILE_DIR="${JARVIS_SPOTIFY_PROFILE:-${HOME}/.config/jarvis-spotify-chromium}"
-ALSA_DEV="${JARVIS_SPOTIFY_ALSA_DEV:-hdmi_tv}"
+ALSA_DEV="${JARVIS_SPOTIFY_ALSA_DEV:-music_tv}"
 CDP_PORT="${JARVIS_SPOTIFY_CDP_PORT:-9222}"
 
 mkdir -p "$PROFILE_DIR"

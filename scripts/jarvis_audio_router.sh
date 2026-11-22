@@ -41,5 +41,5 @@ if [[ "$TARGET" == "tv" ]]; then
     fi
 fi
 
-echo "[jarvis-audio-router] Routing HdmiMix -> ${OUT_DEV} (requested target=${TARGET})" >&2
-exec /usr/bin/alsaloop -C hw:CARD=HdmiMix,DEV=1 -P "$OUT_DEV" -r 48000 -c 2 -f S16_LE -t 30000 -S 2
+echo "[jarvis-audio-router] Routing HdmiMix (hdmi_tap) -> ${OUT_DEV} (requested target=${TARGET})" >&2
+exec /usr/bin/alsaloop -C hdmi_tap -P "$OUT_DEV" -r 48000 -c 2 -f S16_LE -t 30000 -S 2

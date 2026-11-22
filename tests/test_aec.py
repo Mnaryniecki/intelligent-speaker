@@ -130,3 +130,69 @@ def test_chirp_calibration_and_persistence(tmp_path, monkeypatch):
     assert loaded is not None
     assert abs(loaded["lag_ms"] - 480.0) <= 2.5
     tts_mod.set_audio_output("speaker", sync_airplay=False)
+
+
+def test_music_duck_controller_smooth_cosine_fade(monkeypatch):
+    from src.audio.ducking import MusicDuckController
+
+    applied = []
+    ctrl = MusicDuckController(duck_level_pct=16, full_level_pct=100)
+    monkeypatch.setattr(ctrl, "is_available", lambda: True)
+    monkeypatch.setattr(ctrl, "_apply_pct", lambda pct: (applied.append(pct), setattr(ctrl, "_current_pct", pct), True)[-1])
+
+    assert ctrl.duck(duration_s=0.12, blocking=True) is True
+    assert ctrl.is_ducked is True
+    assert applied[0] < 100 and applied[-1] == 16
+    assert applied == sorted(applied, reverse=True)
+
+    applied.clear()
+    assert ctrl.restore(duration_s=0.12, blocking=True) is True
+    assert ctrl.is_ducked is False
+    assert applied[0] > 16 and applied[-1] == 100
+    assert applied == sorted(applied)
+
+
+def test_continuous_music_aec_quiet_bypass_and_active_cancellation():
+    from src.audio.aec import ContinuousMusicAEC
+
+    aec = ContinuousMusicAEC(tap_device="hdmi_tap", chunk_samples=1280, active_threshold=0.004)
+    try:
+        # 1. Quiet room (silent reference) -> 100% bypass returns None
+        silence = np.zeros(1280, dtype=np.float32)
+        with aec._ref_lock:
+            aec._ref_ring[:] = 0.0
+            aec._ref_write_total = 16000
+        assert aec.process_mic_chunk(silence) is None
+        assert aec.get_telemetry()["music_aec_active"] is False
+
+        # 2. Active music playback -> cancels echo & reports positive ERLE
+        rng = np.random.default_rng(7)
+        music = (rng.standard_normal(1280 * 16).astype(np.float32) * 0.25)
+        lag = 640
+        aec._lag_samples = lag
+        aec._lag_locked = True
+        with aec._ref_lock:
+            aec._ref_ring[:] = 0.0
+            aec._ref_write_total = 0
+
+        last_out = None
+        for i in range(12):
+            ref_blk = music[i * 1280 : (i + 1) * 1280]
+            with aec._ref_lock:
+                aec._ref_ring = np.roll(aec._ref_ring, -1280)
+                aec._ref_ring[-1280:] = ref_blk
+                aec._ref_write_total += 1280
+            # Mic receives delayed music echo
+            echo_start = max(0, i * 1280 - lag)
+            mic_blk = music[echo_start : echo_start + 1280] * 0.35
+            if len(mic_blk) < 1280:
+                mic_blk = np.pad(mic_blk, (0, 1280 - len(mic_blk)))
+            last_out = aec.process_mic_chunk(mic_blk)
+
+        assert last_out is not None
+        tel = aec.get_telemetry()
+        assert tel["music_aec_active"] is True
+        assert tel["music_erle_db"] > 6.0
+    finally:
+        aec.stop()
+
