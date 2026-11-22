@@ -535,6 +535,10 @@ def run_voice_loop(
                                         continue
                                 except Exception as tts_err:
                                     print(f"⚠️ TTS error: {tts_err}")
+                            if router is not None and hasattr(router, "run_post_speech_action"):
+                                post_res = router.run_post_speech_action(ctx)
+                                if post_res:
+                                    print(f"⚡ Post-speech action executed: {post_res.get('message', post_res)}")
                         else:
                             if ctx.action_dispatched == "STOP_SPEECH":
                                 print("🤫 J.A.R.V.I.S. silenced as requested.\n")
@@ -684,6 +688,10 @@ def run_voice_loop(
                                     break
                             except Exception as e:
                                 print(f"⚠️ TTS error: {e}")
+                        if router is not None and hasattr(router, "run_post_speech_action"):
+                            post_res = router.run_post_speech_action(ctx)
+                            if post_res:
+                                print(f"⚡ Post-speech action executed: {post_res.get('message', post_res)}")
 
                     follow_up_active = should_open_follow_up_window(ctx, router)
                     if not follow_up_active:

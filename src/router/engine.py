@@ -494,6 +494,36 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "control_hdmi_display",
+                    "description": "Shut down (turn off) or wake up (turn on) the Raspberry Pi HDMI display output and TV kiosk HUD after finishing speaking",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "enabled": {"type": "boolean", "description": "False to shut down/turn off HDMI output, True to wake/turn on HDMI output"}
+                        },
+                        "required": ["enabled"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "shutdown_raspberry_pi",
+                    "description": "Gracefully shut down / power off the Raspberry Pi 5 after Jarvis finishes speaking",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "reboot_raspberry_pi",
+                    "description": "Gracefully reboot / restart the Raspberry Pi 5 after Jarvis finishes speaking",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "add_calendar_event",
                     "description": "Add an appointment, meeting, task, or reminder to the schedule",
                     "parameters": {
@@ -733,6 +763,22 @@ class HybridRouter:
                 lvl = _clean_int_arg(args.get("level", 70), default=70)
                 res = self.services.media.set_volume(lvl)
                 return res.get("message", f"Volume set to {lvl}%.")
+            elif name in ("control_hdmi_display", "shutdown_hdmi", "wake_hdmi"):
+                enabled = _clean_bool_arg(args.get("enabled", name == "wake_hdmi"), default=(name == "wake_hdmi"))
+                if enabled:
+                    res = self.services.device.control_hdmi_display(enabled=True)
+                    return res.get("message", "HDMI output turned back on.")
+                ctx.end_conversation = True
+                ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "shutdown_hdmi"}
+                return "Shutting down the HDMI output now."
+            elif name in ("shutdown_raspberry_pi", "shutdown_pi", "poweroff_pi"):
+                ctx.end_conversation = True
+                ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "shutdown_pi"}
+                return "Shutting down the Raspberry Pi now. Goodbye."
+            elif name in ("reboot_raspberry_pi", "reboot_pi", "restart_pi"):
+                ctx.end_conversation = True
+                ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "reboot_pi"}
+                return "Rebooting the Raspberry Pi now. Back in a moment."
             elif name in ("add_calendar_event", "add_event", "create_event"):
                 title = _clean_str_arg(args.get("title", "Event"), default="Event")
                 tm = _clean_str_arg(args.get("time", "12:00"), default="12:00")
@@ -806,6 +852,30 @@ class HybridRouter:
             return f"Executed action: {name}"
         except Exception as e:
             return f"Action {name} executed with notice: {e}"
+
+    def run_post_speech_action(self, ctx: Optional[QueryContext], drain_delay_s: float = 0.35) -> Optional[Dict[str, Any]]:
+        """
+        Executes any deferred hardware power/display command attached to QueryContext.metadata
+        AFTER Jarvis finishes speaking its confirmation reply.
+        """
+        if ctx is None or not isinstance(ctx.metadata, dict):
+            return None
+        action = ctx.metadata.pop("post_speech_action", None)
+        if not action:
+            return None
+        if drain_delay_s > 0:
+            time.sleep(drain_delay_s)
+        if not (self.services and getattr(self.services, "device", None)):
+            return None
+        if action == "shutdown_hdmi":
+            return self.services.device.control_hdmi_display(enabled=False)
+        if action == "wake_hdmi":
+            return self.services.device.control_hdmi_display(enabled=True)
+        if action == "shutdown_pi":
+            return self.services.device.shutdown_raspberry_pi()
+        if action == "reboot_pi":
+            return self.services.device.reboot_raspberry_pi()
+        return None
 
     def set_lan_reasoning(self, enabled: bool, stop_all: bool = False) -> Dict[str, Any]:
         """Enable or disable Tier 2 LAN reasoning and start/stop workstation Ollama/host services."""
@@ -1031,6 +1101,29 @@ class HybridRouter:
             ctx.response_text = res.get("message", "Updated LAN reasoning.")
             ctx.execution_success = res.get("success", True)
 
+        elif match.intent == "SHUTDOWN_HDMI":
+            ctx.end_conversation = True
+            ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "shutdown_hdmi"}
+            ctx.response_text = "Shutting down the HDMI output now."
+            ctx.execution_success = True
+
+        elif match.intent == "WAKE_HDMI":
+            res = self.services.device.control_hdmi_display(enabled=True)
+            ctx.response_text = res.get("message", "Turning the HDMI output back on.")
+            ctx.execution_success = bool(res.get("success", True))
+
+        elif match.intent == "SHUTDOWN_PI":
+            ctx.end_conversation = True
+            ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "shutdown_pi"}
+            ctx.response_text = "Shutting down the Raspberry Pi now. Goodbye."
+            ctx.execution_success = True
+
+        elif match.intent == "REBOOT_PI":
+            ctx.end_conversation = True
+            ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "reboot_pi"}
+            ctx.response_text = "Rebooting the Raspberry Pi now. Back in a moment."
+            ctx.execution_success = True
+
         elif match.intent == "SET_AUDIO_OUTPUT":
             from src.audio.tts import set_audio_output
             target = match.params.get("target", "speaker")
@@ -1171,6 +1264,17 @@ class HybridRouter:
 
         if fn_name in ("set_lan_reasoning", "toggle_lan_reasoning", "stop_lan_reasoning"):
             return any(cue in p_lower for cue in ("lan", "ollama", "host", "server", "reasoning", "gpu", "vram", "local", "offline"))
+
+        if fn_name in ("control_hdmi_display", "shutdown_hdmi", "wake_hdmi"):
+            return any(cue in p_lower for cue in ("hdmi", "display", "screen", "hud", "kiosk", "tv"))
+
+        if fn_name in ("shutdown_raspberry_pi", "shutdown_pi", "poweroff_pi"):
+            return any(cue in p_lower for cue in ("shut down", "shutdown", "power off", "power down", "turn off", "halt")) and any(
+                cue in p_lower for cue in ("pi", "rpi", "raspi", "raspberry", "yourself", "jarvis", "system", "device")
+            )
+
+        if fn_name in ("reboot_raspberry_pi", "reboot_pi", "restart_pi"):
+            return any(cue in p_lower for cue in ("reboot", "restart"))
 
         if fn_name in ("set_audio_output", "switch_audio_output", "audio_output"):
             return any(cue in p_lower for cue in ("tv", "television", "hdmi", "speaker", "audio", "sound", "output", "voice", "switch", "route"))
@@ -1325,7 +1429,7 @@ class HybridRouter:
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "orient_gripper", "point_gripper", "tilt_gripper", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
-                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "calibrate_audio_delay", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "calibrate_audio_delay", "control_hdmi_display", "shutdown_raspberry_pi", "reboot_raspberry_pi", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)

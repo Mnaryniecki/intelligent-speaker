@@ -390,3 +390,68 @@ def test_device_media_and_spotify_403_fallback(tmp_path, monkeypatch):
     assert "firefox" in ctx_list.response_text
     assert "YouTube ReVanced" in ctx_list.response_text
     assert "Galaxy Tab S9" in ctx_list.response_text
+
+
+def test_hdmi_and_raspberry_pi_deferred_post_speech_power_commands(tmp_path, monkeypatch):
+    """
+    Verifies that HDMI shutdown, Raspberry Pi shutdown, and Raspberry Pi reboot:
+    1. Match deterministically on Tier 1 EDGE without executing before speech finishes.
+    2. Attach `post_speech_action` + `end_conversation=True` to QueryContext.
+    3. Execute the underlying device command ONLY when `run_post_speech_action(ctx)` is invoked.
+    """
+    from src.router.engine import HybridRouter
+    from src.services import SpeakerServices, MediaService, CalendarService, TimerService, DeviceControlService
+
+    executed = []
+    dev = DeviceControlService()
+    monkeypatch.setattr(dev, "control_hdmi_display", lambda enabled: (executed.append(("hdmi", enabled)) or {"success": True, "enabled": enabled, "message": f"HDMI={'on' if enabled else 'off'}"}))
+    monkeypatch.setattr(dev, "shutdown_raspberry_pi", lambda: (executed.append(("pi", "shutdown")) or {"success": True, "message": "Pi poweroff"}))
+    monkeypatch.setattr(dev, "reboot_raspberry_pi", lambda: (executed.append(("pi", "reboot")) or {"success": True, "message": "Pi reboot"}))
+
+    services = SpeakerServices(
+        media=MediaService(),
+        calendar=CalendarService(storage_path=tmp_path / "cal.json"),
+        timer=TimerService(),
+        device=dev,
+    )
+    router = HybridRouter(services=services)
+
+    # 1. Shut down HDMI output — deferred until after speech finishes
+    ctx_hdmi_off = router.process_query("Shut down the HDMI output")
+    assert ctx_hdmi_off.selected_tier == "EDGE"
+    assert ctx_hdmi_off.action_dispatched == "SHUTDOWN_HDMI"
+    assert ctx_hdmi_off.end_conversation is True
+    assert ctx_hdmi_off.metadata["post_speech_action"] == "shutdown_hdmi"
+    assert executed == []  # MUST NOT run before speaking!
+    res = router.run_post_speech_action(ctx_hdmi_off, drain_delay_s=0.0)
+    assert res["success"] is True
+    assert executed == [("hdmi", False)]
+
+    # 2. Wake HDMI output back on immediately
+    ctx_hdmi_on = router.process_query("Turn on the HDMI output")
+    assert ctx_hdmi_on.selected_tier == "EDGE"
+    assert ctx_hdmi_on.action_dispatched == "WAKE_HDMI"
+    assert executed[-1] == ("hdmi", True)
+
+    # 3. Shut down Raspberry Pi — deferred until after speech finishes
+    executed.clear()
+    ctx_pi_off = router.process_query("Shut down the Raspberry Pi")
+    assert ctx_pi_off.selected_tier == "EDGE"
+    assert ctx_pi_off.action_dispatched == "SHUTDOWN_PI"
+    assert ctx_pi_off.end_conversation is True
+    assert ctx_pi_off.metadata["post_speech_action"] == "shutdown_pi"
+    assert executed == []  # MUST NOT run before speaking!
+    router.run_post_speech_action(ctx_pi_off, drain_delay_s=0.0)
+    assert executed == [("pi", "shutdown")]
+
+    # 4. Reboot Raspberry Pi — deferred until after speech finishes
+    executed.clear()
+    ctx_pi_reb = router.process_query("Reboot the Raspberry Pi")
+    assert ctx_pi_reb.selected_tier == "EDGE"
+    assert ctx_pi_reb.action_dispatched == "REBOOT_PI"
+    assert ctx_pi_reb.end_conversation is True
+    assert ctx_pi_reb.metadata["post_speech_action"] == "reboot_pi"
+    assert executed == []  # MUST NOT run before speaking!
+    router.run_post_speech_action(ctx_pi_reb, drain_delay_s=0.0)
+    assert executed == [("pi", "reboot")]
+

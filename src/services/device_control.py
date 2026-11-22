@@ -570,3 +570,139 @@ class DeviceControlService:
             pass
 
         return {"success": False, "message": "Failed to adjust PC volume."}
+
+    @staticmethod
+    def is_raspberry_pi() -> bool:
+        """Returns True only when running natively on Raspberry Pi hardware (protects PC workstation/tests)."""
+        from pathlib import Path
+        model_path = Path("/proc/device-tree/model")
+        if model_path.is_file():
+            try:
+                return "raspberry pi" in model_path.read_text(encoding="utf-8", errors="ignore").lower()
+            except Exception:
+                return False
+        return False
+
+    def control_hdmi_display(self, enabled: bool) -> Dict[str, Any]:
+        """
+        Shuts down or wakes up the Raspberry Pi 5 HDMI output (kiosk HUD + DRM connector + HDMI-CEC).
+        When shutting down HDMI, also falls back TTS audio output to built-in speaker if it was routed to TV.
+        """
+        import glob
+        import shutil
+        from pathlib import Path
+
+        if not self.is_raspberry_pi():
+            action = "wake" if enabled else "shut down"
+            return {
+                "success": True,
+                "simulated": True,
+                "enabled": enabled,
+                "message": f"Simulated HDMI output {action} (not running on Raspberry Pi hardware)."
+            }
+
+        drm_statuses = sorted(glob.glob("/sys/class/drm/card*-HDMI-A-*/status"))
+        cec_dev = "/dev/cec0" if Path("/dev/cec0").exists() else None
+        has_cec = bool(cec_dev and shutil.which("cec-ctl"))
+
+        if not enabled:
+            # 1. Stop Wayland kiosk compositor so DRM master is released cleanly
+            try:
+                subprocess.run(
+                    ["sudo", "-n", "systemctl", "stop", "jarvis-kiosk.service"],
+                    capture_output=True, text=True, timeout=5.0, check=False,
+                )
+            except Exception as exc:
+                logger.warning(f"Failed stopping jarvis-kiosk.service: {exc}")
+
+            # 2. Send best-effort HDMI-CEC standby to put connected TV to sleep
+            if has_cec:
+                try:
+                    subprocess.run(
+                        ["sudo", "-n", "cec-ctl", "-d", cec_dev, "--to", "0", "--standby"],
+                        capture_output=True, text=True, timeout=3.0, check=False,
+                    )
+                except Exception as exc:
+                    logger.debug(f"HDMI-CEC standby skipped: {exc}")
+
+            # 3. Force DRM HDMI transmitter completely off (drops TMDS signal)
+            for st_path in drm_statuses:
+                try:
+                    subprocess.run(
+                        ["sudo", "-n", "tee", st_path],
+                        input="off\n", text=True, capture_output=True, timeout=2.0, check=False,
+                    )
+                except Exception as exc:
+                    logger.warning(f"Failed forcing {st_path} off: {exc}")
+
+            # 4. Route Jarvis audio back to built-in I2S speaker so Jarvis stays audible with HDMI off
+            try:
+                from src.audio.tts import get_audio_output, set_audio_output
+                if get_audio_output() == "tv":
+                    set_audio_output("speaker")
+            except Exception:
+                pass
+
+            return {"success": True, "enabled": False, "message": "HDMI output shut down."}
+
+        # Enable / wake HDMI output:
+        # 1. Restore DRM connector hotplug detection
+        for st_path in drm_statuses:
+            try:
+                subprocess.run(
+                    ["sudo", "-n", "tee", st_path],
+                    input="detect\n", text=True, capture_output=True, timeout=2.0, check=False,
+                )
+            except Exception as exc:
+                logger.warning(f"Failed restoring {st_path}: {exc}")
+
+        # 2. Send best-effort HDMI-CEC wake to TV
+        if has_cec:
+            try:
+                subprocess.run(
+                    ["sudo", "-n", "cec-ctl", "-d", cec_dev, "--to", "0", "--image-view-on"],
+                    capture_output=True, text=True, timeout=3.0, check=False,
+                )
+            except Exception as exc:
+                logger.debug(f"HDMI-CEC wake skipped: {exc}")
+
+        # 3. Restart the 3D HUD TV kiosk
+        try:
+            subprocess.run(
+                ["sudo", "-n", "systemctl", "start", "jarvis-kiosk.service"],
+                capture_output=True, text=True, timeout=5.0, check=False,
+            )
+        except Exception as exc:
+            logger.warning(f"Failed starting jarvis-kiosk.service: {exc}")
+
+        return {"success": True, "enabled": True, "message": "HDMI output turned back on."}
+
+    def shutdown_raspberry_pi(self) -> Dict[str, Any]:
+        """Gracefully powers off the Raspberry Pi 5 (no-op safeguard on non-Pi hosts)."""
+        if not self.is_raspberry_pi():
+            return {
+                "success": True,
+                "simulated": True,
+                "message": "Simulated Raspberry Pi shutdown (not running on Raspberry Pi hardware)."
+            }
+        try:
+            subprocess.Popen(["sudo", "-n", "systemctl", "poweroff"])
+            return {"success": True, "message": "Raspberry Pi poweroff initiated."}
+        except Exception as exc:
+            logger.error(f"Failed to power off Raspberry Pi: {exc}")
+            return {"success": False, "message": f"Failed to power off Raspberry Pi: {exc}"}
+
+    def reboot_raspberry_pi(self) -> Dict[str, Any]:
+        """Gracefully reboots the Raspberry Pi 5 (no-op safeguard on non-Pi hosts)."""
+        if not self.is_raspberry_pi():
+            return {
+                "success": True,
+                "simulated": True,
+                "message": "Simulated Raspberry Pi reboot (not running on Raspberry Pi hardware)."
+            }
+        try:
+            subprocess.Popen(["sudo", "-n", "systemctl", "reboot"])
+            return {"success": True, "message": "Raspberry Pi reboot initiated."}
+        except Exception as exc:
+            logger.error(f"Failed to reboot Raspberry Pi: {exc}")
+            return {"success": False, "message": f"Failed to reboot Raspberry Pi: {exc}"}

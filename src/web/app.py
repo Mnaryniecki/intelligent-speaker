@@ -5,6 +5,7 @@ and serves the futuristic J.A.R.V.I.S. dual-layer 3D point-cloud orb dashboard.
 """
 
 import time
+import threading
 import urllib.parse
 from pathlib import Path
 from typing import Dict, Any, Optional
@@ -107,6 +108,13 @@ def process_user_query(req: QueryRequest) -> Dict[str, Any]:
     with _query_lock:
         ctx = router.process_query(text)
 
+    if isinstance(ctx.metadata, dict) and ctx.metadata.get("post_speech_action"):
+        threading.Thread(
+            target=router.run_post_speech_action,
+            args=(ctx, 2.5),
+            daemon=True,
+        ).start()
+
     return {
         "query": text,
         "response_text": ctx.response_text,
@@ -152,6 +160,13 @@ async def process_user_audio(file: UploadFile = File(...)) -> Dict[str, Any]:
 
     with _query_lock:
         ctx = router.process_query(text)
+
+    if isinstance(ctx.metadata, dict) and ctx.metadata.get("post_speech_action"):
+        threading.Thread(
+            target=router.run_post_speech_action,
+            args=(ctx, 2.5),
+            daemon=True,
+        ).start()
 
     return {
         "query": text,

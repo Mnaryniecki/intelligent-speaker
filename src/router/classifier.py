@@ -203,6 +203,30 @@ class DeterministicClassifier:
             r"\b(?:lan\s+reasoning|host\s+server|ollama)\s+on\b",
             re.IGNORECASE
         )
+        self.hdmi_off_pattern = re.compile(
+            r"(?:shut\s*down|turn\s+off|power\s+off|disable|kill|sleep|blank)\s+"
+            r"(?:the\s+|your\s+)?(?:hdmi(?:\s+(?:output|display|screen|port|signal))?|tv\s+(?:display|screen|output)|kiosk(?:\s+display)?|hud(?:\s+display)?|display|screen)\b|"
+            r"\b(?:hdmi|display|screen|hud)\s+(?:off|shut\s*down)\b",
+            re.IGNORECASE
+        )
+        self.hdmi_on_pattern = re.compile(
+            r"(?:turn\s+on|power\s+on|enable|wake(?:\s+up)?|start|restore)\s+"
+            r"(?:the\s+|your\s+)?(?:hdmi(?:\s+(?:output|display|screen|port|signal))?|tv\s+(?:display|screen|output)|kiosk(?:\s+display)?|hud(?:\s+display)?|display|screen)\b|"
+            r"\b(?:hdmi|display|screen|hud)\s+on\b",
+            re.IGNORECASE
+        )
+        self.pi_shutdown_pattern = re.compile(
+            r"(?:shut\s*down|power\s+off|power\s+down|turn\s+off|halt)\s+"
+            r"(?:the\s+)?(?:raspberry\s+pi(?:\s*5)?|raspi|rpi|pi(?:\s*5)?|yourself|jarvis|this\s+device|system)\b|"
+            r"^(?:shut\s*down|power\s+off|power\s+down)$",
+            re.IGNORECASE
+        )
+        self.pi_reboot_pattern = re.compile(
+            r"(?:reboot|restart)\s+"
+            r"(?:the\s+)?(?:raspberry\s+pi(?:\s*5)?|raspi|rpi|pi(?:\s*5)?|yourself|jarvis|this\s+device|system)\b|"
+            r"^(?:reboot|restart\s+system|reboot\s+now)$",
+            re.IGNORECASE
+        )
         self.audio_output_tv_pattern = re.compile(
             r"(?:switch|change|set|route|send|move|redirect|output|play|put)\s+"
             r"(?:(?:the|your|my)\s+)?(?:audio|sound|voice|output|speech|speaker)(?:\s+output)?\s+"
@@ -280,6 +304,37 @@ class DeterministicClassifier:
                     tier="EDGE",
                     confidence=1.0,
                     params={"enabled": True, "stop_all": False}
+                )
+
+        # 0b2. Raspberry Pi Power & HDMI Display Control (deferred post-speech execution)
+        for c in candidates:
+            if self.hdmi_off_pattern.search(c):
+                return IntentMatch(
+                    intent="SHUTDOWN_HDMI",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={}
+                )
+            if self.hdmi_on_pattern.search(c):
+                return IntentMatch(
+                    intent="WAKE_HDMI",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={}
+                )
+            if self.pi_reboot_pattern.search(c):
+                return IntentMatch(
+                    intent="REBOOT_PI",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={}
+                )
+            if self.pi_shutdown_pattern.search(c):
+                return IntentMatch(
+                    intent="SHUTDOWN_PI",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={}
                 )
 
         # 0c. Hardware Audio Output Switching (Built-in I2S Speaker <-> HDMI TV)
