@@ -212,6 +212,94 @@ class HybridRouter:
         self.last_turn_timestamp: float = 0.0
         self.conversation_timeout_s: float = 90.0  # Reset context after 90 seconds of inactivity
         self.voice_state: str = "IDLE"
+        self._pending_confirmation: Optional[Dict[str, Any]] = None
+
+    def has_pending_confirmation(self) -> bool:
+        """Returns True if a destructive power action (Pi shutdown/reboot) is awaiting user yes/no confirmation."""
+        if not self._pending_confirmation:
+            return False
+        if time.time() > float(self._pending_confirmation.get("expires_at", 0.0)):
+            self._pending_confirmation = None
+            return False
+        return True
+
+    def clear_pending_confirmation(self) -> None:
+        self._pending_confirmation = None
+
+    def _queue_power_confirmation(self, action: str, ctx: QueryContext) -> str:
+        """Queues a 20-second voice/API confirmation prompt for Raspberry Pi shutdown or reboot."""
+        self._pending_confirmation = {
+            "action": action,
+            "expires_at": time.time() + 20.0,
+        }
+        ctx.end_conversation = False
+        if action == "reboot_pi":
+            return "Are you sure you want to reboot the Raspberry Pi?"
+        return "Are you sure you want to shut down the Raspberry Pi?"
+
+    def _resolve_pending_confirmation(self, query: str, ctx: QueryContext) -> bool:
+        """
+        Resolves an active shutdown/reboot confirmation prompt on the user's next turn.
+        Returns True if the query was handled as a confirm/cancel reply; False if unrelated (clears pending).
+        """
+        if not self.has_pending_confirmation():
+            return False
+        pending = self._pending_confirmation or {}
+        action = pending.get("action", "")
+        self._pending_confirmation = None
+
+        clean = re.sub(r"[.!?,;:\"'\s]+$", "", query.strip().lower()).strip()
+        clean = re.sub(r"[,;:]+", " ", clean)
+        clean = re.sub(r"\s+", " ", clean).strip()
+        cancel_exact = {
+            "no", "nope", "nah", "cancel", "nevermind", "never mind", "stop", "abort",
+            "negative", "wait", "not now", "no thanks", "no thank you", "don't", "do not",
+        }
+        confirm_exact = {
+            "yes", "yeah", "yep", "yup", "sure", "confirm", "confirmed", "do it",
+            "go ahead", "proceed", "affirmative", "please do", "ok", "okay", "yes please",
+            "yes shut down", "yes shutdown", "yes power off", "yes reboot", "yes restart",
+            "shut down", "shutdown", "power off", "reboot", "restart",
+        }
+
+        is_cancel = (
+            clean in cancel_exact
+            or clean.startswith(("no ", "nope ", "nah ", "cancel", "abort", "don't", "do not", "never mind", "nevermind"))
+        )
+        is_confirm = (
+            not is_cancel
+            and (
+                clean in confirm_exact
+                or clean.startswith(("yes ", "yeah ", "yep ", "confirm", "go ahead", "do it", "proceed"))
+            )
+        )
+
+        label = "Reboot" if action == "reboot_pi" else "Shutdown"
+        if is_confirm:
+            ctx.selected_tier = "EDGE"
+            ctx.routing_reason = "CONFIRMATION_ACCEPTED"
+            ctx.action_dispatched = "REBOOT_PI_CONFIRMED" if action == "reboot_pi" else "SHUTDOWN_PI_CONFIRMED"
+            ctx.end_conversation = True
+            ctx.execution_success = True
+            ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": action}
+            ctx.response_text = (
+                "Rebooting the Raspberry Pi now. Back in a moment."
+                if action == "reboot_pi"
+                else "Shutting down the Raspberry Pi now. Goodbye."
+            )
+            return True
+
+        if is_cancel:
+            ctx.selected_tier = "EDGE"
+            ctx.routing_reason = "CONFIRMATION_CANCELED"
+            ctx.action_dispatched = "CONFIRMATION_CANCELED"
+            ctx.end_conversation = True
+            ctx.execution_success = True
+            ctx.response_text = f"{label} canceled."
+            return True
+
+        # Unrelated query safely cancels the pending power action and proceeds normally
+        return False
 
     def get_recent_history(self) -> List[Dict[str, str]]:
         """Retrieve recent conversation history if within the conversational timeout window."""
@@ -772,13 +860,9 @@ class HybridRouter:
                 ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "shutdown_hdmi"}
                 return "Shutting down the HDMI output now."
             elif name in ("shutdown_raspberry_pi", "shutdown_pi", "poweroff_pi"):
-                ctx.end_conversation = True
-                ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "shutdown_pi"}
-                return "Shutting down the Raspberry Pi now. Goodbye."
+                return self._queue_power_confirmation("shutdown_pi", ctx)
             elif name in ("reboot_raspberry_pi", "reboot_pi", "restart_pi"):
-                ctx.end_conversation = True
-                ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "reboot_pi"}
-                return "Rebooting the Raspberry Pi now. Back in a moment."
+                return self._queue_power_confirmation("reboot_pi", ctx)
             elif name in ("add_calendar_event", "add_event", "create_event"):
                 title = _clean_str_arg(args.get("title", "Event"), default="Event")
                 tm = _clean_str_arg(args.get("time", "12:00"), default="12:00")
@@ -1113,15 +1197,11 @@ class HybridRouter:
             ctx.execution_success = bool(res.get("success", True))
 
         elif match.intent == "SHUTDOWN_PI":
-            ctx.end_conversation = True
-            ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "shutdown_pi"}
-            ctx.response_text = "Shutting down the Raspberry Pi now. Goodbye."
+            ctx.response_text = self._queue_power_confirmation("shutdown_pi", ctx)
             ctx.execution_success = True
 
         elif match.intent == "REBOOT_PI":
-            ctx.end_conversation = True
-            ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "reboot_pi"}
-            ctx.response_text = "Rebooting the Raspberry Pi now. Back in a moment."
+            ctx.response_text = self._queue_power_confirmation("reboot_pi", ctx)
             ctx.execution_success = True
 
         elif match.intent == "SET_AUDIO_OUTPUT":
@@ -1904,8 +1984,23 @@ class HybridRouter:
         normalized_query = normalize_artist_entity(query)
         ctx = QueryContext.create(transcription=query, raw_audio_path=raw_audio_path)
 
-        # 1. Routing & Classification Stage
+        # 0. Resolve any active shutdown/reboot confirmation prompt first
         routing_start = time.perf_counter()
+        if self._resolve_pending_confirmation(normalized_query, ctx):
+            ctx.routing_latency_ms = (time.perf_counter() - routing_start) * 1000.0
+            ctx.actuator_state = self.robot.get_state_summary() if self.robot else "NO_ROBOT"
+            ctx.total_latency_ms = (time.perf_counter() - total_start) * 1000.0
+            self.last_query_text = query
+            self.last_response_text = ctx.response_text
+            self.last_tier = ctx.selected_tier
+            self.last_latency_ms = ctx.total_latency_ms
+            self.last_routing_latency_ms = ctx.routing_latency_ms
+            self.last_inference_latency_ms = 0.0
+            if ctx.response_text:
+                self.record_turn(query, ctx.response_text)
+            return ctx
+
+        # 1. Routing & Classification Stage
         if self.is_conversational_followup(normalized_query):
             # Bypass single-word Edge overrides (e.g. bare "continue", "yes") to allow LLM to resolve active conversational context
             match = None

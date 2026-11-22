@@ -433,25 +433,47 @@ def test_hdmi_and_raspberry_pi_deferred_post_speech_power_commands(tmp_path, mon
     assert ctx_hdmi_on.action_dispatched == "WAKE_HDMI"
     assert executed[-1] == ("hdmi", True)
 
-    # 3. Shut down Raspberry Pi — deferred until after speech finishes
+    # 3. Shut down Raspberry Pi — asks for confirmation first, then defers poweroff until after speech
     executed.clear()
     ctx_pi_off = router.process_query("Shut down the Raspberry Pi")
     assert ctx_pi_off.selected_tier == "EDGE"
     assert ctx_pi_off.action_dispatched == "SHUTDOWN_PI"
-    assert ctx_pi_off.end_conversation is True
-    assert ctx_pi_off.metadata["post_speech_action"] == "shutdown_pi"
+    assert ctx_pi_off.end_conversation is False
+    assert "sure" in ctx_pi_off.response_text.lower()
+    assert router.has_pending_confirmation() is True
+    assert not (ctx_pi_off.metadata or {}).get("post_speech_action")
+    assert executed == []
+
+    # 3b. Confirm shutdown ("Yes") -> attaches deferred post_speech_action, still waits for speech
+    ctx_pi_off_yes = router.process_query("Yes")
+    assert ctx_pi_off_yes.action_dispatched == "SHUTDOWN_PI_CONFIRMED"
+    assert ctx_pi_off_yes.end_conversation is True
+    assert ctx_pi_off_yes.metadata["post_speech_action"] == "shutdown_pi"
+    assert router.has_pending_confirmation() is False
     assert executed == []  # MUST NOT run before speaking!
-    router.run_post_speech_action(ctx_pi_off, drain_delay_s=0.0)
+    router.run_post_speech_action(ctx_pi_off_yes, drain_delay_s=0.0)
     assert executed == [("pi", "shutdown")]
 
-    # 4. Reboot Raspberry Pi — deferred until after speech finishes
+    # 4. Reboot Raspberry Pi — cancel path ("No")
     executed.clear()
     ctx_pi_reb = router.process_query("Reboot the Raspberry Pi")
     assert ctx_pi_reb.selected_tier == "EDGE"
     assert ctx_pi_reb.action_dispatched == "REBOOT_PI"
-    assert ctx_pi_reb.end_conversation is True
-    assert ctx_pi_reb.metadata["post_speech_action"] == "reboot_pi"
-    assert executed == []  # MUST NOT run before speaking!
-    router.run_post_speech_action(ctx_pi_reb, drain_delay_s=0.0)
+    assert router.has_pending_confirmation() is True
+    ctx_pi_reb_no = router.process_query("No, cancel")
+    assert ctx_pi_reb_no.action_dispatched == "CONFIRMATION_CANCELED"
+    assert "canceled" in ctx_pi_reb_no.response_text.lower()
+    assert router.has_pending_confirmation() is False
+    assert executed == []
+
+    # 5. Reboot Raspberry Pi — confirm path ("Yes, reboot") -> deferred until after speech
+    ctx_pi_reb2 = router.process_query("Reboot the Raspberry Pi")
+    assert router.has_pending_confirmation() is True
+    ctx_pi_reb_yes = router.process_query("Yes, reboot")
+    assert ctx_pi_reb_yes.action_dispatched == "REBOOT_PI_CONFIRMED"
+    assert ctx_pi_reb_yes.end_conversation is True
+    assert ctx_pi_reb_yes.metadata["post_speech_action"] == "reboot_pi"
+    assert executed == []
+    router.run_post_speech_action(ctx_pi_reb_yes, drain_delay_s=0.0)
     assert executed == [("pi", "reboot")]
 

@@ -100,6 +100,10 @@ def should_open_follow_up_window(ctx, router) -> bool:
     if not ctx or not ctx.response_text:
         return False
 
+    # 0a. Active confirmation prompt (e.g. Raspberry Pi shutdown/reboot) ALWAYS keeps live mic open
+    if router is not None and hasattr(router, "has_pending_confirmation") and router.has_pending_confirmation():
+        return True
+
     # 0. Explicit semantic conclusion signaled by the LLM ([END_CHAT])
     if getattr(ctx, "end_conversation", False):
         return False
@@ -591,6 +595,8 @@ def run_voice_loop(
 
                     if recorded_follow_up is None or len(recorded_follow_up) < int(16000 * 0.4):
                         print("💤 Live chat window closed (returning to wake word).\n")
+                        if router is not None and hasattr(router, "clear_pending_confirmation"):
+                            router.clear_pending_confirmation()
                         try:
                             from src.audio.tts import _universal_audio_play
                             _universal_audio_play(followup_end_chime, 16000, blocking=False, volume_scale=1.0)
@@ -629,7 +635,10 @@ def run_voice_loop(
                     if any(w in lower_f for w in ("conversation", "chat mode", "keep talking", "let's chat", "lets chat")):
                         live_chat_timeout_s = 10.0
 
-                    if lower_f in ("no", "nevermind", "nothing", "stop", "cancel", "that's all", "thats all", "thank you", "thanks", "i'm good", "im good", "goodbye", "bye", "stop listening", "end conversation"):
+                    has_pending_confirm = bool(
+                        router is not None and hasattr(router, "has_pending_confirmation") and router.has_pending_confirmation()
+                    )
+                    if not has_pending_confirm and lower_f in ("no", "nevermind", "nothing", "stop", "cancel", "that's all", "thats all", "thank you", "thanks", "i'm good", "im good", "goodbye", "bye", "stop listening", "end conversation"):
                         print("🤖 Response:      \"Understood.\"\n")
                         if speak and tts:
                             if router is not None:
