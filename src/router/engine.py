@@ -144,6 +144,9 @@ def _format_jarvis_action_speech(prompt: str, valid_actions: list, model_content
     if first_fn in ("set_gripper", "gripper"):
         state = valid_actions[0][1].get("state", True)
         return "Gripper opened." if state else "Gripper secured."
+    if first_fn in ("orient_gripper", "point_gripper", "tilt_gripper"):
+        d = valid_actions[0][1].get("direction", "")
+        return f"Gripper oriented {d}." if d else "Gripper orientation updated."
     if first_fn in ("move_cartesian", "arm_move"):
         return "Positioning the arm as commanded."
     if first_fn in ("drive", "navigate"):
@@ -596,14 +599,30 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
-                    "name": "move_cartesian",
-                    "description": "Move robotic arm end-effector to Cartesian coordinates (X, Y, Z in cm) using Inverse Kinematics",
+                    "name": "orient_gripper",
+                    "description": "Point or tilt the robotic arm gripper in a direction ('down', 'forward', 'up', 'left', 'right') or specific elevation pitch angle (-90 = straight down, 0 = horizontal forward, +90 = straight up) without opening/closing the claw",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "x": {"type": "number", "description": "Target X coordinate in cm"},
-                            "y": {"type": "number", "description": "Target Y coordinate in cm"},
-                            "z": {"type": "number", "description": "Target Z coordinate in cm", "default": 10.0}
+                            "direction": {"type": "string", "description": "Target pointing direction: 'down', 'forward', 'up', 'left', or 'right'"},
+                            "pitch_deg": {"type": "number", "description": "Optional explicit elevation angle in degrees (-90 = straight down, 0 = horizontal forward, +90 = straight up)"}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "move_cartesian",
+                    "description": "Move robotic arm end-effector to Cartesian coordinates (X, Y, Z in cm) using Inverse Kinematics. Set relative=True to move by an offset (dx, dy, dz) from the arm's current position (+X forward, +Y left, -Y right, +Z up, -Z down).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "x": {"type": "number", "description": "Target X coordinate (or delta X when relative=True) in cm"},
+                            "y": {"type": "number", "description": "Target Y coordinate (or delta Y when relative=True) in cm"},
+                            "z": {"type": "number", "description": "Target Z coordinate (or delta Z when relative=True) in cm", "default": 25.0},
+                            "relative": {"type": "boolean", "description": "If True, (x, y, z) is added as a relative offset to the arm's current position", "default": False},
+                            "pitch_deg": {"type": "number", "description": "Optional gripper pointing pitch in degrees (-90 = straight down, 0 = forward, +90 = up)"}
                         },
                         "required": ["x", "y"]
                     }
@@ -751,12 +770,26 @@ class HybridRouter:
                 delay = _clean_float_arg(args.get("delay_seconds", 0.5), default=0.5)
                 res = self.robot.step_pwm(ch, target, step, delay)
                 return res.get("message", f"Stepped channel {ch} to {target}.")
+            elif name in ("orient_gripper", "point_gripper", "tilt_gripper"):
+                direction = _clean_str_arg(args.get("direction", ""), default="") or None
+                pitch_raw = args.get("pitch_deg", args.get("pitch", args.get("angle")))
+                pitch_deg = _clean_float_arg(pitch_raw, default=None) if pitch_raw is not None else None
+                if hasattr(self.robot, "orient_gripper"):
+                    res = self.robot.orient_gripper(direction=direction or "down", pitch_deg=pitch_deg)
+                    return res.get("message", f"Oriented gripper {direction or pitch_deg}.")
+                return f"Gripper orientation '{direction or pitch_deg}' is not supported on this robot."
             elif name in ("move_cartesian", "arm_move"):
-                x = _clean_float_arg(args.get("x", 15.0), default=15.0)
-                y = _clean_float_arg(args.get("y", 12.0), default=12.0)
-                z = _clean_float_arg(args.get("z", 0.0), default=0.0)
-                res = self.robot.move_cartesian(x, y, z)
-                return res.get("message", f"Moved arm to Cartesian (X={x}, Y={y})")
+                relative = _clean_bool_arg(args.get("relative", False), default=False)
+                x = _clean_float_arg(args.get("x", 0.0 if relative else 30.0), default=0.0 if relative else 30.0)
+                y = _clean_float_arg(args.get("y", 0.0), default=0.0)
+                z = _clean_float_arg(args.get("z", 0.0 if relative else 25.0), default=0.0 if relative else 25.0)
+                pitch_raw = args.get("pitch_deg", args.get("pitch"))
+                pitch_deg = _clean_float_arg(pitch_raw, default=None) if pitch_raw is not None else None
+                try:
+                    res = self.robot.move_cartesian(x, y, z, relative=relative, pitch_deg=pitch_deg)
+                except TypeError:
+                    res = self.robot.move_cartesian(x, y, z)
+                return res.get("message", f"Moved arm to Cartesian (X={x}, Y={y}, Z={z})")
             elif name in ("drive", "nav_to", "move_robot"):
                 dist = _clean_float_arg(args.get("distance_cm", args.get("distance", 0.0)), default=0.0)
                 angle = _clean_float_arg(args.get("angle_deg", args.get("angle", 0.0)), default=0.0)
@@ -1204,14 +1237,16 @@ class HybridRouter:
             f"{media_msg}"
             f"{taste_msg}"
             f"{playlists_msg}"
-            "- Physical Workspace Limits: X: 15.0 to 35.0 cm, Y: -25.0 to 25.0 cm, Z: 5.0 to 30.0 cm.\n"
-            "- Tabletop surface height is at Z = 5.0 cm.\n"
+            "- Physical Workspace & Coordinate Frame (Panda base frame): +X is forward (15 to 55 cm), +Y is left / -Y is right (-35 to +35 cm), +Z is up / -Z is down (tabletop surface at Z = 0 to 5 cm; home pose is around X=31, Y=0, Z=49 cm).\n"
             "- Known Objects on the Table:\n"
-            "  * Block 1 (dark grey block): X = 20.0, Y = 10.0, Z = 5.0 cm (top surface at Z = 8.0 cm)\n"
-            "  * Block 2 (brown wood block): X = 20.0, Y = -8.0, Z = 5.0 cm (top surface at Z = 8.0 cm)\n"
-            "  * Red Storage Crate: X = 28.0, Y = -18.0, Z = 12.0 cm\n\n"
+            "  * Block 1 (dark grey block): X = 35.0, Y = 0.0, Z = 2.0 cm\n"
+            "  * Block 2 (brown wood block): X = 46.0, Y = 0.0, Z = 2.0 cm\n"
+            "  * Block 3 (target slot): X = 56.0, Y = 0.0, Z = 2.0 cm\n\n"
             "## Spatial & Trajectory Planning Rules:\n"
-            "1. ONLY perform robotic movements when the user explicitly commands motion, positioning, picking, or physical action.\n"
+            "1. ONLY perform robotic movements when the user explicitly commands motion, positioning, pointing, picking, or physical action.\n"
+            "1b. Gripper Orientation & Relative Moves: Read the live `Actuators` line above to know the arm's ACTUAL current (X, Y, Z) position and gripper pointing direction!\n"
+            "    - When asked to point, aim, or tilt the gripper/arm ('point downwards', 'point the gripper down', 'point up', 'aim forward', 'tilt 45 degrees down'), ALWAYS call `orient_gripper(direction='down'|'forward'|'up'|'left'|'right', pitch_deg=...)` — NEVER call `set_gripper` (which only opens/closes the fingers) or `set_servo_angle` for pointing!\n"
+            "    - When asked for relative motion ('move 10 cm up', 'lower the arm', 'move slightly left', 'reach further forward'), call `move_cartesian(x=dx, y=dy, z=dz, relative=True)` using +X forward, +Y left, -Y right, +Z up, -Z down.\n"
             "2. Geometric Motions (Circles, Squares, Waves): Do NOT look for a macro tool. YOU must mathematically calculate the sequence of Cartesian points and emit all individual `move_cartesian(x, y, z)` tool calls in order! For example, for a circle of radius R around center (Xc, Yc), compute sequential waypoints (Xc + R*cos(θ), Yc + R*sin(θ), Z) and emit each `move_cartesian` call in succession.\n"
             "3. Stacking & Pick-and-Place: When asked to stack blocks or put one on top of the other (e.g. 'put the blocks one on top of the other', 'stack block 1 on block 2'):\n"
             "   You must synthesize the full multi-step manipulation trajectory:\n"
@@ -1287,7 +1322,7 @@ class HybridRouter:
 
             # 2. Extract JSON tool calls from content if model outputted raw JSON
             known_tools = (
-                "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
+                "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "orient_gripper", "point_gripper", "tilt_gripper", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
                 "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "calibrate_audio_delay", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
@@ -1347,7 +1382,7 @@ class HybridRouter:
             if not parsed_actions and enable_tools and any(t in content for t in known_tools):
                 import ast
                 fn_regex = re.compile(
-                    r"\b(play_playlist|play_music|move_cartesian|set_gripper|step_servo|set_servo_angle|drive|trace_circle|emergency_stop)\s*\(([^)]*)\)",
+                    r"\b(play_playlist|play_music|move_cartesian|orient_gripper|set_gripper|step_servo|set_servo_angle|drive|trace_circle|emergency_stop)\s*\(([^)]*)\)",
                     re.IGNORECASE
                 )
                 for m in fn_regex.finditer(content):
@@ -1599,7 +1634,7 @@ class HybridRouter:
             # 2. Markdown text syntax fallback (# 2e)
             if not parsed_actions and content:
                 import ast
-                fn_matches = re.findall(r"(move_cartesian|set_gripper|step_servo|drive|trace_circle|play_music|set_volume)\s*\((.*?)\)", content)
+                fn_matches = re.findall(r"(move_cartesian|orient_gripper|set_gripper|step_servo|drive|trace_circle|play_music|set_volume)\s*\((.*?)\)", content)
                 for fn_name, args_str in fn_matches:
                     args = {}
                     if args_str.strip():

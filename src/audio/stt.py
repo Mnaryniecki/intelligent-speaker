@@ -122,7 +122,8 @@ class WhisperTranscriber:
         initial_prompt: Optional[str] = (
             "Jarvis, Spotify, music, song, artist, playlist, track, play, pause, resume, stop, "
             "volume, calibrate, audio, delay, latency, echo, HDMI, TV, speaker, "
-            "robot, arm, degrees, servo, Cartesian, coordinates, move, centimeters, drive, "
+            "robot, arm, gripper, claw, orient, tilt, downwards, upwards, forward, "
+            "degrees, servo, Cartesian, coordinates, move, centimeters, drive, "
             "timer, calendar, diagnostics, status, test, 6arelyhuman, d3r, kets4eki."
         ),
         beam_size: Optional[int] = None,

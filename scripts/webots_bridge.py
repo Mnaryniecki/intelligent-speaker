@@ -63,6 +63,8 @@ BLOCK_CLEARINGS = [
 ]
 
 
+import numpy as np
+
 # Physical joint limits for Webots Franka Emika Panda PROTO (radians)
 PANDA_JOINT_LIMITS = [
     (-2.8973, 2.8973),   # panda_joint1
@@ -73,6 +75,65 @@ PANDA_JOINT_LIMITS = [
     (-0.0175, 3.7525),   # panda_joint6
     (-2.8973, 2.8973),   # panda_joint7
 ]
+
+# Official Franka Emika Panda Modified DH parameters (Craig convention): (a_m, d_m, alpha_rad)
+PANDA_MDH = [
+    (0.0,      0.333,  0.0),
+    (0.0,      0.0,   -math.pi / 2.0),
+    (0.0,      0.316,  math.pi / 2.0),
+    (0.0825,   0.0,    math.pi / 2.0),
+    (-0.0825,  0.384, -math.pi / 2.0),
+    (0.0,      0.0,    math.pi / 2.0),
+    (0.088,    0.0,    math.pi / 2.0),
+]
+PANDA_FLANGE_AND_HAND_Z = 0.2104  # 0.107m flange + 0.1034m Panda hand TCP
+
+
+def panda_fk(joints: list):
+    """
+    Exact 7-DOF Franka Emika Panda Forward Kinematics (Modified DH).
+    Returns:
+      pos_m: np.ndarray [x, y, z] in meters in robot base frame (+X forward, +Y left, +Z up)
+      tool_z: np.ndarray [tx, ty, tz] unit vector along gripper pointing axis
+    """
+    T = np.eye(4, dtype=np.float64)
+    for (a, d, alpha), qi in zip(PANDA_MDH, joints):
+        ct, st = math.cos(qi), math.sin(qi)
+        ca, sa = math.cos(alpha), math.sin(alpha)
+        T = T @ np.array(
+            [
+                [ct, -st, 0.0, a],
+                [st * ca, ct * ca, -sa, -sa * d],
+                [st * sa, ct * sa, ca, ca * d],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+    T_tcp = np.eye(4, dtype=np.float64)
+    T_tcp[2, 3] = PANDA_FLANGE_AND_HAND_Z
+    T = T @ T_tcp
+    return T[:3, 3], T[:3, 2]
+
+
+def describe_gripper_orientation(tool_z: np.ndarray) -> Dict[str, Any]:
+    """Converts gripper pointing unit vector into elevation degrees (-90=down, 0=horizontal, +90=up) and label."""
+    tz = float(max(-1.0, min(1.0, tool_z[2])))
+    elev_deg = math.degrees(math.asin(tz))
+    if elev_deg <= -70.0:
+        label = "DOWN"
+    elif elev_deg <= -20.0:
+        label = "ANGLED_DOWN"
+    elif elev_deg < 20.0:
+        label = "FORWARD"
+    elif elev_deg < 70.0:
+        label = "ANGLED_UP"
+    else:
+        label = "UP"
+    return {
+        "elevation_deg": round(elev_deg, 1),
+        "direction": label,
+        "tool_axis": [round(float(v), 3) for v in tool_z],
+    }
 
 
 def clamp_panda_joints(joints: list, limits: Optional[list] = None) -> list:
@@ -88,40 +149,132 @@ def clamp_panda_joints(joints: list, limits: Optional[list] = None) -> list:
     return clamped
 
 
-def solve_panda_ik(x_cm: float, y_cm: float, z_cm: float) -> list:
+def solve_panda_ik(
+    x_cm: float,
+    y_cm: float,
+    z_cm: float,
+    pitch_deg: float = -90.0,
+    seed_q: Optional[list] = None,
+    pos_weight: float = 2.0,
+    orient_weight: float = 0.65,
+) -> list:
     """
-    Inverse Kinematics solver mapping task-space (x, y, z) in cm to 7-DOF Panda joints.
-    Enforces joint limits and geometric safety clamps.
+    Real Damped Least-Squares (Levenberg-Marquardt) Inverse Kinematics solver for 7-DOF Franka Panda.
+    Solves simultaneously for Cartesian TCP position (x, y, z in cm) and gripper elevation pitch_deg
+    (-90 = straight down, 0 = horizontal forward, +90 = straight up) while respecting all joint limits.
     """
-    # Base azimuth angle (Joint 1)
-    q1 = math.atan2(y_cm, x_cm)
-    q1 = max(-2.89, min(2.89, q1))
+    target_p = np.array([x_cm / 100.0, y_cm / 100.0, z_cm / 100.0], dtype=np.float64)
+    az = math.atan2(y_cm, x_cm) if (abs(x_cm) + abs(y_cm) > 1e-3) else 0.0
+    elev = math.radians(max(-90.0, min(90.0, float(pitch_deg))))
+    target_z = np.array(
+        [math.cos(elev) * math.cos(az), math.cos(elev) * math.sin(az), math.sin(elev)],
+        dtype=np.float64,
+    )
 
-    # Radial distance in horizontal plane
-    r = math.sqrt(x_cm**2 + y_cm**2)
+    if seed_q is not None and len(seed_q) == 7:
+        q = np.array(clamp_panda_joints(seed_q), dtype=np.float64)
+    else:
+        q = np.array([az, -0.4, 0.0, -2.2, 0.0, 1.8, 0.785], dtype=np.float64)
 
-    # Elevation / reach mapping for Joint 2 and Joint 4 (elbow)
-    # Target reach range: 10cm to 45cm
-    norm_r = max(0.1, min(1.0, (r - 10.0) / 35.0))
-    norm_z = max(0.0, min(1.0, z_cm / 30.0))
+    q[0] = max(PANDA_JOINT_LIMITS[0][0] + 1e-3, min(PANDA_JOINT_LIMITS[0][1] - 1e-3, az))
+    q[2] = 0.0
+    q[4] = 0.0
+    # Exact analytical wrist pitch seed: q6 = q2 - q4 gives straight down (-90 deg); add (pitch_deg + 90)
+    q6_seed = q[1] - q[3] + math.radians(float(pitch_deg) + 90.0)
+    q[5] = max(PANDA_JOINT_LIMITS[5][0] + 1e-3, min(PANDA_JOINT_LIMITS[5][1] - 1e-3, q6_seed))
+    q[6] = 0.785
 
-    q2 = -0.3 - (norm_r * 0.9) + (norm_z * 0.4)
-    q2 = max(-1.76, min(1.76, q2))
+    active = [0, 1, 3, 5]
+    eps = 1e-4
+    for _ in range(55):
+        p, tz = panda_fk(q)
+        ep = target_p - p
+        ez = target_z - tz
+        err = np.concatenate([ep * pos_weight, ez * orient_weight])
+        if np.linalg.norm(ep) < 0.002 and np.linalg.norm(ez) < 0.015:
+            break
+        J = np.zeros((6, len(active)), dtype=np.float64)
+        for ci, ji in enumerate(active):
+            q_pert = q.copy()
+            q_pert[ji] += eps
+            pp, tzp = panda_fk(q_pert)
+            J[:3, ci] = (pp - p) / eps * pos_weight
+            J[3:, ci] = (tzp - tz) / eps * orient_weight
+        lam = 0.03
+        dq = np.linalg.solve(J.T @ J + lam * np.eye(len(active)), J.T @ err)
+        for ci, ji in enumerate(active):
+            lo, hi = PANDA_JOINT_LIMITS[ji]
+            q[ji] = max(lo + 1e-3, min(hi - 1e-3, q[ji] + float(np.clip(dq[ci], -0.35, 0.35))))
 
-    q3 = 0.0
+    return clamp_panda_joints(q.tolist())
 
-    q4 = -1.2 - (norm_r * 1.5) - (norm_z * 0.5)
-    q4 = max(-3.07, min(-0.40, q4))
 
-    q5 = 0.0
+def solve_gripper_orientation(
+    current_q: list,
+    direction: Optional[str] = None,
+    pitch_deg: Optional[float] = None,
+) -> list:
+    """
+    Orients the Panda gripper to a requested cardinal direction ('down', 'forward', 'up', 'left', 'right')
+    or explicit elevation pitch_deg (-90=straight down, 0=horizontal forward, +90=straight up).
+    Preserves the arm's current position cleanly using exact q6 = q2 - q4 + (pitch_deg + 90 deg) when in range,
+    and automatically adjusts elbow/shoulder if wrist limit would otherwise clip.
+    """
+    q = list(clamp_panda_joints(current_q if len(current_q) == 7 else [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]))
+    d_norm = str(direction or "").strip().lower()
 
-    # Wrist pitch (Joint 6) compensating for elbow to keep end-effector level
-    q6 = -q2 - q4
-    q6 = max(-0.01, min(3.75, q6))
+    # Optional horizontal yaw (left/right/front/back)
+    if d_norm in ("left", "west"):
+        q[0] = max(PANDA_JOINT_LIMITS[0][0], min(PANDA_JOINT_LIMITS[0][1], math.pi / 2.0))
+        if pitch_deg is None:
+            pitch_deg = 0.0
+    elif d_norm in ("right", "east"):
+        q[0] = max(PANDA_JOINT_LIMITS[0][0], min(PANDA_JOINT_LIMITS[0][1], -math.pi / 2.0))
+        if pitch_deg is None:
+            pitch_deg = 0.0
+    elif d_norm in ("down", "downward", "downwards", "floor", "table", "tabletop", "ground"):
+        pitch_deg = -90.0 if pitch_deg is None else float(pitch_deg)
+    elif d_norm in ("up", "upward", "upwards", "sky", "ceiling"):
+        pitch_deg = 90.0 if pitch_deg is None else float(pitch_deg)
+    elif d_norm in ("forward", "ahead", "horizontal", "level", "front", "straight"):
+        pitch_deg = 0.0 if pitch_deg is None else float(pitch_deg)
+    elif pitch_deg is None:
+        pitch_deg = -90.0
 
-    q7 = 0.785  # Standard gripper rotation
+    # Reset coupled roll joints so planar pitch kinematics are exact
+    q[2] = 0.0
+    q[4] = 0.0
+    target_pitch = max(-90.0, min(90.0, float(pitch_deg)))
+    desired_q6 = q[1] - q[3] + math.radians(target_pitch + 90.0)
+    lo6, hi6 = PANDA_JOINT_LIMITS[5]
 
-    return clamp_panda_joints([q1, q2, q3, q4, q5, q6, q7])
+    if (lo6 + 0.02) <= desired_q6 <= (hi6 - 0.02):
+        # Pure wrist pitch: exact 0.0° orientation error without swinging the whole arm
+        q[5] = desired_q6
+        return clamp_panda_joints(q)
+
+    # Wrist hit its physical limit (e.g. pointing straight UP with deeply bent elbow):
+    # analytically satisfy q6 = q2 - q4 + delta within joint limits while staying close to current q2/q4!
+    delta = math.radians(target_pitch + 90.0)
+    if desired_q6 > (hi6 - 0.02):
+        # Need q2 - q4 <= (hi6 - 0.05) - delta (straighten elbow q4 toward -0.45 and lean q2 back slightly)
+        max_diff = (hi6 - 0.05) - delta
+        q4_new = max(PANDA_JOINT_LIMITS[3][0] + 0.02, min(-0.45, q[1] - max_diff))
+        q2_new = max(PANDA_JOINT_LIMITS[1][0] + 0.02, min(PANDA_JOINT_LIMITS[1][1] - 0.02, q4_new + max_diff))
+        q[1] = q2_new
+        q[3] = q4_new
+        q[5] = q[1] - q[3] + delta
+        return clamp_panda_joints(q)
+    elif desired_q6 < (lo6 + 0.02):
+        # Need q2 - q4 >= (lo6 + 0.05) - delta
+        min_diff = (lo6 + 0.05) - delta
+        q4_new = max(PANDA_JOINT_LIMITS[3][0] + 0.02, min(-0.45, q[1] - min_diff))
+        q2_new = max(PANDA_JOINT_LIMITS[1][0] + 0.02, min(PANDA_JOINT_LIMITS[1][1] - 0.02, q4_new + min_diff))
+        q[1] = q2_new
+        q[3] = q4_new
+        q[5] = q[1] - q[3] + delta
+        return clamp_panda_joints(q)
+    return clamp_panda_joints(q)
 
 
 class BridgeHTTPHandler(BaseHTTPRequestHandler):
@@ -144,12 +297,23 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path in ("/state", "/telemetry", "/api/state"):
             with state.lock:
+                q_live = state.actual_joints if any(abs(v) > 1e-6 for v in state.actual_joints) else state.target_joints
+                pos_m, tool_z = panda_fk(q_live)
+                orient = describe_gripper_orientation(tool_z)
+                real_pose = {
+                    "x": round(float(pos_m[0]) * 100.0, 1),
+                    "y": round(float(pos_m[1]) * 100.0, 1),
+                    "z": round(float(pos_m[2]) * 100.0, 1),
+                }
                 data = {
                     "robot_type": "franka_panda_webots",
                     "status": "STOPPED" if state.emergency_stop else state.status,
                     "emergency_stop": state.emergency_stop,
-                    "pose": state.actual_pose,
+                    "pose": real_pose,
                     "target_pose": state.target_pose,
+                    "gripper_direction": orient["direction"],
+                    "gripper_elevation_deg": orient["elevation_deg"],
+                    "tool_axis": orient["tool_axis"],
                     "joints_rad": [round(j, 4) for j in state.actual_joints],
                     "joints_deg": [round(math.degrees(j), 1) for j in state.actual_joints],
                     "gripper_pos_m": round(state.actual_gripper, 4),
@@ -174,17 +338,83 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
             req = {}
 
         if self.path in ("/move_cartesian", "/api/move_cartesian"):
-            x = float(req.get("x", 20.0))
-            y = float(req.get("y", 15.0))
-            z = float(req.get("z", 10.0))
-            new_joints = solve_panda_ik(x, y, z)
+            relative = bool(req.get("relative", False))
             with state.lock:
-                state.target_pose = {"x": x, "y": y, "z": z}
+                q_seed = list(state.actual_joints) if any(abs(v) > 1e-6 for v in state.actual_joints) else list(state.target_joints)
+                cur_pos_m, cur_tz = panda_fk(q_seed)
+            if relative:
+                x = float(cur_pos_m[0]) * 100.0 + float(req.get("x", 0.0))
+                y = float(cur_pos_m[1]) * 100.0 + float(req.get("y", 0.0))
+                z = float(cur_pos_m[2]) * 100.0 + float(req.get("z", 0.0))
+            else:
+                x = float(req.get("x", round(float(cur_pos_m[0]) * 100.0, 1)))
+                y = float(req.get("y", round(float(cur_pos_m[1]) * 100.0, 1)))
+                z = float(req.get("z", round(float(cur_pos_m[2]) * 100.0, 1)))
+
+            pitch_req = req.get("pitch_deg")
+            if pitch_req is None:
+                # Default to straight down (-90 deg), or preserve current pitch for relative offsets
+                if relative:
+                    pitch_deg = describe_gripper_orientation(cur_tz)["elevation_deg"]
+                else:
+                    pitch_deg = -90.0
+            else:
+                pitch_deg = float(pitch_req)
+
+            new_joints = solve_panda_ik(x, y, z, pitch_deg=pitch_deg, seed_q=q_seed)
+            ach_p, ach_tz = panda_fk(new_joints)
+            ach_orient = describe_gripper_orientation(ach_tz)
+            ach_pose = {
+                "x": round(float(ach_p[0]) * 100.0, 1),
+                "y": round(float(ach_p[1]) * 100.0, 1),
+                "z": round(float(ach_p[2]) * 100.0, 1),
+            }
+            with state.lock:
+                state.target_pose = ach_pose
                 state.target_joints = new_joints
                 state.emergency_stop = False
                 state.status = "MOVING"
-            logger.info(f"Target Cartesian Goal: X={x:.1f}, Y={y:.1f}, Z={z:.1f} cm -> Joints: {[round(math.degrees(j), 1) for j in new_joints]}")
-            self._send_json({"success": True, "target_pose": {"x": x, "y": y, "z": z}, "target_joints": new_joints})
+            logger.info(
+                f"Target Cartesian Goal (rel={relative}): ({x:.1f}, {y:.1f}, {z:.1f})cm pitch={pitch_deg:.1f}° "
+                f"-> Achieved: ({ach_pose['x']}, {ach_pose['y']}, {ach_pose['z']})cm, gripper={ach_orient['direction']} ({ach_orient['elevation_deg']}°)"
+            )
+            self._send_json({
+                "success": True,
+                "target_pose": ach_pose,
+                "target_joints": new_joints,
+                "gripper_direction": ach_orient["direction"],
+                "gripper_elevation_deg": ach_orient["elevation_deg"],
+            })
+
+        elif self.path in ("/orient_gripper", "/api/orient_gripper"):
+            direction = req.get("direction")
+            pitch_deg = req.get("pitch_deg")
+            with state.lock:
+                q_seed = list(state.actual_joints) if any(abs(v) > 1e-6 for v in state.actual_joints) else list(state.target_joints)
+            new_joints = solve_gripper_orientation(q_seed, direction=direction, pitch_deg=pitch_deg)
+            ach_p, ach_tz = panda_fk(new_joints)
+            ach_orient = describe_gripper_orientation(ach_tz)
+            ach_pose = {
+                "x": round(float(ach_p[0]) * 100.0, 1),
+                "y": round(float(ach_p[1]) * 100.0, 1),
+                "z": round(float(ach_p[2]) * 100.0, 1),
+            }
+            with state.lock:
+                state.target_pose = ach_pose
+                state.target_joints = new_joints
+                state.emergency_stop = False
+                state.status = "MOVING"
+            logger.info(
+                f"Orient Gripper: dir={direction}, pitch={pitch_deg} -> Achieved: {ach_orient['direction']} ({ach_orient['elevation_deg']}°) "
+                f"at ({ach_pose['x']}, {ach_pose['y']}, {ach_pose['z']})cm"
+            )
+            self._send_json({
+                "success": True,
+                "target_pose": ach_pose,
+                "target_joints": new_joints,
+                "gripper_direction": ach_orient["direction"],
+                "gripper_elevation_deg": ach_orient["elevation_deg"],
+            })
 
         elif self.path in ("/set_joints", "/api/set_joints"):
             joints = req.get("joints", [])
@@ -363,15 +593,20 @@ def main():
         if finger_l:
             finger_l.setPosition(target_grip)
 
-        # Update actual joint telemetry from sensors
+        # Update actual joint telemetry and exact forward-kinematics pose from sensors
         actuals = []
         for i, sensor in enumerate(joint_sensors):
             actuals.append(sensor.getValue())
-        if actuals:
+        if len(actuals) == 7:
+            pos_m, _ = panda_fk(actuals)
+            real_pose = {
+                "x": round(float(pos_m[0]) * 100.0, 1),
+                "y": round(float(pos_m[1]) * 100.0, 1),
+                "z": round(float(pos_m[2]) * 100.0, 1),
+            }
             with state.lock:
                 state.actual_joints = actuals
-                # Simple forward kinematics estimation for telemetry display
-                state.actual_pose = dict(state.target_pose)
+                state.actual_pose = real_pose
                 state.actual_gripper = target_grip
                 state.status = "NOMINAL"
 

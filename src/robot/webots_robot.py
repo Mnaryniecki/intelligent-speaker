@@ -106,13 +106,53 @@ class WebotsRobot(BaseRobot):
         res = self._post("/stop", {})
         return {"status": "EMERGENCY_STOP", "latched": True, "result": res}
 
-    def move_cartesian(self, x: float, y: float, z: Optional[float] = None) -> Dict[str, Any]:
-        """Task-space Cartesian setpoint: sends (x, y, z) in cm to Webots Inverse Kinematics solver."""
+    def move_cartesian(
+        self,
+        x: float,
+        y: float,
+        z: Optional[float] = None,
+        relative: bool = False,
+        pitch_deg: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Task-space Cartesian setpoint (absolute or relative cm) with optional gripper elevation pitch_deg."""
         if z is None:
-            z = self._cached_pose.get("z", 10.0)
-        self._cached_pose = {"x": x, "y": y, "z": z}
-        res = self._post("/move_cartesian", {"x": x, "y": y, "z": z})
-        return {"status": "MOVING", "target": {"x": x, "y": y, "z": z}, "result": res}
+            z = 0.0 if relative else self._cached_pose.get("z", 30.0)
+        payload: Dict[str, Any] = {"x": float(x), "y": float(y), "z": float(z), "relative": bool(relative)}
+        if pitch_deg is not None:
+            payload["pitch_deg"] = float(pitch_deg)
+        res = self._post("/move_cartesian", payload)
+        ach = res.get("target_pose", {"x": x, "y": y, "z": z})
+        self._cached_pose = dict(ach)
+        g_dir = res.get("gripper_direction", "DOWN")
+        g_elev = res.get("gripper_elevation_deg", -90.0)
+        return {
+            "status": "MOVING",
+            "target": ach,
+            "gripper_direction": g_dir,
+            "gripper_elevation_deg": g_elev,
+            "message": f"Moved arm to X={ach.get('x')}cm, Y={ach.get('y')}cm, Z={ach.get('z')}cm with gripper pointing {g_dir} ({g_elev}°).",
+            "result": res,
+        }
+
+    def orient_gripper(self, direction: Optional[str] = "down", pitch_deg: Optional[float] = None) -> Dict[str, Any]:
+        """Orients the Panda gripper to a cardinal direction ('down', 'forward', 'up', 'left', 'right') or pitch_deg (-90..+90)."""
+        payload: Dict[str, Any] = {}
+        if direction is not None:
+            payload["direction"] = str(direction)
+        if pitch_deg is not None:
+            payload["pitch_deg"] = float(pitch_deg)
+        res = self._post("/orient_gripper", payload)
+        ach = res.get("target_pose", self._cached_pose)
+        g_dir = res.get("gripper_direction", str(direction or "DOWN").upper())
+        g_elev = res.get("gripper_elevation_deg", pitch_deg if pitch_deg is not None else -90.0)
+        return {
+            "status": "ORIENTED",
+            "gripper_direction": g_dir,
+            "gripper_elevation_deg": g_elev,
+            "target": ach,
+            "message": f"Oriented gripper {g_dir} (elevation {g_elev}°) at X={ach.get('x')}cm, Y={ach.get('y')}cm, Z={ach.get('z')}cm.",
+            "result": res,
+        }
 
     def drive(self, distance_cm: float, angle_deg: float = 0.0) -> Dict[str, Any]:
         # Arm platform relative translation
@@ -152,5 +192,13 @@ class WebotsRobot(BaseRobot):
         }
 
     def get_state_summary(self) -> str:
-        p = self.get_pose()
-        return f"Panda Arm in Webots: (X={p.get('x', 20.0):.1f}, Y={p.get('y', 15.0):.1f}, Z={p.get('z', 10.0):.1f}) [NOMINAL]"
+        data = self._get("/state")
+        p = data.get("pose", self._cached_pose)
+        g_dir = data.get("gripper_direction", "DOWN")
+        g_elev = data.get("gripper_elevation_deg", -90.0)
+        g_claw = data.get("gripper_state", "OPEN")
+        status = data.get("status", "NOMINAL")
+        return (
+            f"Panda Arm in Webots: Position (X={p.get('x', 30.7):.1f}, Y={p.get('y', 0.0):.1f}, Z={p.get('z', 48.7):.1f}) cm, "
+            f"Gripper pointing {g_dir} (elevation={g_elev:.1f}°), Claw {g_claw} [{status}]"
+        )
