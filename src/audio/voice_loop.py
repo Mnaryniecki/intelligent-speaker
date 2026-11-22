@@ -176,6 +176,11 @@ def run_voice_loop(
     Runs the blocking, continuous voice assistant loop.
     """
     try:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(line_buffering=True)
+    except Exception:
+        pass
+    try:
         import sounddevice as sd
     except ImportError:
         import os
@@ -230,6 +235,7 @@ def run_voice_loop(
     followup_end_chime = generate_followup_end_chime(sample_rate=16000)
     if router is not None:
         router.voice_state = "IDLE"
+        router.wake_detector = detector
 
     # Auto-detect I2S hardware device
     target_dev = None

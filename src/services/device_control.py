@@ -1014,3 +1014,103 @@ class DeviceControlService:
             "sleeping": False,
             "message": "Waking up and spinning up all Raspberry Pi and workstation host services.",
         }
+
+    def repair_system_service(self, service: str = "auto", vision_service: Any = None) -> Dict[str, Any]:
+        """
+        Self-healing diagnostic & repair routine for J.A.R.V.I.S. hardware and LAN services.
+        Can target a specific service ('kinect', 'camera', 'vision', 'ollama', 'omniroute',
+        'webots', 'spotify', 'tv', 'kiosk', 'audio') or 'auto' to inspect and restart any unhealthy services.
+        """
+        norm = str(service or "auto").strip().lower()
+        repaired: List[str] = []
+
+        # 1. Kinect 3D Vision Bridge (:9091 on Workstation Host PC)
+        want_kinect = norm in ("kinect", "camera", "vision", "vision_bridge", "3d", "webcam")
+        if not want_kinect and norm in ("auto", "all", "host", "services"):
+            if vision_service is not None:
+                try:
+                    sc = vision_service.get_scene(force=True)
+                    if not sc.get("online"):
+                        want_kinect = True
+                except Exception:
+                    want_kinect = True
+
+        if want_kinect:
+            try:
+                self._execute_cmd(
+                    ["/home/melgvor/.local/bin/jarvis-host", "restart-kinect"],
+                    on_pc=True,
+                    timeout=18.0,
+                )
+                repaired.append("Kinect 3D Vision Bridge")
+                if vision_service is not None:
+                    deadline = time.time() + 12.0
+                    while time.time() < deadline:
+                        sc = vision_service.get_scene(force=True)
+                        if sc.get("online"):
+                            break
+                        time.sleep(1.0)
+            except Exception as exc:
+                logger.warning(f"Failed restarting Kinect bridge: {exc}")
+
+        # 2. Workstation Host PC LLM & Cloud Relay services (Ollama :11434, OmniRoute :20128/:20129, Webots :9090)
+        if norm in ("ollama", "lan", "omniroute", "cloud", "relay", "host", "pc", "auto", "all", "services"):
+            try:
+                self._execute_cmd(
+                    ["/home/melgvor/.local/bin/start-jarvis"],
+                    on_pc=True,
+                    timeout=20.0,
+                )
+                if "Host PC Services (Ollama & OmniRoute)" not in repaired:
+                    repaired.append("Host PC Services (Ollama & OmniRoute)")
+            except Exception as exc:
+                logger.warning(f"Failed starting Host PC services: {exc}")
+
+        if norm in ("webots", "robot", "panda", "simulation"):
+            try:
+                self._execute_cmd(
+                    ["/home/melgvor/.local/bin/start-jarvis", "--webots"],
+                    on_pc=True,
+                    timeout=20.0,
+                )
+                repaired.append("Webots Panda Bridge")
+            except Exception as exc:
+                logger.warning(f"Failed starting Webots bridge: {exc}")
+
+        # 3. Raspberry Pi 5 local services (Spotify Web Player, HDMI Kiosk/TV, Audio Router)
+        if self.is_raspberry_pi():
+            if norm in ("spotify", "music", "media", "player", "auto", "all", "services"):
+                try:
+                    subprocess.run(
+                        ["systemctl", "--user", "restart", "jarvis-spotify.service"],
+                        capture_output=True, text=True, timeout=6.0, check=False,
+                    )
+                    repaired.append("Pi Spotify Web Player")
+                except Exception as exc:
+                    logger.debug(f"Restarting jarvis-spotify.service skipped: {exc}")
+
+            if norm in ("tv", "kiosk", "display", "hud", "hdmi"):
+                try:
+                    self.control_tv_power(on=True)
+                    repaired.append("TV & HUD Kiosk Display")
+                except Exception as exc:
+                    logger.debug(f"Repairing TV/kiosk skipped: {exc}")
+
+            if norm in ("audio", "sound", "speaker", "mixer", "auto", "all"):
+                try:
+                    subprocess.run(
+                        ["sudo", "-n", "systemctl", "restart", "jarvis-hdmi-mixer.service"],
+                        capture_output=True, text=True, timeout=5.0, check=False,
+                    )
+                    repaired.append("HDMI/I2S Audio Router")
+                except Exception as exc:
+                    logger.debug(f"Restarting jarvis-hdmi-mixer.service skipped: {exc}")
+
+        if not repaired:
+            repaired.append(norm)
+
+        return {
+            "success": True,
+            "repaired": repaired,
+            "message": f"Diagnosed and restarted: {', '.join(repaired)}.",
+        }

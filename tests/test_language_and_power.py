@@ -255,4 +255,41 @@ def test_sleep_mode_stops_all_services_and_hey_jarvis_wakes_everything(monkeypat
     assert ("tv", True) in events
 
 
+def test_self_healing_repair_service_and_wake_word_threshold(tmp_path, monkeypatch):
+    router = HybridRouter()
+    settings_p = tmp_path / "settings.yaml"
+    settings_p.write_text("wakeword:\n  threshold: 0.25\n", encoding="utf-8")
+
+    class DummyDetector:
+        threshold = 0.25
+
+    router.wake_detector = DummyDetector()
+    res_wt = router.set_wake_word_threshold(delta=0.10, settings_path=settings_p)
+    assert res_wt["success"] is True
+    assert res_wt["threshold"] == 0.35
+    assert router.wake_detector.threshold == 0.35
+    assert "0.35" in settings_p.read_text(encoding="utf-8")
+
+    # Verify Tier 1 classifier for wake-word threshold and service repair
+    clf = DeterministicClassifier()
+    m_wt = clf.classify("increase the wake word threshold")
+    assert m_wt is not None and m_wt.intent == "SET_WAKE_THRESHOLD"
+
+    m_rep = clf.classify("fix the kinect vision bridge")
+    assert m_rep is not None and m_rep.intent == "REPAIR_SERVICE" and m_rep.params["service"] == "kinect"
+
+    # Verify repair_system_service executes restart-kinect when vision is offline
+    executed_cmds = []
+    monkeypatch.setattr(
+        router.services.device,
+        "_execute_cmd",
+        lambda cmd, **kw: (executed_cmds.append(list(cmd)), MagicMock(returncode=0))[-1],
+    )
+    monkeypatch.setattr(router.services.device, "is_raspberry_pi", lambda: False)
+    ctx_fix = router.process_query("fix the kinect vision bridge")
+    assert ctx_fix.action_dispatched == "REPAIR_SERVICE"
+    assert ["/home/melgvor/.local/bin/jarvis-host", "restart-kinect"] in executed_cmds
+
+
+
 

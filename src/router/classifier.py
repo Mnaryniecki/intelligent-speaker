@@ -329,6 +329,17 @@ class DeterministicClassifier:
             r"^(?:please\s+)?(?:wake\s+up(?:\s+jarvis)?|jarvis\s+wake\s+up|exit\s+sleep(?:\s+mode)?|leave\s+sleep(?:\s+mode)?|disable\s+sleep(?:\s+mode)?|turn\s+off\s+sleep(?:\s+mode)?|spin\s+up\s+(?:all\s+)?services|start\s+all\s+services)$",
             re.IGNORECASE,
         )
+        self.wake_threshold_pattern = re.compile(
+            r"(?:set|change|adjust|update)\s+(?:the\s+|your\s+)?(?:wake[- ]?word|wake|trigger)\s+(?:threshold|sensitivity)\s+(?:to\s+)?(0?\.\d+|\d+\s*%?)|"
+            r"(increase|raise|lower|decrease)\s+(?:the\s+|your\s+)?(?:wake[- ]?word|wake|trigger)\s+(?:threshold|sensitivity)(?:\s+(?:to\s+)?(0?\.\d+))?|"
+            r"make\s+(?:the\s+|your\s+)?(?:wake[- ]?word|wake\s+trigger)\s+(more|less)\s+sensitive",
+            re.IGNORECASE,
+        )
+        self.repair_service_pattern = re.compile(
+            r"(?:fix|repair|restart|reset|recover|heal|troubleshoot)\s+(?:the\s+|your\s+|my\s+)?"
+            r"(kinect(?:\s+(?:3d\s+)?(?:vision\s+)?bridge|\s+camera)?|vision\s+bridge|3d\s+vision|camera|webcam|spotify|host\s+services?|all\s+services?|services?|broken\s+services?)\b",
+            re.IGNORECASE,
+        )
         self.audio_output_tv_pattern = re.compile(
             r"(?:switch|change|set|route|send|move|redirect|output|play|put)\s+"
             r"(?:(?:the|your|my)\s+)?(?:audio|sound|voice|output|speech|speaker)(?:\s+output)?\s+"
@@ -513,6 +524,47 @@ class DeterministicClassifier:
                     tier="EDGE",
                     confidence=1.0,
                     params={},
+                )
+            wt_m = self.wake_threshold_pattern.search(c)
+            if wt_m:
+                g1, g2, g3, g4 = wt_m.groups()
+                params_wt: Dict[str, Any] = {}
+                raw_val = g1 or g3
+                if raw_val:
+                    s_val = raw_val.replace("%", "").strip()
+                    val = float(s_val)
+                    if val > 1.0:
+                        val = val / 100.0
+                    params_wt["threshold"] = round(max(0.15, min(0.85, val)), 2)
+                elif g2:
+                    d_word = g2.lower()
+                    # "increase threshold" -> higher number (less sensitive); "increase sensitivity" -> depends on noun
+                    if "sensitivity" in c.lower():
+                        params_wt["delta"] = -0.08 if d_word in ("increase", "raise") else 0.08
+                    else:
+                        params_wt["delta"] = 0.08 if d_word in ("increase", "raise") else -0.08
+                elif g4:
+                    params_wt["delta"] = -0.08 if g4.lower() == "more" else 0.08
+                return IntentMatch(
+                    intent="SET_WAKE_THRESHOLD",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params=params_wt,
+                )
+            rep_m = self.repair_service_pattern.search(c)
+            if rep_m:
+                raw_srv = (rep_m.group(1) or "auto").strip().lower()
+                if any(k in raw_srv for k in ("kinect", "vision", "camera", "webcam", "3d")):
+                    srv = "kinect"
+                elif "spotify" in raw_srv:
+                    srv = "spotify"
+                else:
+                    srv = "auto"
+                return IntentMatch(
+                    intent="REPAIR_SERVICE",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"service": srv},
                 )
 
         # 0c. Hardware Audio Output Switching (Built-in I2S Speaker <-> HDMI TV)

@@ -1055,6 +1055,38 @@ class HybridRouter:
                         "required": ["content"]
                     }
                 }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "set_wake_word_threshold",
+                    "description": "Adjust and persist J.A.R.V.I.S.'s live openWakeWord acoustic trigger threshold (0.15 to 0.85; higher = less sensitive to prevent false wake-ups from ambient noise, lower = more sensitive)",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "threshold": {"type": "number", "description": "New wake-word threshold between 0.15 and 0.85 (e.g. 0.35)"},
+                            "delta": {"type": "number", "description": "Relative adjustment (e.g. +0.08 to increase threshold / reduce false wake-ups, -0.08 to decrease threshold)"}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "repair_system_service",
+                    "description": "Self-healing diagnostic and repair tool: restarts and recovers offline or stuck services such as the Kinect 3D Vision Bridge ('kinect'), Host PC Ollama/OmniRoute ('host'), Webots ('webots'), Spotify ('spotify'), TV/HUD Kiosk ('tv'), Audio Router ('audio'), or 'auto' to inspect and repair any unhealthy services",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "service": {
+                                "type": "string",
+                                "enum": ["auto", "kinect", "host", "ollama", "omniroute", "webots", "spotify", "tv", "audio"],
+                                "description": "Target service to repair or 'auto' to diagnose and fix all unhealthy services",
+                                "default": "auto"
+                            }
+                        }
+                    }
+                }
             }
         ]
 
@@ -1386,6 +1418,19 @@ class HybridRouter:
                 section = _clean_str_arg(args.get("section", "Evolved Traits & Notes"), "Evolved Traits & Notes")
                 res = get_persona_manager().update_file("soul", content=content, mode=mode, section=section)
                 return res.get("message", "Updated SOUL.md.")
+            elif name == "set_wake_word_threshold":
+                thr = args.get("threshold")
+                dlt = args.get("delta")
+                res = self.set_wake_word_threshold(
+                    threshold=_clean_float_arg(thr, 0.35) if thr is not None else None,
+                    delta=_clean_float_arg(dlt, 0.08) if dlt is not None else None,
+                )
+                return res.get("message", "Updated wake-word threshold.")
+            elif name == "repair_system_service":
+                srv = _clean_str_arg(args.get("service", "auto"), "auto")
+                vis = getattr(self.services, "vision", None) if self.services else None
+                res = self.services.device.repair_system_service(service=srv, vision_service=vis)
+                return res.get("message", "Diagnosed and repaired system services.")
             return f"Executed action: {name}"
         except Exception as e:
             return f"Action {name} executed with notice: {e}"
@@ -1459,6 +1504,52 @@ class HybridRouter:
             "success": True,
             "sleeping": False,
             "message": "Waking up and spinning up all Raspberry Pi and workstation host services.",
+        }
+
+    def set_wake_word_threshold(
+        self,
+        threshold: Optional[float] = None,
+        delta: Optional[float] = None,
+        settings_path: Optional[Path] = None,
+    ) -> Dict[str, Any]:
+        """
+        Updates J.A.R.V.I.S.'s live openWakeWord threshold in memory and persists it to `config/settings.yaml`.
+        """
+        import yaml
+
+        cfg_path = Path(settings_path) if settings_path else (Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml")
+        cfg: Dict[str, Any] = {}
+        if cfg_path.is_file():
+            try:
+                cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+            except Exception:
+                cfg = {}
+
+        det = getattr(self, "wake_detector", None)
+        cur_thr = float(getattr(det, "threshold", cfg.get("wakeword", {}).get("threshold", 0.25)))
+        if threshold is not None:
+            new_thr = float(threshold)
+        elif delta is not None:
+            new_thr = cur_thr + float(delta)
+        else:
+            new_thr = cur_thr + 0.08
+        new_thr = round(max(0.15, min(0.85, new_thr)), 2)
+
+        if det is not None:
+            det.threshold = new_thr
+
+        try:
+            cfg.setdefault("wakeword", {})["threshold"] = new_thr
+            cfg_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+        except Exception as exc:
+            logger.warning(f"Could not persist wake-word threshold to {cfg_path}: {exc}")
+
+        return {
+            "success": True,
+            "previous_threshold": round(cur_thr, 2),
+            "threshold": new_thr,
+            "message": f"Updated wake-word threshold from {cur_thr:.2f} to {new_thr:.2f} and saved it to settings.",
         }
 
     def set_lan_reasoning(self, enabled: bool, stop_all: bool = False) -> Dict[str, Any]:
@@ -1746,6 +1837,21 @@ class HybridRouter:
         elif match.intent == "WAKE_UP":
             res = self.wake_from_sleep_mode()
             ctx.response_text = "I'm awake. Spinning up all Raspberry Pi and workstation services now."
+            ctx.execution_success = bool(res.get("success", True))
+
+        elif match.intent == "SET_WAKE_THRESHOLD":
+            res = self.set_wake_word_threshold(
+                threshold=match.params.get("threshold"),
+                delta=match.params.get("delta"),
+            )
+            ctx.response_text = res.get("message", "Updated wake-word threshold.")
+            ctx.execution_success = bool(res.get("success", True))
+
+        elif match.intent == "REPAIR_SERVICE":
+            srv = match.params.get("service", "auto")
+            vis = getattr(self.services, "vision", None) if self.services else None
+            res = self.services.device.repair_system_service(service=srv, vision_service=vis)
+            ctx.response_text = res.get("message", "Diagnosed and restarted services.")
             ctx.execution_success = bool(res.get("success", True))
 
         elif match.intent == "SET_AUDIO_OUTPUT":

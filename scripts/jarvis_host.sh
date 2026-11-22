@@ -161,7 +161,7 @@ start_kinect() {
     [[ -e /dev/video0 ]] && v4l2_dev="/dev/video0"
 
     echo -ne "  ${CYAN}[....]${NC} Starting Kinect 3D Vision Bridge (0.0.0.0:9091)..."
-    setsid "$py_bin" "$KINECT_BRIDGE" --port 9091 --model "${PROJECT_DIR}/yolo11s.pt" --fps 15 --v4l2-device "$v4l2_dev" </dev/null >"${STATE_DIR}/kinect_vision_bridge.log" 2>&1 &
+    setsid "$py_bin" "$KINECT_BRIDGE" --port 9091 --model yolo11s.pt --fps 15 --v4l2-device "$v4l2_dev" </dev/null >"${STATE_DIR}/kinect_vision_bridge.log" 2>&1 &
     echo $! >"${STATE_DIR}/kinect.pid"
     if wait_for_port 9091 12; then
         echo -e "\r  ${GREEN}[ OK ]${NC} Kinect 3D Vision Bridge listening on 0.0.0.0:9091 (PID $(cat "${STATE_DIR}/kinect.pid"))   "
@@ -279,7 +279,7 @@ stop_service() {
         rm -f "$pid_file"
     fi
 
-    if [[ -n "$pattern" ]] && pkill -u "$USER" -f "$pattern" 2>/dev/null; then
+    if [[ -n "$pattern" ]] && pkill -u "$(id -un)" -f "$pattern" 2>/dev/null; then
         stopped=1
     fi
 
@@ -432,11 +432,12 @@ ACTION="${1:-start}"
 shift || true
 
 case "$ACTION" in
-    start)     cmd_start "$@" ;;
-    stop)      cmd_stop ;;
-    stop-lan)  cmd_stop_lan ;;
-    restart)   cmd_stop; sleep 1; cmd_start "$@" ;;
-    status)    cmd_status ;;
+    start)          cmd_start "$@" ;;
+    stop)           cmd_stop ;;
+    stop-lan)       cmd_stop_lan ;;
+    restart)        cmd_stop; sleep 1; cmd_start "$@" ;;
+    restart-kinect) stop_service "kinect" "scripts/kinect_vision_bridge\.py"; sleep 1; start_kinect ;;
+    status)         cmd_status ;;
     logs)      cmd_logs "$@" ;;
     _watchdog) cmd_watchdog ;;
     -h|--help|help) usage ;;

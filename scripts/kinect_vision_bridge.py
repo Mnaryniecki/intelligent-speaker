@@ -190,8 +190,34 @@ class _FreenectRawTiltState(ctypes.Structure):
     ]
 
 
+class _FreenectFrameMode(ctypes.Structure):
+    _fields_ = [
+        ("reserved", ctypes.c_uint32),
+        ("resolution", ctypes.c_int32),
+        ("format", ctypes.c_int32),
+        ("bytes", ctypes.c_int32),
+        ("width", ctypes.c_int16),
+        ("height", ctypes.c_int16),
+        ("data_bits_per_pixel", ctypes.c_int8),
+        ("padding_bits_per_pixel", ctypes.c_int8),
+        ("framerate", ctypes.c_int8),
+        ("is_valid", ctypes.c_int8),
+    ]
+
+
+class _Timeval(ctypes.Structure):
+    _fields_ = [("tv_sec", ctypes.c_long), ("tv_usec", ctypes.c_long)]
+
+
+_FN_CALLBACK = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32)
+
+
 class KinectSyncDriver:
-    """Zero-compile ctypes wrapper around /usr/lib/libfreenect_sync.so."""
+    """
+    Zero-compile ctypes wrapper around /usr/lib/libfreenect_sync.so with automatic
+    camera-only fallback (/usr/lib/libfreenect.so FREENECT_DEVICE_CAMERA=2) if the K4W
+    Audio/Motor USB sibling (045e:02ad/02c2) wedges after host PC S3 suspend/resume.
+    """
 
     def __init__(self, device_index: int = 0):
         self.device_index = int(device_index)
@@ -199,6 +225,16 @@ class KinectSyncDriver:
         self._lock = threading.Lock()
         self.tilt_deg: int = 0
         self.zero_offset_deg: int = 0
+        self._cam_only_active: bool = False
+        self._fn_lib: Optional[ctypes.CDLL] = None
+        self._fn_ctx = ctypes.c_void_p()
+        self._fn_dev = ctypes.c_void_p()
+        self._fn_thread: Optional[threading.Thread] = None
+        self._fn_stop = threading.Event()
+        self._fn_rgb: Optional[np.ndarray] = None
+        self._fn_depth: Optional[np.ndarray] = None
+        self._fn_vid_cb = None
+        self._fn_dep_cb = None
 
     @staticmethod
     def _load_lib() -> ctypes.CDLL:
@@ -247,6 +283,8 @@ class KinectSyncDriver:
 
     def get_tilt_telemetry(self) -> Dict[str, Any]:
         """Reads Kinect's built-in 3-axis accelerometer and motor encoder state."""
+        if self._cam_only_active:
+            return {"ok": True, "tilt_deg": self.tilt_deg, "encoder_deg": float(self.tilt_deg), "accel_pitch_deg": 0.0, "status": 0}
         with self._lock:
             state_ptr = ctypes.POINTER(_FreenectRawTiltState)()
             rc = self._lib.freenect_sync_get_tilt_state(ctypes.byref(state_ptr), self.device_index)
@@ -295,6 +333,8 @@ class KinectSyncDriver:
         Kinect for Windows (045e:02c2) disables its IR depth laser while tilting for eye safety;
         stopping libfreenect_sync lets the next grab_rgbd() cleanly re-open & re-enable the IR stream.
         """
+        if self._cam_only_active:
+            return
         with self._lock:
             try:
                 self._lib.freenect_sync_stop()
@@ -328,14 +368,119 @@ class KinectSyncDriver:
             "encoder_deg": tel.get("encoder_deg", 0.0),
         }
 
+    def _start_camera_only_fallback(self) -> bool:
+        """
+        Opens libfreenect.so with FREENECT_DEVICE_CAMERA=2 only, bypassing the K4W Audio/Motor
+        sibling devices when they wedge after Host PC S3 suspend/resume.
+        """
+        if self._cam_only_active:
+            return True
+        try:
+            try:
+                self._lib.freenect_sync_stop()
+            except Exception:
+                pass
+            fn = ctypes.CDLL("/usr/lib/libfreenect.so")
+            fn.freenect_init.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+            fn.freenect_init.restype = ctypes.c_int
+            fn.freenect_select_subdevices.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            fn.freenect_open_device.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_int]
+            fn.freenect_open_device.restype = ctypes.c_int
+            fn.freenect_find_video_mode.argtypes = [ctypes.c_int, ctypes.c_int]
+            fn.freenect_find_video_mode.restype = _FreenectFrameMode
+            fn.freenect_set_video_mode.argtypes = [ctypes.c_void_p, _FreenectFrameMode]
+            fn.freenect_set_video_mode.restype = ctypes.c_int
+            fn.freenect_find_depth_mode.argtypes = [ctypes.c_int, ctypes.c_int]
+            fn.freenect_find_depth_mode.restype = _FreenectFrameMode
+            fn.freenect_set_depth_mode.argtypes = [ctypes.c_void_p, _FreenectFrameMode]
+            fn.freenect_set_depth_mode.restype = ctypes.c_int
+            fn.freenect_set_video_callback.argtypes = [ctypes.c_void_p, _FN_CALLBACK]
+            fn.freenect_set_depth_callback.argtypes = [ctypes.c_void_p, _FN_CALLBACK]
+            fn.freenect_start_video.argtypes = [ctypes.c_void_p]
+            fn.freenect_start_video.restype = ctypes.c_int
+            fn.freenect_start_depth.argtypes = [ctypes.c_void_p]
+            fn.freenect_start_depth.restype = ctypes.c_int
+            fn.freenect_process_events_timeout.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Timeval)]
+            fn.freenect_process_events_timeout.restype = ctypes.c_int
+
+            ctx = ctypes.c_void_p()
+            if fn.freenect_init(ctypes.byref(ctx), None) != 0:
+                return False
+            fn.freenect_select_subdevices(ctx, 2)  # FREENECT_DEVICE_CAMERA only
+            dev = ctypes.c_void_p()
+            if fn.freenect_open_device(ctx, ctypes.byref(dev), self.device_index) != 0 or not dev.value:
+                fn.freenect_shutdown(ctx)
+                return False
+
+            vmode = fn.freenect_find_video_mode(1, FREENECT_VIDEO_RGB)
+            dmode = fn.freenect_find_depth_mode(1, FREENECT_DEPTH_REGISTERED)
+            rc_sv = fn.freenect_set_video_mode(dev, vmode)
+            rc_sd = fn.freenect_set_depth_mode(dev, dmode)
+
+            def _on_video(_dev, data_ptr, _ts):
+                try:
+                    if data_ptr:
+                        raw = ctypes.string_at(data_ptr, KINECT_H * KINECT_W * 3)
+                        self._fn_rgb = np.frombuffer(raw, dtype=np.uint8).reshape((KINECT_H, KINECT_W, 3)).copy()
+                except Exception as cb_err:
+                    logger.error(f"_on_video error: {cb_err}")
+
+            def _on_depth(_dev, data_ptr, _ts):
+                try:
+                    if data_ptr:
+                        raw = ctypes.string_at(data_ptr, KINECT_H * KINECT_W * 2)
+                        self._fn_depth = np.frombuffer(raw, dtype=np.uint16).reshape((KINECT_H, KINECT_W)).copy()
+                except Exception as cb_err:
+                    logger.error(f"_on_depth error: {cb_err}")
+
+            self._fn_vid_cb = _FN_CALLBACK(_on_video)
+            self._fn_dep_cb = _FN_CALLBACK(_on_depth)
+            fn.freenect_set_video_callback(dev, self._fn_vid_cb)
+            fn.freenect_set_depth_callback(dev, self._fn_dep_cb)
+            rc_stv = fn.freenect_start_video(dev)
+            rc_std = fn.freenect_start_depth(dev)
+            logger.info(
+                f"freenect cam-only modes: vmode.valid={vmode.is_valid} ({vmode.width}x{vmode.height}, {vmode.bytes}B) "
+                f"dmode.valid={dmode.is_valid} ({dmode.width}x{dmode.height}, {dmode.bytes}B) "
+                f"set_v={rc_sv} set_d={rc_sd} start_v={rc_stv} start_d={rc_std}"
+            )
+
+            self._fn_lib = fn
+            self._fn_ctx = ctx
+            self._fn_dev = dev
+            self._fn_stop.clear()
+            self._cam_only_active = True
+
+            def _ev_loop():
+                tv = _Timeval(0, 20000)
+                while not self._fn_stop.is_set():
+                    rc = fn.freenect_process_events_timeout(ctx, ctypes.byref(tv))
+                    if rc < 0:
+                        time.sleep(0.05)
+
+            self._fn_thread = threading.Thread(target=_ev_loop, daemon=True, name="freenect-cam-only")
+            self._fn_thread.start()
+            logger.info("Activated libfreenect FREENECT_DEVICE_CAMERA fallback stream (bypassing wedged K4W audio/motor sibling)")
+            time.sleep(0.35)
+            return True
+        except Exception as exc:
+            logger.warning(f"Camera-only libfreenect fallback failed: {exc}")
+            return False
+
     def grab_rgbd(self) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
         """Returns (rgb_640x480_uint8, depth_mm_640x480_uint16) copies."""
+        if self._cam_only_active:
+            return self._fn_rgb, self._fn_depth
         with self._lock:
             vid_ptr = ctypes.c_void_p()
             vid_ts = ctypes.c_uint32()
             rc_v = self._lib.freenect_sync_get_video(
                 ctypes.byref(vid_ptr), ctypes.byref(vid_ts), self.device_index, FREENECT_VIDEO_RGB
             )
+            if rc_v != 0:
+                if self._start_camera_only_fallback():
+                    return self._fn_rgb, self._fn_depth
+                return None, None
             rgb = None
             if rc_v == 0 and vid_ptr.value:
                 arr_v = np.ctypeslib.as_array(
@@ -359,9 +504,11 @@ class KinectSyncDriver:
 
     def set_tilt(self, degrees: int, recover_depth: bool = True) -> int:
         clamped = max(-30, min(30, int(degrees)))
+        self.tilt_deg = clamped
+        if self._cam_only_active:
+            return clamped
         with self._lock:
             self._lib.freenect_sync_set_tilt_degs(clamped, self.device_index)
-            self.tilt_deg = clamped
         if recover_depth:
             self.wait_tilt_settled(2.2)
             self.recover_depth_stream()
@@ -369,12 +516,28 @@ class KinectSyncDriver:
 
     def set_led(self, mode: str) -> str:
         norm = str(mode or "green").strip().lower()
+        if self._cam_only_active:
+            return norm
         code = LED_MODES.get(norm, 1)
         with self._lock:
             self._lib.freenect_sync_set_led(code, self.device_index)
         return norm
 
     def stop(self) -> None:
+        if self._cam_only_active:
+            self._fn_stop.set()
+            if self._fn_thread is not None:
+                self._fn_thread.join(timeout=1.0)
+            try:
+                if self._fn_lib and self._fn_dev.value:
+                    self._fn_lib.freenect_stop_video(self._fn_dev)
+                    self._fn_lib.freenect_stop_depth(self._fn_dev)
+                    self._fn_lib.freenect_close_device(self._fn_dev)
+                if self._fn_lib and self._fn_ctx.value:
+                    self._fn_lib.freenect_shutdown(self._fn_ctx)
+            except Exception:
+                pass
+            self._cam_only_active = False
         with self._lock:
             try:
                 self._lib.freenect_sync_stop()
@@ -906,7 +1069,9 @@ class KinectVisionEngine:
 
         models_dir = Path(__file__).resolve().parent.parent / "models" / "yolo"
         models_dir.mkdir(parents=True, exist_ok=True)
-        model_path = models_dir / self.model_name
+        model_path = models_dir / Path(self.model_name).name
+        if not model_path.is_file() and Path(self.model_name).is_file():
+            model_path = Path(self.model_name)
         self._device_str = "cuda:0" if torch.cuda.is_available() else "cpu"
         logger.info(f"Loading YOLO model '{model_path}' on {self._device_str}...")
         self._model = YOLO(str(model_path))
@@ -933,10 +1098,6 @@ class KinectVisionEngine:
     def start(self) -> None:
         self._load_yolo()
         self.webcam.open()
-        try:
-            self.driver.set_led("green")
-        except Exception:
-            pass
         self._stop_evt.clear()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="kinect-yolo-loop")
         self._thread.start()
@@ -956,14 +1117,21 @@ class KinectVisionEngine:
         min_dt = 1.0 / self.target_fps
         ema_fps = 0.0
         zero_depth_streak = 0
+        fail_streak = 0
         while not self._stop_evt.is_set():
             t0 = time.perf_counter()
             try:
                 rgb, depth_mm = self.driver.grab_rgbd()
                 if rgb is None:
                     self._online = False
-                    time.sleep(0.25)
+                    fail_streak += 1
+                    # On Kinect for Windows (045e:02c2/02ad), firmware upload re-enumerates 045e:02ad on USB (~2s).
+                    # Polling faster than 2.5s interrupts enumeration with 'Could not find device sibling'.
+                    if fail_streak >= 2:
+                        self.driver.recover_depth_stream()
+                    time.sleep(2.5)
                     continue
+                fail_streak = 0
 
                 if depth_mm is not None:
                     valid_px = int(((depth_mm >= 350) & (depth_mm <= 6000)).sum())
