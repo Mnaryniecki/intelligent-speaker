@@ -47,7 +47,7 @@ wakeword:
   debounce_seconds: 1.5
   inference_framework: "onnx"
   vad_threshold: 0.0
-  silence_timeout_s: 0.85
-  max_speech_s: 10.0
+  silence_timeout_s: 1.10
+  max_speech_s: 25.0
 
 

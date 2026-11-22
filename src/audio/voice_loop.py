@@ -182,7 +182,8 @@ def run_voice_loop(
     from src.audio.stt import get_whisper_transcriber
     from src.audio.tts import get_tts_engine
 
-    silence_timeout_s = 0.85
+    silence_timeout_s = 1.10
+    max_speech_s = 25.0
     try:
         import yaml
         cfg_p = Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
@@ -191,7 +192,8 @@ def run_voice_loop(
                 c = yaml.safe_load(f) or {}
                 if threshold is None:
                     threshold = float(c.get("wakeword", {}).get("threshold", 0.35))
-                silence_timeout_s = float(c.get("wakeword", {}).get("silence_timeout_s", 0.85))
+                silence_timeout_s = float(c.get("wakeword", {}).get("silence_timeout_s", 1.10))
+                max_speech_s = float(c.get("wakeword", {}).get("max_speech_s", 25.0))
     except Exception:
         if threshold is None:
             threshold = 0.35
@@ -201,13 +203,13 @@ def run_voice_loop(
     print("=" * 68)
     print("⚡ Initializing on-device audio stack...")
     print(f"  • Wake-Word Engine : openWakeWord ('Hey Jarvis', ONNX, threshold={threshold:.2f})")
-    print(f"  • VAD Engine       : Silero VAD (ONNX, {silence_timeout_s:.2f}s silence timeout, threshold=0.30)")
+    print(f"  • VAD Engine       : Silero VAD (ONNX, {silence_timeout_s:.2f}s silence timeout, max {max_speech_s:.0f}s speech, threshold=0.30)")
     print(f"  • Speech-To-Text   : faster-whisper (local int8/float16)")
     if speak:
         print(f"  • Text-To-Speech   : Piper Neural Voice (en_US-ryan-medium)")
 
     detector = WakeWordDetector(threshold=threshold, debounce_seconds=1.5)
-    recorder = SpeechRecorder(silence_timeout_s=silence_timeout_s, max_duration_s=8.0, vad_speech_threshold=0.30)
+    recorder = SpeechRecorder(silence_timeout_s=silence_timeout_s, max_duration_s=max_speech_s, vad_speech_threshold=0.30)
     stt = get_whisper_transcriber()
     tts = get_tts_engine() if speak else None
 

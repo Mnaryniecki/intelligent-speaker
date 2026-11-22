@@ -267,6 +267,7 @@ class SpeechRecorder:
 
         start_time = time.time()
         speech_started = bool(speech_already_started)
+        speech_start_time = start_time if speech_started else None
         last_speech_time = time.time()
 
         for chunk in audio_stream_generator:
@@ -293,7 +294,9 @@ class SpeechRecorder:
                 on_chunk_recorded(elapsed)
 
             if vad_max >= self.vad_threshold:
-                speech_started = True
+                if not speech_started:
+                    speech_started = True
+                    speech_start_time = now
                 last_speech_time = now
 
             # Check termination conditions
@@ -304,15 +307,14 @@ class SpeechRecorder:
                         f"Speech completed: {silence_duration:.2f}s trailing silence detected."
                     )
                     break
+                if speech_start_time is not None and (now - speech_start_time) >= self.max_duration_s:
+                    logger.info(f"Max speech duration ({self.max_duration_s}s) reached.")
+                    break
             else:
                 # If no speech started within initial timeout, abort
                 if elapsed >= initial_speech_timeout_s:
                     logger.info(f"No speech detected within initial timeout ({initial_speech_timeout_s:.1f}s).")
                     return None
-
-            if elapsed >= self.max_duration_s:
-                logger.info(f"Max speech duration ({self.max_duration_s}s) reached.")
-                break
 
         total_audio_i16 = np.concatenate(recorded_chunks)
         duration_s = len(total_audio_i16) / self.sample_rate
