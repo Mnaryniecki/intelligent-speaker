@@ -11,7 +11,7 @@ import json
 import math
 import logging
 from threading import Thread, Lock
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from typing import Dict, Any, Optional
 
 # Ensure Webots Python controller is discoverable
@@ -173,51 +173,84 @@ def clamp_panda_joints(joints: list, limits: Optional[list] = None) -> list:
     return clamped
 
 
-def solve_panda_ik(
-    x_cm: float,
-    y_cm: float,
-    z_cm: float,
-    pitch_deg: float = -90.0,
-    seed_q: Optional[list] = None,
-    pos_weight: float = 2.0,
-    orient_weight: float = 0.65,
-) -> list:
+def clamp_workspace_target(x_cm: float, y_cm: float, z_cm: float) -> tuple:
     """
-    Real Damped Least-Squares (Levenberg-Marquardt) Inverse Kinematics solver for 7-DOF Franka Panda.
-    Solves simultaneously for Cartesian TCP position (x, y, z in cm) and gripper elevation pitch_deg
-    (-90 = straight down, 0 = horizontal forward, +90 = straight up) while respecting all joint limits.
+    Clamps Cartesian targets into the Franka Panda's safe reachable workspace envelope
+    so out-of-range LLM coordinates (e.g. 100, 200, 300) never lock the arm in a singularity.
     """
-    target_p = np.array([x_cm / 100.0, y_cm / 100.0, z_cm / 100.0], dtype=np.float64)
-    az = math.atan2(y_cm, x_cm) if (abs(x_cm) + abs(y_cm) > 1e-3) else 0.0
-    elev = math.radians(max(-90.0, min(90.0, float(pitch_deg))))
-    target_z = np.array(
-        [math.cos(elev) * math.cos(az), math.cos(elev) * math.sin(az), math.sin(elev)],
-        dtype=np.float64,
-    )
+    x = float(x_cm)
+    y = float(y_cm)
+    z = max(2.0, min(85.0, float(z_cm)))
 
-    if seed_q is not None and len(seed_q) == 7:
-        q = np.array(clamp_panda_joints(seed_q), dtype=np.float64)
-    else:
-        q = np.array(PANDA_HOME_JOINTS, dtype=np.float64)
+    # Clamp 3D distance from shoulder (0, 0, 33.3 cm) to safe reach <= 72 cm
+    dz_s = z - 33.3
+    d3 = math.sqrt(x * x + y * y + dz_s * dz_s)
+    if d3 > 72.0:
+        scale = 72.0 / d3
+        x *= scale
+        y *= scale
+        z = max(2.0, min(85.0, 33.3 + dz_s * scale))
 
+    # Keep horizontal radius inside [12, 66] cm to avoid base-column singularity
+    r_xy = math.sqrt(x * x + y * y)
+    if r_xy > 66.0:
+        s = 66.0 / r_xy
+        x *= s
+        y *= s
+    elif r_xy < 12.0:
+        if r_xy < 1e-4:
+            x, y = 12.0, 0.0
+        else:
+            s = 12.0 / r_xy
+            x *= s
+            y *= s
+    return x, y, z
+
+
+def _solve_ik_from_seed(
+    target_p: np.ndarray,
+    target_z: np.ndarray,
+    az: float,
+    pitch_deg: float,
+    seed: list,
+    pos_weight: float,
+    orient_weight: float,
+    max_iters: int,
+) -> tuple:
+    """Runs Damped Least-Squares IK from a single joint seed and returns (q_clamped, total_cost, pos_err_m, orient_err)."""
+    q = np.array(clamp_panda_joints(seed), dtype=np.float64)
     q[0] = max(PANDA_JOINT_LIMITS[0][0] + 1e-3, min(PANDA_JOINT_LIMITS[0][1] - 1e-3, az))
     q[2] = 0.0
     q[4] = PANDA_Q5_NEUTRAL
-    # Exact analytical Webots Panda.proto wrist pitch seed:
-    # q6 = q2 - q4 - 0.1708 gives straight down (-90 deg); subtract/add delta based on sign of joint6 axis
-    q6_seed = q[1] - q[3] - PANDA_Q6_DOWN_OFFSET - math.radians(float(pitch_deg) + 90.0)
-    q[5] = max(PANDA_JOINT_LIMITS[5][0] + 1e-3, min(PANDA_JOINT_LIMITS[5][1] - 1e-3, q6_seed))
     q[6] = 0.79
+
+    # Pick the better of +/- delta wrist pitch seed using exact FK
+    delta = math.radians(float(pitch_deg) + 90.0)
+    lo6, hi6 = PANDA_JOINT_LIMITS[5]
+    best_q6 = q[5]
+    best_tz_err = 999.0
+    for cand_q6 in (
+        q[1] - q[3] - PANDA_Q6_DOWN_OFFSET + delta,
+        q[1] - q[3] - PANDA_Q6_DOWN_OFFSET - delta,
+    ):
+        q_chk = q.copy()
+        q_chk[5] = max(lo6 + 1e-3, min(hi6 - 1e-3, cand_q6))
+        _, tz_chk = panda_fk(q_chk)
+        e_chk = float(np.linalg.norm(target_z - tz_chk))
+        if e_chk < best_tz_err:
+            best_tz_err = e_chk
+            best_q6 = q_chk[5]
+    q[5] = best_q6
 
     active = [0, 1, 3, 5]
     eps = 1e-4
-    for _ in range(55):
+    for _ in range(max_iters):
         p, tz = panda_fk(q)
         ep = target_p - p
         ez = target_z - tz
-        err = np.concatenate([ep * pos_weight, ez * orient_weight])
         if np.linalg.norm(ep) < 0.002 and np.linalg.norm(ez) < 0.015:
             break
+        err = np.concatenate([ep * pos_weight, ez * orient_weight])
         J = np.zeros((6, len(active)), dtype=np.float64)
         for ci, ji in enumerate(active):
             q_pert = q.copy()
@@ -231,7 +264,60 @@ def solve_panda_ik(
             lo, hi = PANDA_JOINT_LIMITS[ji]
             q[ji] = max(lo + 1e-3, min(hi - 1e-3, q[ji] + float(np.clip(dq[ci], -0.35, 0.35))))
 
-    return clamp_panda_joints(q.tolist())
+    q_out = clamp_panda_joints(q.tolist())
+    p_fin, tz_fin = panda_fk(q_out)
+    pos_err = float(np.linalg.norm(target_p - p_fin))
+    ori_err = float(np.linalg.norm(target_z - tz_fin))
+    cost = pos_err * pos_weight + ori_err * orient_weight
+    return q_out, cost, pos_err, ori_err
+
+
+def solve_panda_ik(
+    x_cm: float,
+    y_cm: float,
+    z_cm: float,
+    pitch_deg: float = -90.0,
+    seed_q: Optional[list] = None,
+    pos_weight: float = 2.0,
+    orient_weight: float = 0.75,
+    max_iters: int = 45,
+) -> list:
+    """
+    Multi-Start Damped Least-Squares (Levenberg-Marquardt) Inverse Kinematics solver for 7-DOF Franka Panda.
+    Clamps out-of-workspace targets, solves from seed_q first, and automatically retries from clean
+    elbow-up seeds if trapped in a singular/inverted local minimum.
+    """
+    cx, cy, cz = clamp_workspace_target(x_cm, y_cm, z_cm)
+    target_p = np.array([cx / 100.0, cy / 100.0, cz / 100.0], dtype=np.float64)
+    az = math.atan2(cy, cx) if (abs(cx) + abs(cy) > 1e-3) else 0.0
+    elev = math.radians(max(-90.0, min(90.0, float(pitch_deg))))
+    target_z = np.array(
+        [math.cos(elev) * math.cos(az), math.cos(elev) * math.sin(az), math.sin(elev)],
+        dtype=np.float64,
+    )
+
+    primary_seed = seed_q if (seed_q is not None and len(seed_q) == 7) else PANDA_HOME_JOINTS
+    best_q, best_cost, pos_err, ori_err = _solve_ik_from_seed(
+        target_p, target_z, az, pitch_deg, primary_seed, pos_weight, orient_weight, max_iters
+    )
+
+    # Escape any elbow-locked/singular local minimum via canonical elbow-up seeds
+    if pos_err > 0.015 or ori_err > 0.12:
+        fallback_seeds = [
+            PANDA_HOME_JOINTS,
+            [az, 0.45, 0.0, -2.40, PANDA_Q5_NEUTRAL, 2.68, 0.79],
+            [az, -0.15, 0.0, -1.75, PANDA_Q5_NEUTRAL, 1.43, 0.79],
+        ]
+        for fb in fallback_seeds:
+            cand_q, cand_cost, c_pos, c_ori = _solve_ik_from_seed(
+                target_p, target_z, az, pitch_deg, fb, pos_weight, orient_weight, max_iters
+            )
+            if cand_cost < best_cost:
+                best_q, best_cost, pos_err, ori_err = cand_q, cand_cost, c_pos, c_ori
+            if pos_err < 0.008 and ori_err < 0.06:
+                break
+
+    return best_q
 
 
 def solve_gripper_orientation(
@@ -328,19 +414,20 @@ def plan_cartesian_linear_trajectory(
     x0, y0, z0 = float(p0_m[0]) * 100.0, float(p0_m[1]) * 100.0, float(p0_m[2]) * 100.0
     pitch0 = describe_gripper_orientation(tz0)["elevation_deg"]
 
-    dist_cm = math.sqrt((x_end - x0) ** 2 + (y_end - y0) ** 2 + (z_end - z0) ** 2)
+    cx, cy, cz = clamp_workspace_target(x_end, y_end, z_end)
+    dist_cm = math.sqrt((cx - x0) ** 2 + (cy - y0) ** 2 + (cz - z0) ** 2)
     dpitch = abs(float(pitch_end) - pitch0)
-    n_steps = max(1, min(25, int(math.ceil(max(dist_cm / max(0.5, step_cm), dpitch / 8.0)))))
+    n_steps = max(1, min(18, int(math.ceil(max(dist_cm / max(1.0, step_cm), dpitch / 10.0)))))
 
     waypoints = []
     prev_q = list(q_start)
     for k in range(1, n_steps + 1):
         t = float(k) / float(n_steps)
-        xk = x0 + t * (x_end - x0)
-        yk = y0 + t * (y_end - y0)
-        zk = z0 + t * (z_end - z0)
+        xk = x0 + t * (cx - x0)
+        yk = y0 + t * (cy - y0)
+        zk = z0 + t * (cz - z0)
         pk = pitch0 + t * (float(pitch_end) - pitch0)
-        qk = solve_panda_ik(xk, yk, zk, pitch_deg=pk, seed_q=prev_q)
+        qk = solve_panda_ik(xk, yk, zk, pitch_deg=pk, seed_q=prev_q, max_iters=22)
         prev_q = qk
         hold_steps = steps_per_waypoint if k < n_steps else max(steps_per_waypoint, 4)
         waypoints.append(({"joints": qk, "gripper": None, "desc": f"LIN {k}/{n_steps}"}, hold_steps))
@@ -407,8 +494,9 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
         except Exception:
             req = {}
 
-        if self.path in ("/move_cartesian", "/api/move_cartesian"):
+        if self.path in ("/move_cartesian", "/api/move_cartesian", "/move_linear", "/api/move_linear"):
             relative = bool(req.get("relative", False))
+            linear = bool(req.get("linear", False)) or self.path in ("/move_linear", "/api/move_linear")
             with state.lock:
                 q_seed = list(state.actual_joints) if any(abs(v) > 1e-6 for v in state.actual_joints) else list(state.target_joints)
                 cur_pos_m, cur_tz = panda_fk(q_seed)
@@ -431,8 +519,13 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
             else:
                 pitch_deg = float(pitch_req)
 
-            lin_waypoints = plan_cartesian_linear_trajectory(q_seed, x, y, z, pitch_deg)
-            new_joints = lin_waypoints[-1][0]["joints"]
+            if linear:
+                lin_waypoints = plan_cartesian_linear_trajectory(q_seed, x, y, z, pitch_deg)
+                new_joints = lin_waypoints[-1][0]["joints"]
+            else:
+                lin_waypoints = []
+                new_joints = solve_panda_ik(x, y, z, pitch_deg=pitch_deg, seed_q=q_seed)
+
             ach_p, ach_tz = panda_fk(new_joints)
             ach_orient = describe_gripper_orientation(ach_tz)
             ach_pose = {
@@ -446,14 +539,15 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
                 state.target_joints = new_joints
                 state.emergency_stop = False
                 state.status = "MOVING"
+            mode_tag = f"LIN ({len(lin_waypoints)} pts)" if linear else "PTP"
             logger.info(
-                f"Target Cartesian LIN Goal (rel={relative}, {len(lin_waypoints)} pts): ({x:.1f}, {y:.1f}, {z:.1f})cm pitch={pitch_deg:.1f}° "
+                f"Target Cartesian {mode_tag} Goal (rel={relative}): ({x:.1f}, {y:.1f}, {z:.1f})cm pitch={pitch_deg:.1f}° "
                 f"-> Achieved: ({ach_pose['x']}, {ach_pose['y']}, {ach_pose['z']})cm, gripper={ach_orient['direction']} ({ach_orient['elevation_deg']}°)"
             )
             self._send_json({
                 "success": True,
-                "motion": "LIN",
-                "waypoints": len(lin_waypoints),
+                "motion": "LIN" if linear else "PTP",
+                "waypoints": len(lin_waypoints) if linear else 1,
                 "target_pose": ach_pose,
                 "target_joints": new_joints,
                 "gripper_direction": ach_orient["direction"],
@@ -572,7 +666,7 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
 
 
 def run_http_server(port: int = 9090):
-    server = HTTPServer(("0.0.0.0", port), BridgeHTTPHandler)
+    server = ThreadingHTTPServer(("0.0.0.0", port), BridgeHTTPHandler)
     logger.info(f"Panda Bridge HTTP Server listening on http://0.0.0.0:{port}")
     server.serve_forever()
 

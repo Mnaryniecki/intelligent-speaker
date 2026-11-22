@@ -147,6 +147,8 @@ def _format_jarvis_action_speech(prompt: str, valid_actions: list, model_content
     if first_fn in ("orient_gripper", "point_gripper", "tilt_gripper"):
         d = valid_actions[0][1].get("direction", "")
         return f"Gripper oriented {d}." if d else "Gripper orientation updated."
+    if first_fn in ("move_linear", "linear_move"):
+        return "Moving the arm in a straight line as commanded."
     if first_fn in ("move_cartesian", "arm_move"):
         return "Positioning the arm as commanded."
     if first_fn in ("drive", "navigate"):
@@ -732,7 +734,25 @@ class HybridRouter:
                 "type": "function",
                 "function": {
                     "name": "move_cartesian",
-                    "description": "Move robotic arm end-effector to Cartesian coordinates (X, Y, Z in cm) using Inverse Kinematics. Set relative=True to move by an offset (dx, dy, dz) from the arm's current position (+X forward, +Y left, -Y right, +Z up, -Z down).",
+                    "description": "Fast default Point-to-Point (PTP) move of the robotic arm to Cartesian coordinates (X, Y, Z in cm; safe workspace X: 15..55, Y: -30..30, Z: 5..65). Set relative=True to move by an offset (dx, dy, dz) from current position (+X forward, +Y left, -Y right, +Z up, -Z down).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "x": {"type": "number", "description": "Target X coordinate (or delta X when relative=True) in cm"},
+                            "y": {"type": "number", "description": "Target Y coordinate (or delta Y when relative=True) in cm"},
+                            "z": {"type": "number", "description": "Target Z coordinate (or delta Z when relative=True) in cm", "default": 25.0},
+                            "relative": {"type": "boolean", "description": "If True, (x, y, z) is added as a relative offset to the arm's current position", "default": False},
+                            "pitch_deg": {"type": "number", "description": "Optional gripper pointing pitch in degrees (-90 = straight down, 0 = forward, +90 = up)"}
+                        },
+                        "required": ["x", "y"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "move_linear",
+                    "description": "Move the robotic arm in an EXACT STRAIGHT LINE (Cartesian LIN interpolation) to (X, Y, Z in cm) so height stays flat without downward arcs. Use ONLY when the user specifically asks to move in a straight line, keep height constant, or slide horizontally over blocks.",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -908,15 +928,19 @@ class HybridRouter:
                     res = self.robot.orient_gripper(direction=direction or "down", pitch_deg=pitch_deg)
                     return res.get("message", f"Oriented gripper {direction or pitch_deg}.")
                 return f"Gripper orientation '{direction or pitch_deg}' is not supported on this robot."
-            elif name in ("move_cartesian", "arm_move"):
+            elif name in ("move_cartesian", "arm_move", "move_linear", "linear_move"):
+                linear = (name in ("move_linear", "linear_move")) or _clean_bool_arg(args.get("linear", False), default=False)
                 relative = _clean_bool_arg(args.get("relative", False), default=False)
-                x = _clean_float_arg(args.get("x", 0.0 if relative else 30.0), default=0.0 if relative else 30.0)
+                x = _clean_float_arg(args.get("x", 0.0 if relative else 35.0), default=0.0 if relative else 35.0)
                 y = _clean_float_arg(args.get("y", 0.0), default=0.0)
                 z = _clean_float_arg(args.get("z", 0.0 if relative else 25.0), default=0.0 if relative else 25.0)
                 pitch_raw = args.get("pitch_deg", args.get("pitch"))
                 pitch_deg = _clean_float_arg(pitch_raw, default=None) if pitch_raw is not None else None
                 try:
-                    res = self.robot.move_cartesian(x, y, z, relative=relative, pitch_deg=pitch_deg)
+                    if linear and hasattr(self.robot, "move_linear"):
+                        res = self.robot.move_linear(x, y, z, relative=relative, pitch_deg=pitch_deg)
+                    else:
+                        res = self.robot.move_cartesian(x, y, z, relative=relative, pitch_deg=pitch_deg)
                 except TypeError:
                     res = self.robot.move_cartesian(x, y, z)
                 return res.get("message", f"Moved arm to Cartesian (X={x}, Y={y}, Z={z})")
@@ -1431,6 +1455,7 @@ class HybridRouter:
             "1b. Gripper Orientation & Relative Moves: Read the live `Actuators` line above to know the arm's ACTUAL current (X, Y, Z) position and gripper pointing direction!\n"
             "    - When asked to point, aim, or tilt the gripper/arm ('point downwards', 'point the gripper down', 'point up', 'aim forward', 'tilt 45 degrees down'), ALWAYS call `orient_gripper(direction='down'|'forward'|'up'|'left'|'right', pitch_deg=...)` — NEVER call `set_gripper` (which only opens/closes the fingers) or `set_servo_angle` for pointing!\n"
             "    - When asked for relative motion ('move 10 cm up', 'lower the arm', 'move slightly left', 'reach further forward'), call `move_cartesian(x=dx, y=dy, z=dz, relative=True)` using +X forward, +Y left, -Y right, +Z up, -Z down.\n"
+            "    - Straight-Line Motion: Use fast `move_cartesian` (PTP) by default. When the user specifically asks to move **in a straight line**, keep height flat/level, or carry an object horizontally over blocks, call `move_linear(x=..., y=..., z=..., relative=...)` instead!\n"
             "2. Geometric Motions (Circles, Squares, Waves): Do NOT look for a macro tool. YOU must mathematically calculate the sequence of Cartesian points and emit all individual `move_cartesian(x, y, z)` tool calls in order! For example, for a circle of radius R around center (Xc, Yc), compute sequential waypoints (Xc + R*cos(θ), Yc + R*sin(θ), Z) and emit each `move_cartesian` call in succession.\n"
             "3. Stacking & Pick-and-Place: When asked to stack blocks or put one on top of the other (e.g. 'put the blocks one on top of the other', 'stack block 1 on block 2'):\n"
             "   You must synthesize the full multi-step manipulation trajectory:\n"
@@ -1506,7 +1531,7 @@ class HybridRouter:
 
             # 2. Extract JSON tool calls from content if model outputted raw JSON
             known_tools = (
-                "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "orient_gripper", "point_gripper", "tilt_gripper", "drive", "trace_circle", "emergency_stop",
+                "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "move_linear", "linear_move", "orient_gripper", "point_gripper", "tilt_gripper", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
                 "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "calibrate_audio_delay", "control_hdmi_display", "shutdown_raspberry_pi", "reboot_raspberry_pi", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
@@ -1566,7 +1591,7 @@ class HybridRouter:
             if not parsed_actions and enable_tools and any(t in content for t in known_tools):
                 import ast
                 fn_regex = re.compile(
-                    r"\b(play_playlist|play_music|move_cartesian|orient_gripper|set_gripper|step_servo|set_servo_angle|drive|trace_circle|emergency_stop)\s*\(([^)]*)\)",
+                    r"\b(play_playlist|play_music|move_cartesian|move_linear|orient_gripper|set_gripper|step_servo|set_servo_angle|drive|trace_circle|emergency_stop)\s*\(([^)]*)\)",
                     re.IGNORECASE
                 )
                 for m in fn_regex.finditer(content):
@@ -1592,7 +1617,7 @@ class HybridRouter:
                                 args[f"arg_{len(args)}"] = val
 
                     # Map positional arguments to standard parameter keys
-                    if fn_name in ("move_cartesian", "arm_move"):
+                    if fn_name in ("move_cartesian", "move_linear", "linear_move", "arm_move"):
                         for idx, k in enumerate(["x", "y", "z"]):
                             if f"arg_{idx}" in args and k not in args:
                                 args[k] = args.pop(f"arg_{idx}")
@@ -1617,7 +1642,7 @@ class HybridRouter:
                         # Allow physical robot actuators time to execute the trajectory step before sending next setpoint
                         if fn_name in ("set_gripper", "gripper", "control_gripper"):
                             time.sleep(0.9)
-                        elif fn_name in ("move_cartesian", "arm_move", "step_servo", "drive", "trace_circle"):
+                        elif fn_name in ("move_cartesian", "move_linear", "linear_move", "arm_move", "step_servo", "drive", "trace_circle"):
                             time.sleep(1.2)
 
                 # Second-turn synthesis: feed real tool results back to the LLM for an accurate spoken reply
@@ -1832,7 +1857,7 @@ class HybridRouter:
             # 2. Markdown text syntax fallback (# 2e)
             if not parsed_actions and content:
                 import ast
-                fn_matches = re.findall(r"(move_cartesian|orient_gripper|set_gripper|step_servo|drive|trace_circle|play_music|set_volume)\s*\((.*?)\)", content)
+                fn_matches = re.findall(r"(move_cartesian|move_linear|orient_gripper|set_gripper|step_servo|drive|trace_circle|play_music|set_volume)\s*\((.*?)\)", content)
                 for fn_name, args_str in fn_matches:
                     args = {}
                     if args_str.strip():
@@ -1852,7 +1877,7 @@ class HybridRouter:
                                     val = p
                                 args[f"arg_{len(args)}"] = val
 
-                    if fn_name in ("move_cartesian", "arm_move"):
+                    if fn_name in ("move_cartesian", "move_linear", "linear_move", "arm_move"):
                         for idx, k in enumerate(["x", "y", "z"]):
                             if f"arg_{idx}" in args and k not in args:
                                 args[k] = args.pop(f"arg_{idx}")
@@ -1876,7 +1901,7 @@ class HybridRouter:
                     if i < len(valid_actions) - 1:
                         if fn_name in ("set_gripper", "gripper", "control_gripper"):
                             time.sleep(0.9)
-                        elif fn_name in ("move_cartesian", "arm_move", "step_servo", "drive", "trace_circle"):
+                        elif fn_name in ("move_cartesian", "move_linear", "linear_move", "arm_move", "step_servo", "drive", "trace_circle"):
                             time.sleep(1.2)
 
                 # Second-turn synthesis: feed real tool results back to the Cloud LLM for an accurate spoken reply

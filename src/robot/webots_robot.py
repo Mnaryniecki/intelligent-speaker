@@ -34,7 +34,7 @@ class WebotsRobot(BaseRobot):
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=0.4) as resp:
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except Exception as e:
             logger.debug(f"Failed to communicate with Webots bridge at {url}: {e}")
@@ -47,7 +47,7 @@ class WebotsRobot(BaseRobot):
 
         url = f"{self.base_url}{endpoint}"
         try:
-            with urllib.request.urlopen(url, timeout=0.3) as resp:
+            with urllib.request.urlopen(url, timeout=1.0) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 self._last_offline_time = 0.0
                 return data
@@ -113,26 +113,47 @@ class WebotsRobot(BaseRobot):
         z: Optional[float] = None,
         relative: bool = False,
         pitch_deg: Optional[float] = None,
+        linear: bool = False,
     ) -> Dict[str, Any]:
-        """Task-space Cartesian setpoint (absolute or relative cm) with optional gripper elevation pitch_deg."""
+        """Task-space Cartesian setpoint (absolute or relative cm). Uses fast PTP by default, or straight-line LIN when linear=True."""
         if z is None:
             z = 0.0 if relative else self._cached_pose.get("z", 30.0)
-        payload: Dict[str, Any] = {"x": float(x), "y": float(y), "z": float(z), "relative": bool(relative)}
+        payload: Dict[str, Any] = {
+            "x": float(x),
+            "y": float(y),
+            "z": float(z),
+            "relative": bool(relative),
+            "linear": bool(linear),
+        }
         if pitch_deg is not None:
             payload["pitch_deg"] = float(pitch_deg)
-        res = self._post("/move_cartesian", payload)
+        endpoint = "/move_linear" if linear else "/move_cartesian"
+        res = self._post(endpoint, payload)
         ach = res.get("target_pose", {"x": x, "y": y, "z": z})
         self._cached_pose = dict(ach)
         g_dir = res.get("gripper_direction", "DOWN")
         g_elev = res.get("gripper_elevation_deg", -90.0)
+        mode_desc = "in a straight line " if linear else ""
         return {
             "status": "MOVING",
+            "motion": "LIN" if linear else "PTP",
             "target": ach,
             "gripper_direction": g_dir,
             "gripper_elevation_deg": g_elev,
-            "message": f"Moved arm to X={ach.get('x')}cm, Y={ach.get('y')}cm, Z={ach.get('z')}cm with gripper pointing {g_dir} ({g_elev}°).",
+            "message": f"Moved arm {mode_desc}to X={ach.get('x')}cm, Y={ach.get('y')}cm, Z={ach.get('z')}cm with gripper pointing {g_dir} ({g_elev}°).",
             "result": res,
         }
+
+    def move_linear(
+        self,
+        x: float,
+        y: float,
+        z: Optional[float] = None,
+        relative: bool = False,
+        pitch_deg: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Explicit Cartesian Linear (LIN) straight-line move keeping height/path strictly linear without downward arcs."""
+        return self.move_cartesian(x, y, z, relative=relative, pitch_deg=pitch_deg, linear=True)
 
     def orient_gripper(self, direction: Optional[str] = "down", pitch_deg: Optional[float] = None) -> Dict[str, Any]:
         """Orients the Panda gripper to a cardinal direction ('down', 'forward', 'up', 'left', 'right') or pitch_deg (-90..+90)."""
