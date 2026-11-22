@@ -538,13 +538,13 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
                 q_seed = list(state.actual_joints) if any(abs(v) > 1e-6 for v in state.actual_joints) else list(state.target_joints)
                 cur_pos_m, cur_tz = panda_fk(q_seed)
             if relative:
-                x = float(cur_pos_m[0]) * 100.0 + float(req.get("x", 0.0))
-                y = float(cur_pos_m[1]) * 100.0 + float(req.get("y", 0.0))
-                z = float(cur_pos_m[2]) * 100.0 + float(req.get("z", 0.0))
+                x = float(cur_pos_m[0]) * 100.0 + float(req.get("x") or 0.0)
+                y = float(cur_pos_m[1]) * 100.0 + float(req.get("y") or 0.0)
+                z = float(cur_pos_m[2]) * 100.0 + float(req.get("z") or 0.0)
             else:
-                x = float(req.get("x", round(float(cur_pos_m[0]) * 100.0, 1)))
-                y = float(req.get("y", round(float(cur_pos_m[1]) * 100.0, 1)))
-                z = float(req.get("z", round(float(cur_pos_m[2]) * 100.0, 1)))
+                x = float(cur_pos_m[0]) * 100.0 if req.get("x") is None else float(req["x"])
+                y = float(cur_pos_m[1]) * 100.0 if req.get("y") is None else float(req["y"])
+                z = float(cur_pos_m[2]) * 100.0 if req.get("z") is None else float(req["z"])
 
             pitch_req = req.get("pitch_deg")
             if pitch_req is None:

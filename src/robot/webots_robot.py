@@ -108,23 +108,24 @@ class WebotsRobot(BaseRobot):
 
     def move_cartesian(
         self,
-        x: float,
-        y: float,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
         z: Optional[float] = None,
         relative: bool = False,
         pitch_deg: Optional[float] = None,
         linear: bool = False,
     ) -> Dict[str, Any]:
-        """Task-space Cartesian setpoint (absolute or relative cm). Uses fast PTP by default, or straight-line LIN when linear=True."""
-        if z is None:
-            z = 0.0 if relative else self._cached_pose.get("z", 30.0)
+        """Task-space Cartesian setpoint (absolute or relative cm; omitted axes preserve current coordinate)."""
         payload: Dict[str, Any] = {
-            "x": float(x),
-            "y": float(y),
-            "z": float(z),
             "relative": bool(relative),
             "linear": bool(linear),
         }
+        if x is not None:
+            payload["x"] = float(x)
+        if y is not None:
+            payload["y"] = float(y)
+        if z is not None:
+            payload["z"] = float(z)
         if pitch_deg is not None:
             payload["pitch_deg"] = float(pitch_deg)
         endpoint = "/move_linear" if linear else "/move_cartesian"
@@ -146,8 +147,8 @@ class WebotsRobot(BaseRobot):
 
     def move_linear(
         self,
-        x: float,
-        y: float,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
         z: Optional[float] = None,
         relative: bool = False,
         pitch_deg: Optional[float] = None,

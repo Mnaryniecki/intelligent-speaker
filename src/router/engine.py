@@ -736,17 +736,15 @@ class HybridRouter:
                 "type": "function",
                 "function": {
                     "name": "move_cartesian",
-                    "description": "Fast default Point-to-Point (PTP) move of the robotic arm to Cartesian coordinates (X, Y, Z in cm; safe workspace X: 15..55, Y: -30..30, Z: 5..65). Set relative=True to move by an offset (dx, dy, dz) from current position (+X forward, +Y left, -Y right, +Z up, -Z down).",
+                    "description": "Fast default Point-to-Point (PTP) move of the robotic arm to Cartesian coordinates (X, Y, Z in cm; safe workspace X: 15..55, Y: -30..30, Z: 3..65). Omit any axis you want to keep unchanged! Set relative=True to move by an offset (dx, dy, dz) from current position (+X forward, +Y left, -Y right, +Z up, -Z down).",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "x": {"type": "number", "description": "Target X coordinate (or delta X when relative=True) in cm"},
-                            "y": {"type": "number", "description": "Target Y coordinate (or delta Y when relative=True) in cm"},
-                            "z": {"type": "number", "description": "Target Z coordinate (or delta Z when relative=True) in cm", "default": 25.0},
-                            "relative": {"type": "boolean", "description": "If True, (x, y, z) is added as a relative offset to the arm's current position", "default": False},
-                            "pitch_deg": {"type": "number", "description": "Optional gripper pointing pitch in degrees (-90 = straight down, 0 = forward, +90 = up)"}
-                        },
-                        "required": ["x", "y"]
+                            "x": {"type": "number", "description": "Target X in cm (or delta X if relative=True). Omit to keep current X."},
+                            "y": {"type": "number", "description": "Target Y in cm (or delta Y if relative=True). Omit to keep current Y."},
+                            "z": {"type": "number", "description": "Target Z in cm (or delta Z if relative=True). Omit to keep current Z."},
+                            "relative": {"type": "boolean", "description": "If True, provided axes are relative offsets from the arm's current position", "default": False}
+                        }
                     }
                 }
             },
@@ -754,17 +752,15 @@ class HybridRouter:
                 "type": "function",
                 "function": {
                     "name": "move_linear",
-                    "description": "Move the robotic arm in an EXACT STRAIGHT LINE (Cartesian LIN interpolation) to (X, Y, Z in cm) so height stays flat without downward arcs. Use ONLY when the user specifically asks to move in a straight line, keep height constant, or slide horizontally over blocks.",
+                    "description": "Move the robotic arm in an EXACT STRAIGHT LINE (Cartesian LIN interpolation) to (X, Y, Z in cm) so height stays flat without downward arcs. Omit any axis you want to keep unchanged. Use ONLY when the user specifically asks to move in a straight line, keep height constant, or slide horizontally over blocks.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "x": {"type": "number", "description": "Target X coordinate (or delta X when relative=True) in cm"},
-                            "y": {"type": "number", "description": "Target Y coordinate (or delta Y when relative=True) in cm"},
-                            "z": {"type": "number", "description": "Target Z coordinate (or delta Z when relative=True) in cm", "default": 25.0},
-                            "relative": {"type": "boolean", "description": "If True, (x, y, z) is added as a relative offset to the arm's current position", "default": False},
-                            "pitch_deg": {"type": "number", "description": "Optional gripper pointing pitch in degrees (-90 = straight down, 0 = forward, +90 = up)"}
-                        },
-                        "required": ["x", "y"]
+                            "x": {"type": "number", "description": "Target X in cm (or delta X if relative=True). Omit to keep current X."},
+                            "y": {"type": "number", "description": "Target Y in cm (or delta Y if relative=True). Omit to keep current Y."},
+                            "z": {"type": "number", "description": "Target Z in cm (or delta Z if relative=True). Omit to keep current Z."},
+                            "relative": {"type": "boolean", "description": "If True, provided axes are relative offsets from the arm's current position", "default": False}
+                        }
                     }
                 }
             },
@@ -954,18 +950,20 @@ class HybridRouter:
             elif name in ("move_cartesian", "arm_move", "move_linear", "linear_move"):
                 linear = (name in ("move_linear", "linear_move")) or _clean_bool_arg(args.get("linear", False), default=False)
                 relative = _clean_bool_arg(args.get("relative", False), default=False)
-                x = _clean_float_arg(args.get("x", 0.0 if relative else 35.0), default=0.0 if relative else 35.0)
-                y = _clean_float_arg(args.get("y", 0.0), default=0.0)
-                z = _clean_float_arg(args.get("z", 0.0 if relative else 25.0), default=0.0 if relative else 25.0)
-                pitch_raw = args.get("pitch_deg", args.get("pitch"))
-                pitch_deg = _clean_float_arg(pitch_raw, default=None) if pitch_raw is not None else None
+                x = _clean_float_arg(args["x"], default=0.0) if ("x" in args and args["x"] is not None) else (0.0 if relative else None)
+                y = _clean_float_arg(args["y"], default=0.0) if ("y" in args and args["y"] is not None) else (0.0 if relative else None)
+                z = _clean_float_arg(args["z"], default=0.0) if ("z" in args and args["z"] is not None) else (0.0 if relative else None)
+                # Guard: small LLMs often pass x=0, y=0 when only asked to change Z — preserve current X if absolute x==0
+                if not relative and x == 0.0 and y == 0.0 and z is not None:
+                    x = None
+                    y = None
                 try:
                     if linear and hasattr(self.robot, "move_linear"):
-                        res = self.robot.move_linear(x, y, z, relative=relative, pitch_deg=pitch_deg)
+                        res = self.robot.move_linear(x, y, z, relative=relative)
                     else:
-                        res = self.robot.move_cartesian(x, y, z, relative=relative, pitch_deg=pitch_deg)
+                        res = self.robot.move_cartesian(x, y, z, relative=relative)
                 except TypeError:
-                    res = self.robot.move_cartesian(x, y, z)
+                    res = self.robot.move_cartesian(x if x is not None else 35.0, y if y is not None else 0.0, z if z is not None else 25.0)
                 return res.get("message", f"Moved arm to Cartesian (X={x}, Y={y}, Z={z})")
             elif name in ("undo_robot_move", "undo_move", "revert_move"):
                 if hasattr(self.robot, "undo_last_move"):

@@ -123,7 +123,7 @@ class WhisperTranscriber:
             "Jarvis, Spotify, music, song, artist, playlist, track, play, pause, resume, stop, "
             "volume, calibrate, audio, delay, latency, echo, HDMI, TV, speaker, "
             "shutdown, reboot, restart, Raspberry Pi, display, screen, "
-            "robot, arm, gripper, claw, orient, tilt, downwards, upwards, forward, "
+            "robot, arm, gripper, close the gripper, open the gripper, claw, orient, tilt, downwards, upwards, forward, "
             "degrees, servo, Cartesian, coordinates, move, centimeters, drive, "
             "timer, calendar, diagnostics, status, test, 6arelyhuman, d3r, kets4eki."
         ),
