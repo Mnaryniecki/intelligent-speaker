@@ -115,6 +115,10 @@ class PersonaUpdateRequest(BaseModel):
     section: Optional[str] = None
 
 
+class SleepModeRequest(BaseModel):
+    sleep: bool = True
+
+
 @app.get("/")
 def get_index():
     """Serves the J.A.R.V.I.S. 3D point cloud dashboard."""
@@ -276,6 +280,7 @@ def get_system_state() -> Dict[str, Any]:
         "media": router.services.media.get_status() if router.services else {},
         "vision": router.services.vision.get_scene() if (router.services and hasattr(router.services, "vision")) else {"online": False},
         "voice_state": getattr(router, "voice_state", "IDLE"),
+        "sleeping": bool(getattr(router, "is_sleeping", False)),
         "mic_telemetry": getattr(router, "mic_telemetry", {}),
         "lan_enabled": getattr(router, "lan_enabled", True),
         "audio_output": get_audio_output(),
@@ -333,6 +338,14 @@ def set_media_volume(req: VolumeRequest) -> Dict[str, Any]:
 def set_lan_reasoning_endpoint(req: LanReasoningRequest) -> Dict[str, Any]:
     """Enables or disables Tier 2 LAN reasoning (Ollama) and optionally stops the workstation host server."""
     return router.set_lan_reasoning(enabled=req.enabled, stop_all=req.stop_all)
+
+
+@app.post("/api/system/sleep")
+def set_sleep_mode_endpoint(req: SleepModeRequest) -> Dict[str, Any]:
+    """Enters low-power Sleep Mode (stopping Host PC & auxiliary Pi services) or wakes up and spins all services back up."""
+    if req.sleep:
+        return router.enter_sleep_mode()
+    return router.wake_from_sleep_mode()
 
 
 @app.post("/api/audio/output")

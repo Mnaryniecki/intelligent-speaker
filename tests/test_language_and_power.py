@@ -207,3 +207,51 @@ def test_persona_manager_and_router_self_editing_and_cloud_routing(tmp_path, mon
     assert router._prefers_cloud_tier("Update your soul file to be more witty.") is True
 
 
+def test_sleep_mode_stops_all_services_and_hey_jarvis_wakes_everything(monkeypatch):
+    router = HybridRouter()
+    dev = router.services.device
+    monkeypatch.setattr(dev, "is_raspberry_pi", lambda: True)
+
+    events = []
+    monkeypatch.setattr(
+        dev,
+        "control_host_reasoning",
+        lambda enabled, stop_all=False: (events.append(("host", enabled, stop_all)), {"success": True})[-1],
+    )
+    monkeypatch.setattr(
+        dev,
+        "control_tv_power",
+        lambda on, switch_audio_to_speaker=True: (events.append(("tv", on)), {"success": True})[-1],
+    )
+    monkeypatch.setattr(
+        "src.services.device_control.subprocess.run",
+        lambda cmd, *a, **kw: (events.append(("cmd", list(cmd))), MagicMock(returncode=0))[-1],
+    )
+
+    # 1. Enter Sleep Mode via voice command
+    ctx_sleep = router.process_query("go to sleep")
+    assert ctx_sleep.selected_tier == "EDGE"
+    assert ctx_sleep.action_dispatched == "SLEEP_MODE"
+    assert ctx_sleep.end_conversation is True
+    assert ctx_sleep.metadata.get("post_speech_action") == "enter_sleep_mode"
+
+    router.run_post_speech_action(ctx_sleep, drain_delay_s=0.0)
+    assert router.is_sleeping is True
+    assert router.voice_state == "SLEEPING"
+    assert ("host", False, True) in events
+    assert ("tv", False) in events
+    assert ("cmd", ["sudo", "-n", "systemctl", "stop", "jarvis-kiosk.service"]) in events
+    assert ("cmd", ["systemctl", "--user", "stop", "jarvis-spotify.service"]) in events
+
+    # 2. Saying 'Hey Jarvis' (or 'wake up') spins up all Host PC and Pi services
+    events.clear()
+    res_wake = router.wake_from_sleep_mode(async_services=False)
+    assert res_wake["success"] is True
+    assert router.is_sleeping is False
+    assert router.voice_state == "IDLE"
+    assert ("host", True, False) in events
+    assert ("cmd", ["systemctl", "--user", "start", "jarvis-spotify.service"]) in events
+    assert ("tv", True) in events
+
+
+

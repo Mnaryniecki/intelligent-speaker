@@ -36,10 +36,25 @@ def pipe_sockets(source: socket.socket, destination: socket.socket):
 
 
 def handle_client(client_sock: socket.socket, client_addr):
-    try:
-        target_sock = socket.create_connection((TARGET_HOST, TARGET_PORT), timeout=10.0)
-    except Exception as e:
-        logger.error(f"Failed to connect to local OmniRoute on {TARGET_HOST}:{TARGET_PORT}: {e}")
+    target_sock = None
+    deadline = threading.Event()
+    # Retry briefly on ConnectionRefusedError so requests sent while OmniRoute is waking from sleep succeed seamlessly
+    import time
+    t_end = time.monotonic() + 12.0
+    last_err = None
+    while time.monotonic() < t_end:
+        try:
+            target_sock = socket.create_connection((TARGET_HOST, TARGET_PORT), timeout=5.0)
+            break
+        except ConnectionRefusedError as e:
+            last_err = e
+            time.sleep(0.35)
+        except Exception as e:
+            last_err = e
+            break
+
+    if target_sock is None:
+        logger.error(f"Failed to connect to local OmniRoute on {TARGET_HOST}:{TARGET_PORT}: {last_err}")
         client_sock.close()
         return
 

@@ -321,6 +321,14 @@ class DeterministicClassifier:
             r"^(?:reboot|restart\s+system|reboot\s+now)$",
             re.IGNORECASE
         )
+        self.sleep_mode_pattern = re.compile(
+            r"^(?:please\s+)?(?:go\s+to\s+sleep|go\s+into\s+sleep\s+mode|enter\s+sleep\s+mode|sleep\s+mode|activate\s+sleep\s+mode|turn\s+on\s+sleep\s+mode|put\s+(?:yourself|jarvis|the\s+system)\s+to\s+sleep|enter\s+standby(?:\s+mode)?|standby\s+mode|sleep\s+now|jarvis\s+sleep|good\s*night\s+jarvis)(?:\s+jarvis)?$",
+            re.IGNORECASE,
+        )
+        self.wake_up_pattern = re.compile(
+            r"^(?:please\s+)?(?:wake\s+up(?:\s+jarvis)?|jarvis\s+wake\s+up|exit\s+sleep(?:\s+mode)?|leave\s+sleep(?:\s+mode)?|disable\s+sleep(?:\s+mode)?|turn\s+off\s+sleep(?:\s+mode)?|spin\s+up\s+(?:all\s+)?services|start\s+all\s+services)$",
+            re.IGNORECASE,
+        )
         self.audio_output_tv_pattern = re.compile(
             r"(?:switch|change|set|route|send|move|redirect|output|play|put)\s+"
             r"(?:(?:the|your|my)\s+)?(?:audio|sound|voice|output|speech|speaker)(?:\s+output)?\s+"
@@ -491,6 +499,20 @@ class DeterministicClassifier:
                     tier="EDGE",
                     confidence=1.0,
                     params={}
+                )
+            if self.sleep_mode_pattern.search(c):
+                return IntentMatch(
+                    intent="SLEEP_MODE",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={},
+                )
+            if self.wake_up_pattern.search(c):
+                return IntentMatch(
+                    intent="WAKE_UP",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={},
                 )
 
         # 0c. Hardware Audio Output Switching (Built-in I2S Speaker <-> HDMI TV)

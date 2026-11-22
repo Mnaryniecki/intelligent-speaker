@@ -216,6 +216,8 @@ class HybridRouter:
         self.last_turn_timestamp: float = 0.0
         self.conversation_timeout_s: float = 90.0  # Reset context after 90 seconds of inactivity
         self.voice_state: str = "IDLE"
+        self.is_sleeping: bool = False
+        self._last_wake_timestamp: float = 0.0
         self._pending_confirmation: Optional[Dict[str, Any]] = None
 
     def has_pending_confirmation(self) -> bool:
@@ -912,11 +914,11 @@ class HybridRouter:
                 "type": "function",
                 "function": {
                     "name": "system_power_action",
-                    "description": "Request shutting down the Raspberry Pi (also turns off the TV) or rebooting the Raspberry Pi — triggers a safety confirmation prompt",
+                    "description": "Put Jarvis into low-power sleep mode (stops all Pi auxiliary services, TV, and Host PC services while leaving wake-word running), wake Jarvis from sleep mode, or request shutting down/rebooting the Raspberry Pi",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "action": {"type": "string", "enum": ["shutdown_pi", "reboot_pi"], "description": "Power action to request"}
+                            "action": {"type": "string", "enum": ["sleep", "wake", "shutdown_pi", "reboot_pi"], "description": "Power action to perform"}
                         },
                         "required": ["action"]
                     }
@@ -1298,7 +1300,14 @@ class HybridRouter:
                 now = datetime.now()
                 return f"Current local time: {now.strftime('%H:%M')} ({now.strftime('%A, %B %d, %Y')})."
             elif name == "system_power_action":
-                act = _clean_str_arg(args.get("action"), "shutdown_pi")
+                act = _clean_str_arg(args.get("action"), "shutdown_pi").lower()
+                if act in ("sleep", "sleep_mode", "standby"):
+                    ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "enter_sleep_mode"}
+                    ctx.end_conversation = True
+                    return "Sleep mode scheduled after speech: stopping all Host PC and auxiliary Pi services, putting TV into standby, and leaving only wake-word detection active."
+                if act in ("wake", "wake_up"):
+                    res = self.wake_from_sleep_mode()
+                    return res.get("message", "Waking up and spinning up all services.")
                 if act not in ("shutdown_pi", "reboot_pi"):
                     act = "shutdown_pi"
                 return self._queue_power_confirmation(act, ctx)
@@ -1405,7 +1414,52 @@ class HybridRouter:
             return self.services.device.shutdown_raspberry_pi()
         if action == "reboot_pi":
             return self.services.device.reboot_raspberry_pi()
+        if action == "enter_sleep_mode":
+            return self.enter_sleep_mode()
+        if action == "wake_from_sleep_mode":
+            return self.wake_from_sleep_mode()
         return None
+
+    def enter_sleep_mode(self) -> Dict[str, Any]:
+        """
+        Puts J.A.R.V.I.S. into low-power Sleep Mode:
+        - Pauses active media playback
+        - Stops all Workstation Host PC services (Ollama, OmniRoute, Relay, Kinect 3D Vision, Webots)
+        - Stops Raspberry Pi auxiliary services (`jarvis-kiosk`, `jarvis-spotify`) and puts TV into standby
+        - Leaves ONLY wake-word detection running so saying 'Hey Jarvis' spins everything back up.
+        """
+        self.is_sleeping = True
+        self.lan_enabled = False
+        self.voice_state = "SLEEPING"
+        if self.services and hasattr(self.services, "media"):
+            try:
+                self.services.media.pause()
+            except Exception:
+                pass
+        if self.services and getattr(self.services, "device", None):
+            return self.services.device.enter_sleep_mode()
+        return {
+            "success": True,
+            "sleeping": True,
+            "message": "Sleep mode active. Only wake-word detection is running.",
+        }
+
+    def wake_from_sleep_mode(self, async_services: bool = True) -> Dict[str, Any]:
+        """
+        Wakes J.A.R.V.I.S. from Sleep Mode and spins up all Raspberry Pi and Host PC services.
+        """
+        self.is_sleeping = False
+        self.lan_enabled = True
+        self._last_wake_timestamp = time.time()
+        if self.voice_state == "SLEEPING":
+            self.voice_state = "IDLE"
+        if self.services and getattr(self.services, "device", None):
+            return self.services.device.wake_from_sleep_mode(async_services=async_services)
+        return {
+            "success": True,
+            "sleeping": False,
+            "message": "Waking up and spinning up all Raspberry Pi and workstation host services.",
+        }
 
     def set_lan_reasoning(self, enabled: bool, stop_all: bool = False) -> Dict[str, Any]:
         """Enable or disable Tier 2 LAN reasoning and start/stop workstation Ollama/host services."""
@@ -1679,6 +1733,20 @@ class HybridRouter:
         elif match.intent == "REBOOT_PI":
             ctx.response_text = self._queue_power_confirmation("reboot_pi", ctx)
             ctx.execution_success = True
+
+        elif match.intent == "SLEEP_MODE":
+            ctx.end_conversation = True
+            ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "enter_sleep_mode"}
+            ctx.response_text = (
+                "Entering sleep mode. Stopping all services and putting the TV into standby. "
+                "Just say Hey Jarvis whenever you want me to spin everything back up."
+            )
+            ctx.execution_success = True
+
+        elif match.intent == "WAKE_UP":
+            res = self.wake_from_sleep_mode()
+            ctx.response_text = "I'm awake. Spinning up all Raspberry Pi and workstation services now."
+            ctx.execution_success = bool(res.get("success", True))
 
         elif match.intent == "SET_AUDIO_OUTPUT":
             from src.audio.tts import set_audio_output
@@ -2078,12 +2146,21 @@ class HybridRouter:
 
         # Stage 1: Network call to Ollama.
         # Only true network or Ollama daemon timeouts result in Tier 3 fallback.
-        try:
-            client = ollama.Client(host=self.lan_ollama_host, timeout=self.lan_timeout_s)
-            resp = client.chat(**chat_kwargs)
-        except Exception:
-            ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
-            return False
+        # If waking from sleep mode within the last 20s, retry briefly while start-jarvis spins up Ollama.
+        resp = None
+        waking_window = (time.time() - getattr(self, "_last_wake_timestamp", 0.0)) < 20.0
+        retry_deadline = time.time() + (10.0 if waking_window else 0.0)
+        while True:
+            try:
+                client = ollama.Client(host=self.lan_ollama_host, timeout=self.lan_timeout_s)
+                resp = client.chat(**chat_kwargs)
+                break
+            except Exception:
+                if time.time() < retry_deadline:
+                    time.sleep(0.6)
+                    continue
+                ctx.inference_latency_ms = (time.perf_counter() - inference_start) * 1000.0
+                return False
 
         # Stage 2: LAN reasoning server was reachable and responded.
         ctx.selected_tier = "LAN"
@@ -2379,28 +2456,35 @@ class HybridRouter:
 
         url = f"{self.cloud_base_url.rstrip('/')}/chat/completions"
         req_data = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=req_data,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.cloud_api_key}",
-                "User-Agent": "JARVIS-HRI-Edge/1.0"
-            }
-        )
-
-        try:
-            with urllib.request.urlopen(req, timeout=self.cloud_timeout_s) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except Exception as e:
-            # Print diagnostic info to help debug connectivity or auth errors
-            print(f"\n⚠️ Cloud Tier Request to {url} failed: {e}")
-            if hasattr(e, "read"):
-                try:
-                    print(f"Server response: {e.read().decode('utf-8')}\n")
-                except Exception:
-                    pass
-            return False
+        data = None
+        waking_window = (time.time() - getattr(self, "_last_wake_timestamp", 0.0)) < 20.0
+        retry_deadline = time.time() + (12.0 if waking_window else 0.0)
+        while True:
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=req_data,
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {self.cloud_api_key}",
+                        "User-Agent": "JARVIS-HRI-Edge/1.0"
+                    }
+                )
+                with urllib.request.urlopen(req, timeout=self.cloud_timeout_s) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                break
+            except Exception as e:
+                if time.time() < retry_deadline:
+                    time.sleep(0.6)
+                    continue
+                # Print diagnostic info to help debug connectivity or auth errors
+                print(f"\n⚠️ Cloud Tier Request to {url} failed: {e}")
+                if hasattr(e, "read"):
+                    try:
+                        print(f"Server response: {e.read().decode('utf-8')}\n")
+                    except Exception:
+                        pass
+                return False
 
         ctx.selected_tier = "CLOUD"
         ctx.routing_reason = "CLOUD_REASONING"
@@ -2626,9 +2710,13 @@ class HybridRouter:
             # For non-English active languages, bypass English-only Tier 1 regexes so queries route
             # to the multilingual LLM + tool calling (except language switching & safety E-stop).
             if match is not None and active_lang != "en":
-                if match.intent not in ("SET_LANGUAGE", "INSTALL_LANGUAGE", "LIST_LANGUAGES", "EMERGENCY_STOP"):
+                if match.intent not in ("SET_LANGUAGE", "INSTALL_LANGUAGE", "LIST_LANGUAGES", "EMERGENCY_STOP", "SLEEP_MODE", "WAKE_UP"):
                     match = None
         ctx.routing_latency_ms = (time.perf_counter() - routing_start) * 1000.0
+
+        # Auto-wake from sleep mode on any active query (unless the query is putting Jarvis to sleep)
+        if self.is_sleeping and (match is None or match.intent != "SLEEP_MODE"):
+            self.wake_from_sleep_mode()
 
         # 2. Execution Stage (Tier 1 vs Tier 2 vs Tier 3)
         if match is not None:

@@ -40,6 +40,7 @@ class DeviceControlService:
 
         self._cached_devices: List[Dict[str, Any]] = []
         self._last_device_scan: float = 0.0
+        self._pre_sleep_audio_output: Optional[str] = None
 
     def _detect_if_running_on_pc(self) -> bool:
         """Checks if current node is the main PC workstation."""
@@ -923,3 +924,93 @@ class DeviceControlService:
         except Exception as exc:
             logger.error(f"Failed to reboot Raspberry Pi: {exc}")
             return {"success": False, "message": f"Failed to reboot Raspberry Pi: {exc}"}
+
+    def enter_sleep_mode(self) -> Dict[str, Any]:
+        """
+        Enters deep low-power Sleep Mode:
+        - Saves current audio output preference and switches to built-in I2S speaker while TV is off
+        - Puts connected TV into standby over HDMI-CEC
+        - Stops Raspberry Pi auxiliary services (`jarvis-kiosk.service`, `jarvis-spotify.service`)
+        - Stops all Workstation Host PC services (`stop-jarvis`: Ollama, OmniRoute, Relay, Kinect 3D Vision, Webots)
+        - Leaves ONLY the wake-word listener running so saying 'Hey Jarvis' spins everything back up.
+        """
+        try:
+            from src.audio.tts import get_audio_output, set_audio_output
+            cur_out = get_audio_output()
+            self._pre_sleep_audio_output = cur_out
+            if cur_out == "tv":
+                set_audio_output("speaker")
+        except Exception as exc:
+            logger.debug(f"Could not switch audio output for sleep mode: {exc}")
+
+        # 1. Stop all Workstation Host PC services asynchronously
+        self.control_host_reasoning(enabled=False, stop_all=True)
+
+        # 2. On Raspberry Pi 5, put TV into standby and stop kiosk + headless Spotify services
+        if self.is_raspberry_pi():
+            try:
+                self.control_tv_power(on=False, switch_audio_to_speaker=False)
+            except Exception as exc:
+                logger.debug(f"TV standby on sleep skipped: {exc}")
+            try:
+                subprocess.run(
+                    ["sudo", "-n", "systemctl", "stop", "jarvis-kiosk.service"],
+                    capture_output=True, text=True, timeout=5.0, check=False,
+                )
+            except Exception as exc:
+                logger.debug(f"Stopping jarvis-kiosk.service on sleep skipped: {exc}")
+            try:
+                subprocess.run(
+                    ["systemctl", "--user", "stop", "jarvis-spotify.service"],
+                    capture_output=True, text=True, timeout=5.0, check=False,
+                )
+            except Exception as exc:
+                logger.debug(f"Stopping jarvis-spotify.service on sleep skipped: {exc}")
+
+        return {
+            "success": True,
+            "sleeping": True,
+            "message": "Sleep mode active. Stopped all Host PC and auxiliary Pi services; only wake-word detection is running.",
+        }
+
+    def wake_from_sleep_mode(self, async_services: bool = True) -> Dict[str, Any]:
+        """
+        Wakes J.A.R.V.I.S. from Sleep Mode:
+        - Spins up all Workstation Host PC services (`start-jarvis`: Ollama, OmniRoute, Relay, Kinect 3D Vision)
+        - Starts Raspberry Pi `jarvis-spotify.service`, `jarvis-kiosk.service`, and wakes the TV via HDMI-CEC
+        - Restores pre-sleep audio output (e.g. 'tv') once the TV has woken up.
+        """
+        # 1. Immediately kick off Workstation Host PC services
+        self.control_host_reasoning(enabled=True, stop_all=False)
+
+        target_audio = self._pre_sleep_audio_output or "tv"
+
+        def _spin_up_pi_services():
+            if self.is_raspberry_pi():
+                try:
+                    subprocess.run(
+                        ["systemctl", "--user", "start", "jarvis-spotify.service"],
+                        capture_output=True, text=True, timeout=5.0, check=False,
+                    )
+                except Exception as exc:
+                    logger.debug(f"Starting jarvis-spotify.service on wake skipped: {exc}")
+                try:
+                    self.control_tv_power(on=True)
+                except Exception as exc:
+                    logger.debug(f"TV wake on sleep exit skipped: {exc}")
+            try:
+                from src.audio.tts import set_audio_output
+                set_audio_output(target_audio)
+            except Exception as exc:
+                logger.debug(f"Restoring audio output on wake skipped: {exc}")
+
+        if async_services:
+            threading.Thread(target=_spin_up_pi_services, daemon=True).start()
+        else:
+            _spin_up_pi_services()
+
+        return {
+            "success": True,
+            "sleeping": False,
+            "message": "Waking up and spinning up all Raspberry Pi and workstation host services.",
+        }

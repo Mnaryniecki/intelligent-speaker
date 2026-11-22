@@ -117,9 +117,9 @@ def should_open_follow_up_window(ctx, router) -> bool:
         "SET_VOLUME", "VOLUME_UP", "VOLUME_DOWN", "SET_AUDIO_OUTPUT", "CALIBRATE_AUDIO_DELAY",
         "SET_LAN_REASONING", "SET_SERVO_ANGLE", "MOVE_CARTESIAN", "SET_GRIPPER",
         "SYSTEM_PING", "RING_DEVICE", "PLAY_PLAYLIST", "play_playlist",
-        "MEDIA_PLAY", "play_music", "play_user_favorites"
+        "MEDIA_PLAY", "play_music", "play_user_favorites", "SLEEP_MODE"
     )
-    if getattr(ctx, "action_dispatched", None) in closed_actions:
+    if getattr(ctx, "action_dispatched", None) in closed_actions or getattr(router, "is_sleeping", False):
         return False
 
     # 2. User explicitly wrapping up / telling Jarvis to idle, chill, or giving a terse closing dismissal
@@ -442,6 +442,14 @@ def run_voice_loop(
                 else:
                     pending_barge_in = False
 
+                was_sleeping = bool(router is not None and getattr(router, "is_sleeping", False))
+                if was_sleeping:
+                    print("🌅 >>> WAKING J.A.R.V.I.S. FROM SLEEP MODE (spinning up Pi + Host PC services) <<<")
+                    try:
+                        router.wake_from_sleep_mode()
+                    except Exception as wake_err:
+                        logger.warning(f"Failed to wake from sleep mode: {wake_err}")
+
                 is_live_speech_interrupt = pending_speech_barge_in
                 captured_barge_pre_roll = pending_barge_pre_roll
                 pending_speech_barge_in = False
@@ -534,7 +542,37 @@ def run_voice_loop(
                 ctx = None
 
                 if recorded_speech is None or len(recorded_speech) < int(16000 * 0.4):
-                    print("⚠️ No command detected or speech was too brief.")
+                    if was_sleeping:
+                        wake_reply = "I'm awake. Spinning up all Raspberry Pi and workstation services now."
+                        print(f"🤖 Response:      \"{wake_reply}\"\n")
+                        if router is not None:
+                            router.last_query_text = "Hey Jarvis"
+                            router.last_response_text = wake_reply
+                            router.last_tier = "EDGE"
+                        if speak and tts:
+                            if router is not None:
+                                router.voice_state = "SPEAKING"
+                            try:
+                                from src.audio.tts import speak_streaming_with_barge_in
+                                from src.services.language_manager import get_language_manager
+                                speak_streaming_with_barge_in(
+                                    tts,
+                                    wake_reply,
+                                    detector=detector,
+                                    audio_q=audio_q,
+                                    raw_audio_q=raw_audio_q,
+                                    vad=recorder.vad,
+                                    wake_threshold=0.30,
+                                    allow_keyboard_interrupt=True,
+                                    enable_speech_barge_in=True,
+                                    raw_rms_getter=lambda: latest_raw_rms[0],
+                                    stt=stt,
+                                    barge_in_keywords=get_language_manager().get_active_barge_in_keywords(),
+                                )
+                            except Exception as tts_err:
+                                print(f"⚠️ TTS error: {tts_err}")
+                    else:
+                        print("⚠️ No command detected or speech was too brief.")
                     if router is not None:
                         router.voice_state = "IDLE"
                 else:
@@ -545,7 +583,37 @@ def run_voice_loop(
                     stt_latency = (time.perf_counter() - t0) * 1000.0
 
                     if not user_text or user_text.strip() in (".", "..", "...", "...."):
-                        print("⚠️ Unintelligible speech captured.")
+                        if was_sleeping:
+                            wake_reply = "I'm awake. Spinning up all Raspberry Pi and workstation services now."
+                            print(f"🤖 Response:      \"{wake_reply}\"\n")
+                            if router is not None:
+                                router.last_query_text = "Hey Jarvis"
+                                router.last_response_text = wake_reply
+                                router.last_tier = "EDGE"
+                            if speak and tts:
+                                if router is not None:
+                                    router.voice_state = "SPEAKING"
+                                try:
+                                    from src.audio.tts import speak_streaming_with_barge_in
+                                    from src.services.language_manager import get_language_manager
+                                    speak_streaming_with_barge_in(
+                                        tts,
+                                        wake_reply,
+                                        detector=detector,
+                                        audio_q=audio_q,
+                                        raw_audio_q=raw_audio_q,
+                                        vad=recorder.vad,
+                                        wake_threshold=0.30,
+                                        allow_keyboard_interrupt=True,
+                                        enable_speech_barge_in=True,
+                                        raw_rms_getter=lambda: latest_raw_rms[0],
+                                        stt=stt,
+                                        barge_in_keywords=get_language_manager().get_active_barge_in_keywords(),
+                                    )
+                                except Exception as tts_err:
+                                    print(f"⚠️ TTS error: {tts_err}")
+                        else:
+                            print("⚠️ Unintelligible speech captured.")
                         if router is not None:
                             router.voice_state = "IDLE"
                     elif is_live_speech_interrupt and _is_self_echo_transcript(user_text, prev_response_text):
@@ -618,7 +686,7 @@ def run_voice_loop(
                             was_music_playing = False
 
                 if router is not None:
-                    router.voice_state = "IDLE"
+                    router.voice_state = "SLEEPING" if getattr(router, "is_sleeping", False) else "IDLE"
 
                 # Continuous Live Voice Chat Mode (Gemini Live style: keeps listening seamlessly)
                 follow_up_active = should_open_follow_up_window(ctx, router)
@@ -808,7 +876,7 @@ def run_voice_loop(
                 pre_roll_chunks.clear()
                 detector.reset()
                 if router is not None:
-                    router.voice_state = "IDLE"
+                    router.voice_state = "SLEEPING" if getattr(router, "is_sleeping", False) else "IDLE"
                 print("-" * 50)
                 print("👂 Listening for 'Hey Jarvis'...\n")
 

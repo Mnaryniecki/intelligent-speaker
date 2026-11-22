@@ -29,6 +29,7 @@ fi
 PROJECT_DIR="/home/melgvor/Projects/engineering_project"
 VENV_PY="${PROJECT_DIR}/.venv/bin/python3"
 RELAY_SCRIPT="${PROJECT_DIR}/scripts/omniroute_relay.py"
+KINECT_BRIDGE="${PROJECT_DIR}/scripts/kinect_vision_bridge.py"
 WEBOTS_BRIDGE="${PROJECT_DIR}/scripts/webots_bridge.py"
 WEBOTS_BIN="/usr/local/webots/webots"
 WEBOTS_WORLD="${PROJECT_DIR}/config/webots/jarvis_panda.wbt"
@@ -139,6 +140,33 @@ start_relay() {
     else
         echo -e "\r  ${RED}[FAIL]${NC} OmniRoute LAN Relay failed (check ${STATE_DIR}/relay.log)"
         return 1
+    fi
+}
+
+start_kinect() {
+    if port_listening 9091; then
+        echo -e "  ${YELLOW}[SKIP]${NC} Kinect 3D Vision Bridge already listening on :9091"
+        return 0
+    fi
+    if [[ ! -f "$KINECT_BRIDGE" ]]; then
+        return 0
+    fi
+    if ! lsusb 2>/dev/null | grep -qi "045e:02ae"; then
+        echo -e "  ${YELLOW}[SKIP]${NC} Kinect v1 USB (045e:02ae) not detected; skipping Kinect bridge"
+        return 0
+    fi
+    local py_bin="$VENV_PY"
+    [[ -x "$py_bin" ]] || py_bin="python3"
+    local v4l2_dev="none"
+    [[ -e /dev/video0 ]] && v4l2_dev="/dev/video0"
+
+    echo -ne "  ${CYAN}[....]${NC} Starting Kinect 3D Vision Bridge (0.0.0.0:9091)..."
+    setsid "$py_bin" "$KINECT_BRIDGE" --port 9091 --model "${PROJECT_DIR}/yolo11s.pt" --fps 15 --v4l2-device "$v4l2_dev" </dev/null >"${STATE_DIR}/kinect_vision_bridge.log" 2>&1 &
+    echo $! >"${STATE_DIR}/kinect.pid"
+    if wait_for_port 9091 12; then
+        echo -e "\r  ${GREEN}[ OK ]${NC} Kinect 3D Vision Bridge listening on 0.0.0.0:9091 (PID $(cat "${STATE_DIR}/kinect.pid"))   "
+    else
+        echo -e "\r  ${YELLOW}[WARN]${NC} Kinect 3D Vision Bridge starting (check ${STATE_DIR}/kinect_vision_bridge.log)"
     fi
 }
 
@@ -273,9 +301,17 @@ cmd_start() {
     done
 
     echo -e "${BOLD}Starting J.A.R.V.I.S. Workstation Services...${NC}"
-    start_ollama
-    start_omniroute
-    start_relay
+    # Launch core host services concurrently so wake-from-sleep completes in ~3s
+    start_ollama &
+    local pid_ollama=$!
+    start_omniroute &
+    local pid_omni=$!
+    start_relay &
+    local pid_relay=$!
+    start_kinect &
+    local pid_kinect=$!
+    wait "$pid_ollama" "$pid_omni" "$pid_relay" "$pid_kinect" 2>/dev/null || true
+
     if (( with_webots == 1 )); then
         start_webots
     fi
@@ -294,6 +330,7 @@ cmd_stop_lan() {
 
 cmd_stop() {
     echo -e "${BOLD}Stopping J.A.R.V.I.S. Workstation Services...${NC}"
+    stop_service "kinect" "scripts/kinect_vision_bridge\.py"
     stop_service "relay" "scripts/omniroute_relay\.py"
     stop_service "omniroute" "omniroute-desktop|OmniRoute\.AppImage"
     stop_service "ollama" "ollama serve"
@@ -332,6 +369,11 @@ cmd_status() {
         echo -e "  OmniRoute Relay (LAN)    : ${GREEN}RUNNING${NC}  (0.0.0.0:20129)"
     else
         echo -e "  OmniRoute Relay (LAN)    : ${RED}STOPPED${NC}"
+    fi
+    if port_listening 9091; then
+        echo -e "  Kinect 3D Vision Bridge  : ${GREEN}RUNNING${NC}  (0.0.0.0:9091)"
+    else
+        echo -e "  Kinect 3D Vision Bridge  : ${RED}STOPPED${NC}"
     fi
     if port_listening 9090; then
         echo -e "  Webots Panda Bridge      : ${GREEN}RUNNING${NC}  (0.0.0.0:9090)"
