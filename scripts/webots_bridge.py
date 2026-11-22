@@ -33,13 +33,13 @@ logger = logging.getLogger("webots_panda_bridge")
 class RobotState:
     def __init__(self):
         self.lock = Lock()
-        # Default ready pose in radians for Franka Panda (7 joints)
-        self.target_joints = [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]
-        self.actual_joints = [0.0] * 7
+        # Default ready pose in radians for Webots Panda PROTO (q5=-1.6 is untwisted neutral; gripper straight DOWN)
+        self.target_joints = [0.0, -0.45, 0.0, -2.20, -1.6, 1.5792, 0.79]
+        self.actual_joints = list(self.target_joints)
         self.target_gripper = 0.04  # Open (0.04m = 4cm)
         self.actual_gripper = 0.04
-        self.target_pose = {"x": 20.0, "y": 15.0, "z": 10.0}
-        self.actual_pose = {"x": 20.0, "y": 15.0, "z": 10.0}
+        self.target_pose = {"x": 38.0, "y": 0.0, "z": 52.0}
+        self.actual_pose = {"x": 38.0, "y": 0.0, "z": 52.0}
         self.emergency_stop = False
         self.status = "NOMINAL"
         self.trajectory_queue = []
@@ -76,42 +76,66 @@ PANDA_JOINT_LIMITS = [
     (-2.8973, 2.8973),   # panda_joint7
 ]
 
-# Official Franka Emika Panda Modified DH parameters (Craig convention): (a_m, d_m, alpha_rad)
-PANDA_MDH = [
-    (0.0,      0.333,  0.0),
-    (0.0,      0.0,   -math.pi / 2.0),
-    (0.0,      0.316,  math.pi / 2.0),
-    (0.0825,   0.0,    math.pi / 2.0),
-    (-0.0825,  0.384, -math.pi / 2.0),
-    (0.0,      0.0,    math.pi / 2.0),
-    (0.088,    0.0,    math.pi / 2.0),
+# Exact Webots R2025a Panda.proto HingeJoint kinematic chain:
+# (axis, anchor, proto_initial_position_q0, endPoint_translation, endPoint_rotation_aa)
+# NOTE: In Cyberbotics Panda.proto, panda_joint5 has initial position -1.6 with untwisted link5 visual,
+# so q5 = -1.6 (NOT 0.0!) is the untwisted planar wrist neutral, and q6_down = q2 - q4 - 0.1708.
+PANDA_Q5_NEUTRAL = -1.6
+PANDA_Q6_DOWN_OFFSET = 0.1708  # exact q4_0 (-1.7708) + q6_0 (+1.6) residual in Panda.proto
+PANDA_HOME_JOINTS = [0.0, -0.45, 0.0, -2.20, PANDA_Q5_NEUTRAL, -0.45 - (-2.20) - PANDA_Q6_DOWN_OFFSET, 0.79]
+
+WEBOTS_PANDA_JOINTS = [
+    ((0.0, 0.0, 1.0),  (0.0, 0.0, 0.14),       0.0,       (0.0, 0.0, 0.333),        None),
+    ((0.0, 1.0, 0.0),  (0.0, 0.0, 0.0),        0.0,       (0.0, 0.0, 0.0),          (-1.0, 0.0, 0.0, 1.570796)),
+    ((0.0, -1.0, 0.0), (0.0, -0.195, 0.0),     0.0,       (0.0, -0.316, 0.0),       (1.0, 0.0, 0.0, 1.570796)),
+    ((0.0, -1.0, 0.0), (0.0825, 0.0, 0.0),    -1.770800,  (0.0825, 0.0, 0.0),       (0.5661098628752397, 0.5828891661867001, -0.5828892202619214, 2.1113368158463413)),
+    ((0.0, 1.0, 0.0),  (-0.0825, 0.125, 0.0), -1.6,       (-0.0825, 0.384, 0.0),    (-1.0, 0.0, 0.0, 1.570796)),
+    ((0.0, -1.0, 0.0), (0.0, 0.0, 0.0),        1.6,       (0.0, 0.0, 0.0),          (0.566110229574146, -0.5828891103953294, 0.582888919910174, 2.111336936951227)),
+    ((0.0, -1.0, 0.0), (0.088, -0.058, 0.0),   0.79,      (0.088, 0.0, 0.0),        (0.8614190923211578, -0.3591359294777342, 0.3591358121139644, 1.7194199439154274)),
 ]
-PANDA_FLANGE_AND_HAND_Z = 0.2104  # 0.107m flange + 0.1034m Panda hand TCP
+PANDA_FLANGE_AND_HAND_Z = 0.2104  # 0.107m panda_link8 + 0.1034m PandaHand TCP
+
+
+def _rot_aa(ax, ang: float) -> np.ndarray:
+    ax = np.asarray(ax, dtype=np.float64)
+    n = float(np.linalg.norm(ax))
+    if n < 1e-12 or abs(ang) < 1e-12:
+        return np.eye(3, dtype=np.float64)
+    x, y, z = ax / n
+    c, s, C = math.cos(ang), math.sin(ang), 1.0 - math.cos(ang)
+    return np.array(
+        [
+            [x * x * C + c,     x * y * C - z * s, x * z * C + y * s],
+            [y * x * C + z * s, y * y * C + c,     y * z * C - x * s],
+            [z * x * C - y * s, z * y * C + x * s, z * z * C + c],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _tf(trans=(0.0, 0.0, 0.0), rot=None) -> np.ndarray:
+    T = np.eye(4, dtype=np.float64)
+    T[:3, 3] = trans
+    if rot is not None:
+        T[:3, :3] = _rot_aa(rot[:3], rot[3])
+    return T
 
 
 def panda_fk(joints: list):
     """
-    Exact 7-DOF Franka Emika Panda Forward Kinematics (Modified DH).
+    Exact 7-DOF Webots Panda.proto Scene-Graph Forward Kinematics.
+    Matches Webots 3D rendering identically (including Panda.proto initial joint offsets).
     Returns:
       pos_m: np.ndarray [x, y, z] in meters in robot base frame (+X forward, +Y left, +Z up)
-      tool_z: np.ndarray [tx, ty, tz] unit vector along gripper pointing axis
+      tool_z: np.ndarray [tx, ty, tz] unit vector along gripper finger pointing axis
     """
     T = np.eye(4, dtype=np.float64)
-    for (a, d, alpha), qi in zip(PANDA_MDH, joints):
-        ct, st = math.cos(qi), math.sin(qi)
-        ca, sa = math.cos(alpha), math.sin(alpha)
-        T = T @ np.array(
-            [
-                [ct, -st, 0.0, a],
-                [st * ca, ct * ca, -sa, -sa * d],
-                [st * sa, ct * sa, ca, ca * d],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-            dtype=np.float64,
-        )
-    T_tcp = np.eye(4, dtype=np.float64)
-    T_tcp[2, 3] = PANDA_FLANGE_AND_HAND_Z
-    T = T @ T_tcp
+    for (axis, anchor, q0, ep_trans, ep_rot), qi in zip(WEBOTS_PANDA_JOINTS, joints):
+        dq = float(qi) - q0
+        T_r = np.eye(4, dtype=np.float64)
+        T_r[:3, :3] = _rot_aa(axis, dq)
+        T = T @ _tf(anchor) @ T_r @ _tf((-anchor[0], -anchor[1], -anchor[2])) @ _tf(ep_trans, ep_rot)
+    T = T @ _tf((0.0, 0.0, PANDA_FLANGE_AND_HAND_Z))
     return T[:3, 3], T[:3, 2]
 
 
@@ -174,15 +198,16 @@ def solve_panda_ik(
     if seed_q is not None and len(seed_q) == 7:
         q = np.array(clamp_panda_joints(seed_q), dtype=np.float64)
     else:
-        q = np.array([az, -0.4, 0.0, -2.2, 0.0, 1.8, 0.785], dtype=np.float64)
+        q = np.array(PANDA_HOME_JOINTS, dtype=np.float64)
 
     q[0] = max(PANDA_JOINT_LIMITS[0][0] + 1e-3, min(PANDA_JOINT_LIMITS[0][1] - 1e-3, az))
     q[2] = 0.0
-    q[4] = 0.0
-    # Exact analytical wrist pitch seed: q6 = q2 - q4 gives straight down (-90 deg); add (pitch_deg + 90)
-    q6_seed = q[1] - q[3] + math.radians(float(pitch_deg) + 90.0)
+    q[4] = PANDA_Q5_NEUTRAL
+    # Exact analytical Webots Panda.proto wrist pitch seed:
+    # q6 = q2 - q4 - 0.1708 gives straight down (-90 deg); subtract/add delta based on sign of joint6 axis
+    q6_seed = q[1] - q[3] - PANDA_Q6_DOWN_OFFSET - math.radians(float(pitch_deg) + 90.0)
     q[5] = max(PANDA_JOINT_LIMITS[5][0] + 1e-3, min(PANDA_JOINT_LIMITS[5][1] - 1e-3, q6_seed))
-    q[6] = 0.785
+    q[6] = 0.79
 
     active = [0, 1, 3, 5]
     eps = 1e-4
@@ -220,7 +245,7 @@ def solve_gripper_orientation(
     Preserves the arm's current position cleanly using exact q6 = q2 - q4 + (pitch_deg + 90 deg) when in range,
     and automatically adjusts elbow/shoulder if wrist limit would otherwise clip.
     """
-    q = list(clamp_panda_joints(current_q if len(current_q) == 7 else [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]))
+    q = list(clamp_panda_joints(current_q if len(current_q) == 7 else PANDA_HOME_JOINTS))
     d_norm = str(direction or "").strip().lower()
 
     # Optional horizontal yaw (left/right/front/back)
@@ -241,40 +266,48 @@ def solve_gripper_orientation(
     elif pitch_deg is None:
         pitch_deg = -90.0
 
-    # Reset coupled roll joints so planar pitch kinematics are exact
+    # Keep untwisted Webots Panda.proto planar wrist (q3=0, q5=-1.6)
     q[2] = 0.0
-    q[4] = 0.0
+    q[4] = PANDA_Q5_NEUTRAL
     target_pitch = max(-90.0, min(90.0, float(pitch_deg)))
-    desired_q6 = q[1] - q[3] + math.radians(target_pitch + 90.0)
-    lo6, hi6 = PANDA_JOINT_LIMITS[5]
-
-    if (lo6 + 0.02) <= desired_q6 <= (hi6 - 0.02):
-        # Pure wrist pitch: exact 0.0° orientation error without swinging the whole arm
-        q[5] = desired_q6
-        return clamp_panda_joints(q)
-
-    # Wrist hit its physical limit (e.g. pointing straight UP with deeply bent elbow):
-    # analytically satisfy q6 = q2 - q4 + delta within joint limits while staying close to current q2/q4!
+    # In Webots Panda.proto (q5=-1.6): increasing q6 pitches the gripper forward->up (+pitch),
+    # and q6 = q2 - q4 - 0.1708 points straight DOWN (-90 deg).
     delta = math.radians(target_pitch + 90.0)
-    if desired_q6 > (hi6 - 0.02):
-        # Need q2 - q4 <= (hi6 - 0.05) - delta (straighten elbow q4 toward -0.45 and lean q2 back slightly)
-        max_diff = (hi6 - 0.05) - delta
-        q4_new = max(PANDA_JOINT_LIMITS[3][0] + 0.02, min(-0.45, q[1] - max_diff))
-        q2_new = max(PANDA_JOINT_LIMITS[1][0] + 0.02, min(PANDA_JOINT_LIMITS[1][1] - 0.02, q4_new + max_diff))
-        q[1] = q2_new
-        q[3] = q4_new
-        q[5] = q[1] - q[3] + delta
-        return clamp_panda_joints(q)
-    elif desired_q6 < (lo6 + 0.02):
-        # Need q2 - q4 >= (lo6 + 0.05) - delta
-        min_diff = (lo6 + 0.05) - delta
-        q4_new = max(PANDA_JOINT_LIMITS[3][0] + 0.02, min(-0.45, q[1] - min_diff))
-        q2_new = max(PANDA_JOINT_LIMITS[1][0] + 0.02, min(PANDA_JOINT_LIMITS[1][1] - 0.02, q4_new + min_diff))
-        q[1] = q2_new
-        q[3] = q4_new
-        q[5] = q[1] - q[3] + delta
-        return clamp_panda_joints(q)
-    return clamp_panda_joints(q)
+    # Test both +delta and -delta via exact FK to pick the exact sign that matches Webots's joint6 axis!
+    lo6, hi6 = PANDA_JOINT_LIMITS[5]
+    cand_plus = q[1] - q[3] - PANDA_Q6_DOWN_OFFSET + delta
+    cand_minus = q[1] - q[3] - PANDA_Q6_DOWN_OFFSET - delta
+    az = q[0]
+    elev = math.radians(target_pitch)
+    target_tz = np.array([math.cos(elev) * math.cos(az), math.cos(elev) * math.sin(az), math.sin(elev)])
+
+    best_q = None
+    best_err = 999.0
+    for sign_delta in (+delta, -delta):
+        q_try = list(q)
+        desired_q6 = q_try[1] - q_try[3] - PANDA_Q6_DOWN_OFFSET + sign_delta
+        if (lo6 + 0.02) <= desired_q6 <= (hi6 - 0.02):
+            q_try[5] = desired_q6
+        else:
+            # Adjust elbow/shoulder analytically so q6 stays inside [lo6, hi6]
+            if desired_q6 > (hi6 - 0.02):
+                max_diff = (hi6 - 0.05) + PANDA_Q6_DOWN_OFFSET - sign_delta
+                q4_new = max(PANDA_JOINT_LIMITS[3][0] + 0.02, min(-0.45, q_try[1] - max_diff))
+                q2_new = max(PANDA_JOINT_LIMITS[1][0] + 0.02, min(PANDA_JOINT_LIMITS[1][1] - 0.02, q4_new + max_diff))
+            else:
+                min_diff = (lo6 + 0.05) + PANDA_Q6_DOWN_OFFSET - sign_delta
+                q4_new = max(PANDA_JOINT_LIMITS[3][0] + 0.02, min(-0.45, q_try[1] - min_diff))
+                q2_new = max(PANDA_JOINT_LIMITS[1][0] + 0.02, min(PANDA_JOINT_LIMITS[1][1] - 0.02, q4_new + min_diff))
+            q_try[1] = q2_new
+            q_try[3] = q4_new
+            q_try[5] = q_try[1] - q_try[3] - PANDA_Q6_DOWN_OFFSET + sign_delta
+        q_try = clamp_panda_joints(q_try)
+        _, tz = panda_fk(q_try)
+        err = float(np.linalg.norm(tz - target_tz))
+        if err < best_err:
+            best_err = err
+            best_q = q_try
+    return best_q if best_q is not None else clamp_panda_joints(q)
 
 
 class BridgeHTTPHandler(BaseHTTPRequestHandler):
@@ -453,7 +486,7 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
             dst = max(0, min(2, dst))
 
             def make_q(joint_triple):
-                return [0.0, float(joint_triple[0]), 0.0, float(joint_triple[1]), 0.0, float(joint_triple[2]), 0.785]
+                return [0.0, float(joint_triple[0]), 0.0, float(joint_triple[1]), PANDA_Q5_NEUTRAL, float(joint_triple[2]), 0.79]
 
             # Custom elevation for stacking block on top of target
             place_pos = list(BLOCK_POSITIONS[dst])
@@ -471,7 +504,7 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
                 ({"joints": make_q(place_pos), "gripper": 0.012, "desc": "Descend to stack"}, 30),
                 ({"joints": make_q(place_pos), "gripper": 0.025, "desc": "Release gripper"}, 20),
                 ({"joints": make_q(BLOCK_CLEARINGS[dst]), "gripper": 0.025, "desc": "Retract up"}, 30),
-                ({"joints": [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785], "gripper": 0.04, "desc": "Return home"}, 40),
+                ({"joints": list(PANDA_HOME_JOINTS), "gripper": 0.04, "desc": "Return home"}, 40),
             ]
             with state.lock:
                 state.trajectory_queue = waypoints

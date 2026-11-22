@@ -83,7 +83,7 @@ class WebotsRobot(BaseRobot):
         if isinstance(cur_joints, list) and len(cur_joints) == 7:
             joints_payload = [float(j) for j in cur_joints]
         else:
-            joints_payload = [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]
+            joints_payload = [0.0, -0.45, 0.0, -2.20, -1.6, 1.5792, 0.79]
         joints_payload[idx] = rad
         joints_payload = [
             max(joint_limits[i][0], min(joint_limits[i][1], joints_payload[i]))
