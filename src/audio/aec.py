@@ -212,14 +212,22 @@ def calibrate_audio_delay(
 
     mic_rec = None
     if q_use is not None:
-        # Flush stale mic audio right before triggering playback so t=0 aligns cleanly
-        while not q_use.empty():
-            try:
-                q_use.get_nowait()
-            except Exception:
-                break
+        def _flush_q():
+            while not q_use.empty():
+                try:
+                    q_use.get_nowait()
+                except Exception:
+                    break
 
-        _universal_audio_play(probe, 16000, blocking=False, volume_scale=0.95 if is_tv else 0.85)
+        _flush_q()
+        _universal_audio_play(
+            probe,
+            16000,
+            blocking=False,
+            volume_scale=0.95 if is_tv else 0.85,
+            on_before_spawn=_flush_q,
+            native_48k=True,
+        )
 
         target_samples = int(round(eff_record_s * 16000))
         chunks = []

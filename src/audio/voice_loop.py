@@ -269,7 +269,9 @@ def run_voice_loop(
             ch0 = indata.flatten()
 
         if decimation > 1:
-            ch0_16k = ch0[::decimation]
+            # Anti-aliased boxcar decimation (48kHz -> 16kHz) prevents high-frequency foldover into AEC
+            trim = (len(ch0) // decimation) * decimation
+            ch0_16k = ch0[:trim].reshape(-1, decimation).mean(axis=1).astype(np.float32)
         else:
             ch0_16k = ch0
 

@@ -636,13 +636,42 @@ def get_tts_volume_scale() -> float:
     return round(((float(_tts_volume_percent) / 100.0) ** 1.4) * 2.4, 4)
 
 
-def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, volume_scale: Optional[float] = None):
+_cached_aplay_list: Optional[str] = None
+
+
+def _get_aplay_list_cached() -> str:
+    """Caches `aplay -l` output to eliminate 30-120ms subprocess spawn jitter before playback."""
+    global _cached_aplay_list
+    if _cached_aplay_list is not None:
+        return _cached_aplay_list
+    import shutil
+    import subprocess
+    if not shutil.which("aplay"):
+        _cached_aplay_list = ""
+        return ""
+    try:
+        res = subprocess.run(["aplay", "-l"], capture_output=True, text=True, timeout=1.0)
+        _cached_aplay_list = res.stdout or ""
+    except Exception:
+        _cached_aplay_list = ""
+    return _cached_aplay_list
+
+
+def _universal_audio_play(
+    samples: np.ndarray,
+    sr: int,
+    blocking: bool = True,
+    volume_scale: Optional[float] = None,
+    on_before_spawn=None,
+    native_48k: bool = False,
+):
     """
     Universal speaker playback helper:
     1. Scales audio using dynamic TTS speaker volume with tanh soft-limiting for clean loudness on MAX98357A.
-    2. On Raspberry Pi (I2S voicehat), routes via ALSA default (dmix mixing pipeline) to mix cleanly with media without device contention.
-    3. Falls back to sounddevice on desktop.
-    Supports instant interruption via stop_speaking().
+    2. On Raspberry Pi (I2S voicehat / HDMI), routes via ALSA default (dmix) or sysdefault:CARD=vc4hdmi0.
+       When native_48k=True, resamples to exact 48 kHz before writing WAV to avoid ALSA plug linear resampling drift.
+    3. Invokes optional on_before_spawn() right before Popen so AEC queues flush with zero file-write jitter.
+    4. Falls back to sounddevice on desktop.
     """
     global _current_playback_proc, _current_playback_file, _is_speaking_flag, _stop_event
     if len(samples) == 0:
@@ -657,7 +686,22 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
     driven = samples * volume_scale
     # Soft-limit high gain to maximize perceived loudness without harsh square-wave clipping
     scaled = np.tanh(driven) * 0.96 if volume_scale > 0.50 else np.clip(driven, -0.96, 0.96)
-    s16 = (scaled * 32767).astype(np.int16)
+
+    play_sr = int(sr)
+    play_samples = scaled
+    if native_48k and play_sr != 48000:
+        try:
+            from math import gcd
+            import scipy.signal
+            g = gcd(48000, play_sr)
+            play_samples = scipy.signal.resample_poly(scaled, 48000 // g, play_sr // g).astype(np.float32)
+            play_samples = np.clip(play_samples, -0.98, 0.98)
+            play_sr = 48000
+        except Exception:
+            play_samples = scaled
+            play_sr = int(sr)
+
+    s16 = (play_samples * 32767).astype(np.int16)
 
     import os
     import shutil
@@ -668,8 +712,7 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
     played_via_alsa = False
     if shutil.which("aplay"):
         try:
-            res = subprocess.run(["aplay", "-l"], capture_output=True, text=True, timeout=1.0)
-            aplay_out = res.stdout or ""
+            aplay_out = _get_aplay_list_cached()
             alsa_device = None
             if _audio_output_target == "tv":
                 hdmi_dev = _detect_hdmi_alsa_device()
@@ -689,11 +732,17 @@ def _universal_audio_play(samples: np.ndarray, sr: int, blocking: bool = True, v
                 with wave.open(tmp_path, "wb") as wf:
                     wf.setnchannels(2)
                     wf.setsampwidth(2)
-                    wf.setframerate(sr)
+                    wf.setframerate(play_sr)
                     wf.writeframes(stereo.tobytes())
 
                 _current_playback_file = tmp_path
                 cmd = ["aplay", "-D", alsa_device, "-q", tmp_path]
+                # Flush AEC capture queue right before spawning aplay (zero WAV-write / aplay -l jitter!)
+                if callable(on_before_spawn):
+                    try:
+                        on_before_spawn()
+                    except Exception:
+                        pass
                 proc = subprocess.Popen(cmd)
                 _current_playback_proc = proc
 
@@ -823,14 +872,15 @@ def play_speech_with_barge_in(
         if len(seg) > 0:
             tts_env_frames[fi] = float(np.sqrt(np.mean(np.square(seg))))
 
-    # 3. Flush both audio queues right before starting playback so t=0 aligns cleanly
-    for q_obj in (audio_q, raw_audio_q):
-        if q_obj is not None:
-            while not q_obj.empty():
-                try:
-                    q_obj.get_nowait()
-                except Exception:
-                    break
+    # 3. Flush both audio queues right before aplay spawns (after 48kHz WAV write completes!)
+    def _flush_capture_queues():
+        for q_obj in (audio_q, raw_audio_q):
+            if q_obj is not None:
+                while not q_obj.empty():
+                    try:
+                        q_obj.get_nowait()
+                    except Exception:
+                        break
 
     # 4. Thoroughly purge detector & VAD sliding windows
     if detector is not None:
@@ -841,9 +891,17 @@ def play_speech_with_barge_in(
         except Exception:
             pass
 
-    # 5. Start non-blocking playback
+    # 5. Start non-blocking playback at native 48 kHz (exact match to I2S hardware clock)
+    _flush_capture_queues()
     play_start = time.perf_counter()
-    _universal_audio_play(samples, sample_rate, blocking=False, volume_scale=volume_scale)
+    _universal_audio_play(
+        samples,
+        sample_rate,
+        blocking=False,
+        volume_scale=volume_scale,
+        on_before_spawn=_flush_capture_queues,
+        native_48k=use_aec,
+    )
 
     # Brief yield for subprocess spawn (keep raw_audio_q intact when AEC is active for sample-accurate t=0!)
     if not use_aec:
@@ -1055,27 +1113,28 @@ def play_speech_with_barge_in(
                                 raw_cal_chunks.append(raw_f32)
                                 total_cal = sum(len(c) for c in raw_cal_chunks)
                                 if cal_entry is not None:
-                                    # Calibrated output: lock fast once mic buffer passes calibrated lag + 240ms of speech
+                                    # Calibrated output: wait until calibrated lag + 480ms of real speech overlap
                                     cal_lag_ms = float(cal_entry.get("lag_ms", 120.0))
-                                    target_cal = max(1280 * 4, int((cal_lag_ms + 240.0) * 16.0))
+                                    target_cal = max(1280 * 6, int((cal_lag_ms + 480.0) * 16.0))
                                     if total_cal >= target_cal:
                                         mic_cal = np.concatenate(raw_cal_chunks)
-                                        # Tight ±55ms fine search around calibrated delay absorbs aplay spawn jitter cleanly
-                                        min_ms = max(0.0, cal_lag_ms - 55.0)
-                                        max_ms = cal_lag_ms + 55.0
+                                        # Wide enough (±120ms) to absorb aplay jitter while anchored near calibrated lag
+                                        min_ms = max(0.0, cal_lag_ms - 120.0)
+                                        max_ms = cal_lag_ms + 180.0
                                         fine_lag, fine_conf = estimate_playback_lag(
                                             mic_cal,
                                             ref_16k,
                                             min_lag_ms=min_ms,
                                             max_lag_ms=max_ms,
                                         )
-                                        if fine_conf >= 0.10:
+                                        if fine_conf >= 0.14:
                                             aec_est_lag = fine_lag
                                             aec_lag_conf = fine_conf
                                         else:
                                             aec_est_lag = int(cal_entry["lag_samples"])
                                             aec_lag_conf = float(cal_entry.get("confidence", 0.5))
-                                        aec_ref_offset = aec_est_lag - 240
+                                        # 40ms (640-sample) causal lead inside SpeexDSP's 128ms MDF filter tail
+                                        aec_ref_offset = aec_est_lag - 640
                                         aec_locked = True
                                     else:
                                         continue
@@ -1088,14 +1147,14 @@ def play_speech_with_barge_in(
                                             mic_cal,
                                             ref_16k,
                                             min_lag_ms=0.0,
-                                            max_lag_ms=650.0 if _audio_output_target == "tv" else 280.0,
+                                            max_lag_ms=650.0 if _audio_output_target == "tv" else 300.0,
                                         )
                                         if lag_conf < 0.12 and not aec_retried and len(ref_16k) > target_cal:
                                             aec_retried = True
                                             continue
                                         aec_est_lag = est_lag
                                         aec_lag_conf = lag_conf
-                                        aec_ref_offset = est_lag - 240
+                                        aec_ref_offset = est_lag - 640
                                         aec_locked = True
                                     else:
                                         continue
