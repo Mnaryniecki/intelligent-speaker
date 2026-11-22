@@ -227,6 +227,7 @@ def calibrate_audio_delay(
             volume_scale=0.95 if is_tv else 0.85,
             on_before_spawn=_flush_q,
             native_48k=True,
+            hdmi_wakeup=False,
         )
 
         target_samples = int(round(eff_record_s * 16000))

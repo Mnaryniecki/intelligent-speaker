@@ -657,6 +657,17 @@ def _get_aplay_list_cached() -> str:
     return _cached_aplay_list
 
 
+def _prepend_hdmi_wakeup(samples: np.ndarray, sr: int, duration_s: float = 0.50) -> np.ndarray:
+    """
+    Prepends an ultra-quiet (-46 dBFS) wake-up lead-in when outputting over HDMI TV
+    so the TV's IEC958 audio decoder unlocks before the first spoken word arrives.
+    """
+    n_pre = max(1, int(round(duration_s * sr)))
+    t_pre = np.linspace(0.0, duration_s, n_pre, endpoint=False, dtype=np.float32)
+    wake = (np.sin(2.0 * np.pi * 200.0 * t_pre) * 0.005).astype(np.float32)
+    return np.concatenate([wake, np.asarray(samples, dtype=np.float32)])
+
+
 def _universal_audio_play(
     samples: np.ndarray,
     sr: int,
@@ -664,12 +675,14 @@ def _universal_audio_play(
     volume_scale: Optional[float] = None,
     on_before_spawn=None,
     native_48k: bool = False,
+    hdmi_wakeup: bool = True,
 ):
     """
     Universal speaker playback helper:
     1. Scales audio using dynamic TTS speaker volume with tanh soft-limiting for clean loudness on MAX98357A.
     2. On Raspberry Pi (I2S voicehat / HDMI), routes via ALSA default (dmix) or sysdefault:CARD=vc4hdmi0.
-       When native_48k=True, resamples to exact 48 kHz before writing WAV to avoid ALSA plug linear resampling drift.
+       When outputting to HDMI TV with hdmi_wakeup=True, prepends a 500ms near-silent wake-up lead-in
+       so the TV unmutes its HDMI audio decoder before the first syllable.
     3. Invokes optional on_before_spawn() right before Popen so AEC queues flush with zero file-write jitter.
     4. Falls back to sounddevice on desktop.
     """
@@ -686,6 +699,8 @@ def _universal_audio_play(
     driven = samples * volume_scale
     # Soft-limit high gain to maximize perceived loudness without harsh square-wave clipping
     scaled = np.tanh(driven) * 0.96 if volume_scale > 0.50 else np.clip(driven, -0.96, 0.96)
+    if _audio_output_target == "tv" and hdmi_wakeup:
+        scaled = _prepend_hdmi_wakeup(scaled, int(sr), duration_s=0.50)
 
     play_sr = int(sr)
     play_samples = scaled
@@ -836,7 +851,8 @@ def play_speech_with_barge_in(
 
     # 2. Prepare exact 16 kHz outgoing playback reference waveform (matches what goes to aplay)
     eff_scale = get_tts_volume_scale() if volume_scale is None else float(volume_scale)
-    driven_ref = samples * eff_scale
+    play_input = _prepend_hdmi_wakeup(samples, sample_rate, duration_s=0.50) if _audio_output_target == "tv" else samples
+    driven_ref = play_input * eff_scale
     scaled_ref = np.tanh(driven_ref) * 0.96 if eff_scale > 0.50 else np.clip(driven_ref, -0.96, 0.96)
 
     use_aec = bool(raw_audio_q is not None and vad is not None and enable_speech_barge_in)
@@ -895,12 +911,13 @@ def play_speech_with_barge_in(
     _flush_capture_queues()
     play_start = time.perf_counter()
     _universal_audio_play(
-        samples,
+        play_input,
         sample_rate,
         blocking=False,
         volume_scale=volume_scale,
         on_before_spawn=_flush_capture_queues,
         native_48k=use_aec,
+        hdmi_wakeup=False,
     )
 
     # Brief yield for subprocess spawn (keep raw_audio_q intact when AEC is active for sample-accurate t=0!)
