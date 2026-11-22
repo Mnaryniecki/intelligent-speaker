@@ -682,7 +682,7 @@ class DeviceControlService:
             return {"success": True, "enabled": False, "message": "HDMI output shut down."}
 
         # Enable / wake HDMI output:
-        # 1. Restore DRM connector hotplug detection
+        # 1. Restore DRM connector hotplug detection & restart kiosk so vc4 re-probes EDID
         for st_path in drm_statuses:
             try:
                 subprocess.run(
@@ -692,7 +692,24 @@ class DeviceControlService:
             except Exception as exc:
                 logger.warning(f"Failed restoring {st_path}: {exc}")
 
-        # 2. Wait for TV EDID / CEC physical address, then wake TV & switch active source to J.A.R.V.I.S.
+        try:
+            subprocess.run(
+                ["sudo", "-n", "systemctl", "start", "jarvis-kiosk.service"],
+                capture_output=True, text=True, timeout=5.0, check=False,
+            )
+        except Exception as exc:
+            logger.warning(f"Failed starting jarvis-kiosk.service: {exc}")
+
+        # 2. Always transmit CEC IMAGE_VIEW_ON (works even when TV drops EDID in standby -> phys_addr f.f.f.f!)
+        try:
+            subprocess.run(
+                ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--image-view-on"],
+                capture_output=True, text=True, timeout=3.0, check=False,
+            )
+        except Exception as exc:
+            logger.debug(f"Initial HDMI-CEC wake skipped: {exc}")
+
+        # 3. Once TV wakes and exposes EDID Physical Address (e.g. 2.0.0.0), register J.A.R.V.I.S. and claim active source
         phys_addr = self._ensure_cec_playback(wait_edid_s=2.5)
         if phys_addr:
             try:
@@ -705,16 +722,7 @@ class DeviceControlService:
                     capture_output=True, text=True, timeout=3.0, check=False,
                 )
             except Exception as exc:
-                logger.debug(f"HDMI-CEC wake skipped: {exc}")
-
-        # 3. Restart the 3D HUD TV kiosk
-        try:
-            subprocess.run(
-                ["sudo", "-n", "systemctl", "start", "jarvis-kiosk.service"],
-                capture_output=True, text=True, timeout=5.0, check=False,
-            )
-        except Exception as exc:
-            logger.warning(f"Failed starting jarvis-kiosk.service: {exc}")
+                logger.debug(f"HDMI-CEC active-source skipped: {exc}")
 
         return {"success": True, "enabled": True, "phys_addr": phys_addr, "message": "HDMI output turned back on."}
 
@@ -744,26 +752,30 @@ class DeviceControlService:
             except Exception:
                 pass
 
-        phys_addr = self._ensure_cec_playback(wait_edid_s=2.5)
-        if not phys_addr:
-            return {"success": False, "on": on, "message": "HDMI-CEC could not reach the TV. Check the HDMI connection."}
-
         if on:
-            subprocess.run(
-                ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--image-view-on"],
-                capture_output=True, text=True, timeout=3.0, check=False,
-            )
-            subprocess.run(
-                ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--active-source", f"phys-addr={phys_addr}"],
-                capture_output=True, text=True, timeout=3.0, check=False,
-            )
             subprocess.run(
                 ["sudo", "-n", "systemctl", "start", "jarvis-kiosk.service"],
                 capture_output=True, text=True, timeout=5.0, check=False,
             )
+            # Send IMAGE_VIEW_ON unconditionally first so a sleeping TV that drops EDID still wakes up
+            subprocess.run(
+                ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--image-view-on"],
+                capture_output=True, text=True, timeout=3.0, check=False,
+            )
+            phys_addr = self._ensure_cec_playback(wait_edid_s=2.5)
+            if phys_addr:
+                subprocess.run(
+                    ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--image-view-on"],
+                    capture_output=True, text=True, timeout=3.0, check=False,
+                )
+                subprocess.run(
+                    ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--active-source", f"phys-addr={phys_addr}"],
+                    capture_output=True, text=True, timeout=3.0, check=False,
+                )
             return {"success": True, "on": True, "phys_addr": phys_addr, "message": "TV turned on and switched to Jarvis."}
 
         # Standby / Power OFF TV
+        phys_addr = self._ensure_cec_playback(wait_edid_s=1.0)
         subprocess.run(
             ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--standby"],
             capture_output=True, text=True, timeout=3.0, check=False,
