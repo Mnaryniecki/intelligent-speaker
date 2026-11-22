@@ -1116,13 +1116,13 @@ class HybridRouter:
             "why is", "why are", "why does", "why do",
             "where is", "where are",
             "when was", "when is",
-            "how does", "how do", "how is",
+            "how does", "how do", "how is", "how far", "how high", "how low", "how close", "how much", "how many",
             "tell me a joke", "tell me a story", "tell me about",
             "explain ", "describe ", "define "
         )
         if any(p.startswith(start) for start in info_starts):
             # If the informational question explicitly asks for a physical robot/device/speaker query, re-enable
-            if not any(cue in p for cue in ("move", "arm", "gripper", "claw", "position", "play", "set timer", "song", "music", "device", "calendar", "timer", "schedule", "tablet", "video", "phone")):
+            if not any(cue in p for cue in ("move", "orient", "point", "tilt", "pick", "stack", "open", "close", "play", "set timer", "song", "music", "device", "calendar", "timer", "schedule", "tablet", "video", "phone")):
                 return False
 
         if "give me a long sentence" in p or "give me a sentence" in p:
@@ -1510,15 +1510,21 @@ class HybridRouter:
                     # No valid actions. If content is empty (because the model emitted an invalid tool call)
                     # or content was solely raw JSON/tool syntax, query the LLM for a natural conversational reply
                     clean_content = content.strip()
-                    is_raw_tool = any(t in clean_content for t in known_tools) and (
-                        clean_content.startswith("{") or clean_content.startswith("[") or "(" in clean_content
+                    is_raw_json_blob = (
+                        clean_content.startswith("{")
+                        or clean_content.startswith("[")
+                        or ("\"name\"" in clean_content and "\"arguments\"" in clean_content)
+                        or "```json" in clean_content.lower()
+                    )
+                    is_raw_tool = is_raw_json_blob or (
+                        any(t in clean_content for t in known_tools) and "(" in clean_content
                     )
                     if not clean_content or is_raw_tool:
                         try:
                             followup = client.chat(
                                 model=self.lan_model,
                                 messages=[
-                                    {"role": "system", "content": system_msg},
+                                    {"role": "system", "content": system_msg + "\nReply in plain spoken English ONLY (never output JSON or tool syntax)."},
                                     {"role": "user", "content": prompt}
                                 ],
                                 options={"temperature": 0.5},
@@ -1526,8 +1532,8 @@ class HybridRouter:
                             )
                             clean_content = followup.get("message", {}).get("content", "").strip()
                         except Exception:
-                            clean_content = "All systems operational. How can I assist you?"
-                    ctx.response_text = clean_content if clean_content else "All systems operational. How can I assist you?"
+                            clean_content = "I couldn't formulate a spoken reply for that."
+                    ctx.response_text = clean_content if (clean_content and not clean_content.startswith("{")) else "I couldn't formulate a spoken reply for that."
 
         except Exception:
             ctx.response_text = "Processed request successfully."
