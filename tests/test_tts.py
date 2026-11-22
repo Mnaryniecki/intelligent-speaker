@@ -405,6 +405,20 @@ def test_sync_shairport_delegates_to_shared_hdmi_mixer_when_present(monkeypatch)
     assert called == ["speaker"]
 
 
+def test_match_barge_in_keyword_limits_interruption():
+    from src.audio.tts import _match_barge_in_keyword
+
+    assert _match_barge_in_keyword("Hey Jarvis") == "jarvis"
+    assert _match_barge_in_keyword("Jarvis, wait") == "jarvis"
+    assert _match_barge_in_keyword("stop!") == "stop"
+    assert _match_barge_in_keyword("no, stop talking") == "no"
+    # Ambient room chatter must NOT trigger barge-in
+    assert _match_barge_in_keyword("wow look at the robot arm moving") is None
+    assert _match_barge_in_keyword("that is so cool") is None
+    assert _match_barge_in_keyword("another thing to know") is None  # 'know' != 'no'
+
+
+
 
 
 

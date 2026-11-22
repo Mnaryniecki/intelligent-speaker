@@ -89,6 +89,12 @@ class AudioCalibrateRequest(BaseModel):
     target: Optional[str] = None
 
 
+class LanguageRequest(BaseModel):
+    language: str
+    auto_install: bool = True
+    force: bool = False
+
+
 @app.get("/")
 def get_index():
     """Serves the J.A.R.V.I.S. 3D point cloud dashboard."""
@@ -252,6 +258,7 @@ def get_system_state() -> Dict[str, Any]:
         "mic_telemetry": getattr(router, "mic_telemetry", {}),
         "lan_enabled": getattr(router, "lan_enabled", True),
         "audio_output": get_audio_output(),
+        "active_language": (lambda: __import__("src.services.language_manager", fromlist=["get_language_manager"]).get_language_manager().get_active_language())(),
         "aec_calibration": load_aec_calibration(),
         "last_query": getattr(router, "last_query_text", ""),
         "last_response": getattr(router, "last_response_text", ""),
@@ -318,6 +325,28 @@ def calibrate_audio_delay_endpoint(req: Optional[AudioCalibrateRequest] = None) 
     """Runs active chirp calibration to measure exact acoustic round-trip delay for AEC."""
     target = req.target if req else None
     return calibrate_audio_delay(output_target=target)
+
+
+@app.get("/api/languages")
+def list_languages_endpoint() -> Dict[str, Any]:
+    """Lists available and installed J.A.R.V.I.S. language packs."""
+    from ..services.language_manager import get_language_manager
+    mgr = get_language_manager()
+    return {"active": mgr.get_active_language(), "languages": mgr.list_languages()}
+
+
+@app.post("/api/languages/install")
+def install_language_endpoint(req: LanguageRequest) -> Dict[str, Any]:
+    """Downloads and installs a Piper ONNX voice pack for the requested language."""
+    from ..services.language_manager import get_language_manager
+    return get_language_manager().install_language(req.language, force=req.force)
+
+
+@app.post("/api/languages/select")
+def select_language_endpoint(req: LanguageRequest) -> Dict[str, Any]:
+    """Switches active STT, Piper TTS, and LLM language live (auto-installing if enabled)."""
+    from ..services.language_manager import get_language_manager
+    return get_language_manager().set_active_language(req.language, auto_install=req.auto_install)
 
 
 # Mount static assets (CSS, JS, fonts)

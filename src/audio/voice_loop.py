@@ -554,6 +554,8 @@ def run_voice_loop(
                             router.voice_state = "IDLE"
                     else:
                         print(f"\n🗣️  User Query: \"{user_text}\" (STT latency: {stt_latency:.0f}ms)")
+                        if router is not None:
+                            router.last_query_text = user_text
 
                         # Route query through Cognitive Router
                         ctx = router.process_query(user_text)
@@ -576,6 +578,7 @@ def run_voice_loop(
                                     router.voice_state = "SPEAKING"
                                 try:
                                     from src.audio.tts import speak_streaming_with_barge_in
+                                    from src.services.language_manager import get_language_manager
                                     barge_res = speak_streaming_with_barge_in(
                                         tts,
                                         ctx.response_text,
@@ -587,11 +590,16 @@ def run_voice_loop(
                                         allow_keyboard_interrupt=True,
                                         enable_speech_barge_in=True,
                                         raw_rms_getter=lambda: latest_raw_rms[0],
+                                        stt=stt,
+                                        barge_in_keywords=get_language_manager().get_active_barge_in_keywords(),
                                     )
                                     if barge_res.get("barge_in"):
                                         pending_barge_in = True
                                         pending_speech_barge_in = bool(barge_res.get("speech_barge_in"))
                                         pending_barge_pre_roll = barge_res.get("pre_roll")
+                                        continue
+                                    if barge_res.get("stop_only"):
+                                        ctx = None
                                         continue
                                 except Exception as tts_err:
                                     print(f"⚠️ TTS error: {tts_err}")
@@ -685,6 +693,8 @@ def run_voice_loop(
                         continue
 
                     print(f"\n🗣️  User Follow-up: \"{follow_up_text}\" (STT latency: {stt_lat:.0f}ms)")
+                    if router is not None:
+                        router.last_query_text = follow_up_text
 
                     # Check for explicit conversation termination words
                     lower_f = follow_up_text.strip().lower()
@@ -733,6 +743,7 @@ def run_voice_loop(
                                 router.voice_state = "SPEAKING"
                             try:
                                 from src.audio.tts import speak_streaming_with_barge_in
+                                from src.services.language_manager import get_language_manager
                                 barge_res = speak_streaming_with_barge_in(
                                     tts,
                                     ctx.response_text,
@@ -744,11 +755,16 @@ def run_voice_loop(
                                     allow_keyboard_interrupt=True,
                                     enable_speech_barge_in=True,
                                     raw_rms_getter=lambda: latest_raw_rms[0],
+                                    stt=stt,
+                                    barge_in_keywords=get_language_manager().get_active_barge_in_keywords(),
                                 )
                                 if barge_res.get("barge_in"):
                                     pending_barge_in = True
                                     pending_speech_barge_in = bool(barge_res.get("speech_barge_in"))
                                     pending_barge_pre_roll = barge_res.get("pre_roll")
+                                    follow_up_active = False
+                                    break
+                                if barge_res.get("stop_only"):
                                     follow_up_active = False
                                     break
                             except Exception as e:

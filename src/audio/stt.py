@@ -93,6 +93,7 @@ class WhisperTranscriber:
 
         self.default_language = audio_cfg.get("whisper_language", "en") if 'audio_cfg' in locals() else "en"
         self.default_beam_size = int(audio_cfg.get("whisper_beam_size", 5)) if 'audio_cfg' in locals() else 5
+        self.custom_initial_prompt: Optional[str] = None
 
         self.model_size = model_size
         self.device = device or "cpu"
@@ -100,6 +101,13 @@ class WhisperTranscriber:
 
         self._model = None
         logger.info(f"Initialized WhisperTranscriber (model={self.model_size}, device={self.device}, compute={self.compute_type})")
+
+    def set_language(self, language_code: Optional[str], initial_prompt: Optional[str] = None) -> None:
+        """Updates the active Whisper transcription language (e.g. 'en', 'pl', 'de', or None for auto-detect)."""
+        code = str(language_code).strip().lower() if language_code else None
+        self.default_language = None if code in (None, "", "auto") else code
+        self.custom_initial_prompt = initial_prompt
+        logger.info(f"WhisperTranscriber active language set to: {self.default_language or 'auto'}")
 
     @property
     def model(self):
@@ -136,8 +144,11 @@ class WhisperTranscriber:
         Uses beam_size=5 and disables vad_filter clipping to guarantee accurate transcription.
         """
         tmp_file_path = None
-        target_lang = language or getattr(self, "default_language", "en")
+        target_lang = language if language is not None else getattr(self, "default_language", "en")
+        if isinstance(target_lang, str) and target_lang.strip().lower() in ("", "auto"):
+            target_lang = None
         target_beam = beam_size or getattr(self, "default_beam_size", 5)
+        effective_prompt = getattr(self, "custom_initial_prompt", None) or initial_prompt
 
         try:
             import numpy as np
@@ -165,7 +176,7 @@ class WhisperTranscriber:
                 input_source,
                 language=target_lang,
                 beam_size=target_beam,
-                initial_prompt=initial_prompt,
+                initial_prompt=effective_prompt,
                 vad_filter=vad_filter,
                 temperature=0.0,
                 repetition_penalty=1.2,

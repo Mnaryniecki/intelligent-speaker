@@ -214,6 +214,27 @@ class DeterministicClassifier:
             r"\b(?:lan\s+reasoning|host\s+server|ollama)\s+off\b",
             re.IGNORECASE
         )
+        # 4b. Multi-Language Pack Installation & Switching Patterns
+        _lang_names = (
+            r"english|polish|polski|polsku|german|deutsch|niemiecki|spanish|español|espanol|hiszpański|"
+            r"french|français|francais|francuski|italian|italiano|włoski|ukrainian|ukraiński|"
+            r"czech|čeština|cestina|czeski|dutch|nederlands|portuguese|português|portugues|"
+            r"angielski|en|pl|de|es|fr|it|uk|cs|nl|pt"
+        )
+        self.install_language_pattern = re.compile(
+            rf"(?:install|download|add|get|zainstaluj|pobierz)\s+(?:the\s+)?(?:(?:language|voice|język|głos)\s+(?:pack\s+)?(?:for\s+)?)?({_lang_names})(?:\s+(?:language|voice|pack|model|język))?\b",
+            re.IGNORECASE,
+        )
+        self.set_language_pattern = re.compile(
+            rf"(?:(?:switch|change|set|zmień)\s+(?:your\s+|the\s+)?(?:language|voice|język)\s+(?:back\s+)?(?:to|na)\s+|"
+            rf"(?:speak|talk|respond|reply|mów)\s+(?:in\s+|to\s+me\s+in\s+|po\s+)?)({_lang_names})\b",
+            re.IGNORECASE,
+        )
+        self.list_languages_pattern = re.compile(
+            r"(?:what|which|list|show)\s+(?:all\s+)?(?:installed\s+|available\s+|supported\s+)?languages(?:\s+(?:are\s+)?(?:installed|available|supported|do\s+you\s+(?:have|speak|support)))?|"
+            r"jakie\s+języki\s+(?:masz|obsługujesz|są\s+zainstalowane)",
+            re.IGNORECASE,
+        )
         self.lan_reasoning_on_pattern = re.compile(
             r"(?:turn\s+on|enable|start|resume|wake\s+up)\s+(?:the\s+)?(lan\s+(?:reasoning|llm|server|model|mode)|local\s+(?:reasoning|llm|model)|ollama|host\s+server)\b|"
             r"\b(?:lan\s+reasoning|host\s+server|ollama)\s+on\b",
@@ -482,6 +503,29 @@ class DeterministicClassifier:
                     tier="EDGE",
                     confidence=1.0,
                     params={"target": tgt}
+                )
+            inst_lang_m = self.install_language_pattern.search(c)
+            if inst_lang_m and re.search(r"\b(?:language|voice|pack|model|język|głos|install|download|zainstaluj|pobierz)\b", c, re.IGNORECASE):
+                return IntentMatch(
+                    intent="INSTALL_LANGUAGE",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"language": inst_lang_m.group(1).strip().lower()},
+                )
+            set_lang_m = self.set_language_pattern.search(c)
+            if set_lang_m:
+                return IntentMatch(
+                    intent="SET_LANGUAGE",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"language": set_lang_m.group(1).strip().lower()},
+                )
+            if self.list_languages_pattern.search(c):
+                return IntentMatch(
+                    intent="LIST_LANGUAGES",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={},
                 )
 
         # 1. Media Stop / Pause / Resume / Skip / Current Track

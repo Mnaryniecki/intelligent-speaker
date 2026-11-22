@@ -776,6 +776,24 @@ sendBtn.addEventListener('click', () => {
   if (q) executeTextQuery(q);
 });
 
+function updateUserQueryBanner(text, listeningMode = false) {
+  const bubble = document.getElementById('user-bubble');
+  const textEl = document.getElementById('user-query-text');
+  if (!bubble || !textEl) return;
+  const clean = (text || '').trim();
+  if (listeningMode) {
+    bubble.classList.remove('hidden');
+    bubble.classList.add('listening');
+    textEl.textContent = clean ? `"${clean}"` : 'Listening...';
+    return;
+  }
+  bubble.classList.remove('listening');
+  if (clean) {
+    bubble.classList.remove('hidden');
+    textEl.textContent = `"${clean}"`;
+  }
+}
+
 async function executeTextQuery(query) {
   if (queryAbortController) {
     try { queryAbortController.abort(); } catch (e) {}
@@ -785,8 +803,9 @@ async function executeTextQuery(query) {
   stopAllSpeech();
 
   syncSystemState('processing');
+  updateUserQueryBanner(query, false);
   if (systemStateLabel) systemStateLabel.textContent = 'REASONING & ROUTING...';
-  if (responseText) responseText.textContent = `Processing: "${query}"...`;
+  if (responseText) responseText.textContent = `Processing...`;
 
   try {
     const res = await fetch('/api/query', {
@@ -807,9 +826,11 @@ async function executeTextQuery(query) {
 }
 
 function handleQueryResult(data) {
-  // Update query textbox with transcribed text if voice was used
+  // Update query textbox and HUD user-input banner with transcribed/typed text
   if (data.query) {
     queryInput.value = data.query;
+    window.currentLastQuery = data.query;
+    updateUserQueryBanner(data.query, false);
   }
 
   // Update AI Response Text
@@ -1190,6 +1211,18 @@ async function fetchState() {
         if (systemState !== vState) {
           syncSystemState(vState);
         }
+        if (vState === 'listening') {
+          updateUserQueryBanner('', true);
+        } else if (data.last_query) {
+          updateUserQueryBanner(data.last_query, false);
+        }
+      }
+    }
+
+    if (data.last_query && data.last_query !== window.currentLastQuery) {
+      window.currentLastQuery = data.last_query;
+      if ((data.voice_state || '').toLowerCase() !== 'listening') {
+        updateUserQueryBanner(data.last_query, false);
       }
     }
 

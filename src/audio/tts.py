@@ -1067,6 +1067,30 @@ def _universal_audio_play(
             _is_speaking_flag = False
 
 
+def _match_barge_in_keyword(
+    text: str,
+    keywords: Tuple[str, ...] = ("jarvis", "no", "stop"),
+) -> Optional[str]:
+    """
+    Returns the matched barge-in keyword ('jarvis', 'no', or 'stop') if present as a
+    standalone word in `text`, else None. Used to prevent ambient room chatter or
+    residual TV echo from interrupting J.A.R.V.I.S. mid-sentence.
+    """
+    if not text or not keywords:
+        return None
+    norm = re.sub(r"[^a-z0-9'\s]", " ", str(text).lower())
+    words = [w.strip("'") for w in norm.split() if w.strip("'")]
+    if not words:
+        return None
+    allowed = {k.strip().lower() for k in keywords if k and k.strip()}
+    for w in words:
+        if w in allowed:
+            return w
+        if "jarvis" in allowed and w in ("jarvis's", "jarvas", "charvis"):
+            return "jarvis"
+    return None
+
+
 def play_speech_with_barge_in(
     samples: np.ndarray,
     sample_rate: int,
@@ -1084,6 +1108,8 @@ def play_speech_with_barge_in(
     stream_chunks_q: Optional[queue.Queue] = None,
     stream_sentinel: Optional[object] = None,
     stream_cancel_ev: Optional[threading.Event] = None,
+    stt=None,
+    barge_in_keywords: Optional[Tuple[str, ...]] = ("jarvis", "no", "stop"),
 ) -> Dict[str, Any]:
     """
     Plays speech waveform while continuously monitoring for:
@@ -1336,7 +1362,42 @@ def play_speech_with_barge_in(
     consecutive_wake_hits = 0
     consecutive_speech_hits = 0
     barge_pre_roll = []
-    max_barge_pre_roll = 6  # ~480ms rolling buffer so interrupting words aren't clipped
+    max_barge_pre_roll = 8  # ~640ms rolling buffer so interrupting keywords ("jarvis"/"no"/"stop") aren't clipped
+    kw_tuple = tuple(barge_in_keywords) if barge_in_keywords else ()
+    kw_gate_active = bool(kw_tuple)
+    kw_verify_busy = [False]
+    kw_verify_result: Dict[str, Any] = {}
+    kw_verify_lock = threading.Lock()
+    kw_last_check_ts = [0.0]
+
+    def _spawn_keyword_verify(clip_chunks: list) -> None:
+        if not clip_chunks or stt is None:
+            return
+        with kw_verify_lock:
+            if kw_verify_busy[0]:
+                return
+            kw_verify_busy[0] = True
+            kw_last_check_ts[0] = time.perf_counter()
+
+        pcm = np.concatenate(clip_chunks).astype(np.float32)
+
+        def _worker():
+            try:
+                heard = stt.transcribe(pcm)
+                matched = _match_barge_in_keyword(heard, kw_tuple)
+                if matched:
+                    with kw_verify_lock:
+                        kw_verify_result["keyword"] = matched
+                        kw_verify_result["text"] = heard
+                elif heard and heard.strip():
+                    logger.debug(f"Ignored non-keyword room speech during TTS: {heard!r}")
+            except Exception as exc:
+                logger.debug(f"Barge-in keyword verify error: {exc}")
+            finally:
+                with kw_verify_lock:
+                    kw_verify_busy[0] = False
+
+        threading.Thread(target=_worker, daemon=True, name="barge-in-kw-verify").start()
 
     # Real-Time AEC state
     raw_cal_chunks = []
@@ -1408,8 +1469,34 @@ def play_speech_with_barge_in(
                                 else:
                                     consecutive_wake_hits = 0
 
-                            # Fallback envelope gate when AEC isn't active
-                            if not use_aec and vad is not None and enable_speech_barge_in:
+                            # Check if background keyword verifier matched 'jarvis', 'no', or 'stop'
+                            matched_kw = None
+                            matched_txt = ""
+                            with kw_verify_lock:
+                                if kw_verify_result.get("keyword"):
+                                    matched_kw = kw_verify_result.pop("keyword")
+                                    matched_txt = kw_verify_result.pop("text", "")
+                            if matched_kw:
+                                stop_speaking()
+                                if detector is not None and hasattr(detector, "reset"):
+                                    detector.reset(cooldown_seconds=0.0)
+                                is_stop_only = matched_kw in ("no", "stop")
+                                print(
+                                    f"\n\n🛑 >>> KEYWORD BARGE-IN ('{matched_kw}' in {matched_txt!r}) <<<"
+                                    if is_stop_only
+                                    else f"\n\n🚨 >>> KEYWORD BARGE-IN ('{matched_kw}' in {matched_txt!r}) <<<"
+                                )
+                                return {
+                                    "interrupted": True,
+                                    "barge_in": not is_stop_only,
+                                    "speech_barge_in": False,
+                                    "stop_only": is_stop_only,
+                                    "keyword": matched_kw,
+                                    "text": matched_txt,
+                                }
+
+                            # Fallback envelope gate when AEC isn't active (only if keyword gate disabled)
+                            if not use_aec and not kw_gate_active and vad is not None and enable_speech_barge_in:
                                 elapsed = time.perf_counter() - play_start
                                 cur_fi = int(elapsed / 0.08)
                                 lo_fi = max(0, cur_fi - lag_back_frames)
@@ -1492,9 +1579,9 @@ def play_speech_with_barge_in(
                                     target_cal = max(1280 * 6, int((cal_lag_ms + 480.0) * 16.0))
                                     if total_cal >= target_cal:
                                         mic_cal = np.concatenate(raw_cal_chunks)
-                                        # Wide enough (±120ms) to absorb aplay jitter while anchored near calibrated lag
-                                        min_ms = max(0.0, cal_lag_ms - 120.0)
-                                        max_ms = cal_lag_ms + 180.0
+                                        # Tight ±45ms fine-lag search anchored to the calibrated delay so noise cannot corrupt lag
+                                        min_ms = max(0.0, cal_lag_ms - 45.0)
+                                        max_ms = cal_lag_ms + 45.0
                                         ref_snap = ref_buf.snapshot() if ref_buf is not None else np.zeros(0, dtype=np.float32)
                                         fine_lag, fine_conf = estimate_playback_lag(
                                             mic_cal,
@@ -1502,7 +1589,7 @@ def play_speech_with_barge_in(
                                             min_lag_ms=min_ms,
                                             max_lag_ms=max_ms,
                                         )
-                                        if fine_conf >= 0.14:
+                                        if fine_conf >= 0.35:
                                             aec_est_lag = fine_lag
                                             aec_lag_conf = fine_conf
                                         else:
@@ -1584,10 +1671,52 @@ def play_speech_with_barge_in(
                             if vad_clean > aec_max_vad:
                                 aec_max_vad = vad_clean
 
-                            aec_thresh = max(aec_floor_rms * 2.5, 0.0045)
-                            if vad_clean >= 0.65 and res_rms >= aec_thresh:
+                            min_abs_rms = 0.014 if _audio_output_target == "tv" else 0.011
+                            aec_thresh = max(aec_floor_rms * 4.0, min_abs_rms)
+                            # Check keyword verifier result even if no regular audio_q chunk arrived
+                            matched_kw = None
+                            matched_txt = ""
+                            with kw_verify_lock:
+                                if kw_verify_result.get("keyword"):
+                                    matched_kw = kw_verify_result.pop("keyword")
+                                    matched_txt = kw_verify_result.pop("text", "")
+                            if matched_kw:
+                                stop_speaking()
+                                if detector is not None and hasattr(detector, "reset"):
+                                    detector.reset(cooldown_seconds=0.0)
+                                is_stop_only = matched_kw in ("no", "stop")
+                                print(
+                                    f"\n\n🛑 >>> KEYWORD BARGE-IN ('{matched_kw}' in {matched_txt!r}) <<<"
+                                    if is_stop_only
+                                    else f"\n\n🚨 >>> KEYWORD BARGE-IN ('{matched_kw}' in {matched_txt!r}) <<<"
+                                )
+                                return {
+                                    "interrupted": True,
+                                    "barge_in": not is_stop_only,
+                                    "speech_barge_in": False,
+                                    "stop_only": is_stop_only,
+                                    "keyword": matched_kw,
+                                    "text": matched_txt,
+                                }
+
+                            # Require strong post-AEC human speech energy (not residual echo leak) AND confident lag lock
+                            is_real_near_speech = (
+                                aec_lag_conf >= 0.30
+                                and vad_clean >= 0.72
+                                and res_rms >= aec_thresh
+                                and res_rms >= (in_rms * 0.62)
+                            )
+                            if is_real_near_speech:
                                 consecutive_speech_hits += 1
-                                if consecutive_speech_hits >= 3:  # ~240ms clean echo-cancelled human speech
+                                if kw_gate_active:
+                                    # Keyword-gated mode: keep Jarvis talking while verifying if user said "jarvis", "no", or "stop"
+                                    if (
+                                        consecutive_speech_hits >= 4
+                                        and stt is not None
+                                        and (time.perf_counter() - kw_last_check_ts[0]) >= 0.55
+                                    ):
+                                        _spawn_keyword_verify(list(barge_pre_roll))
+                                elif consecutive_speech_hits >= 5:  # Unconstrained mode: ~400ms sustained human speech
                                     stop_speaking()
                                     if detector is not None and hasattr(detector, "reset"):
                                         detector.reset(cooldown_seconds=0.0)
@@ -1651,13 +1780,15 @@ def speak_streaming_with_barge_in(
     allow_keyboard_interrupt: bool = True,
     enable_speech_barge_in: bool = True,
     raw_rms_getter=None,
+    stt=None,
+    barge_in_keywords: Optional[Tuple[str, ...]] = ("jarvis", "no", "stop"),
 ) -> Dict[str, Any]:
     """
     Producer-consumer pipelined neural TTS playback:
     Splits multi-sentence replies into natural chunks so chunk 0 starts playing in ~150ms
     while subsequent chunks synthesize concurrently in a background thread.
-    Supports instant wake-word + SpeexDSP AEC speech barge-in on every chunk and cancels
-    remaining synthesis immediately if interrupted.
+    Supports instant wake-word + keyword-gated SpeexDSP AEC barge-in ('jarvis', 'no', 'stop')
+    on every chunk and cancels remaining synthesis immediately if interrupted.
     """
     chunks = split_text_for_streaming(text)
     if not chunks:
@@ -1678,6 +1809,8 @@ def speak_streaming_with_barge_in(
             raw_rms_getter=raw_rms_getter,
             raw_audio_q=raw_audio_q,
             skip_hdmi_wakeup=False,
+            stt=stt,
+            barge_in_keywords=barge_in_keywords,
         )
 
     synth_q: queue.Queue = queue.Queue(maxsize=2)
@@ -1744,6 +1877,8 @@ def speak_streaming_with_barge_in(
                     stream_chunks_q=synth_q,
                     stream_sentinel=sentinel,
                     stream_cancel_ev=cancel_ev,
+                    stt=stt,
+                    barge_in_keywords=barge_in_keywords,
                 )
         else:
             while True:
@@ -1765,6 +1900,8 @@ def speak_streaming_with_barge_in(
                     raw_rms_getter=raw_rms_getter,
                     raw_audio_q=raw_audio_q,
                     skip_hdmi_wakeup=(idx > 0),
+                    stt=stt,
+                    barge_in_keywords=barge_in_keywords,
                 )
                 if last_res.get("interrupted") or last_res.get("barge_in"):
                     cancel_ev.set()
@@ -2089,6 +2226,21 @@ class PiperTTS:
             self.sample_rate = getattr(self._voice.config, "sample_rate", 22050)
             logger.info(f"Loaded PiperVoice ({self.model_name}) in {(time.perf_counter()-t0)*1000.0:.1f}ms")
         return self._voice
+
+    def switch_voice(self, model_path: Union[str, Path], config_path: Optional[Union[str, Path]] = None) -> None:
+        """Hot-swaps the active Piper ONNX voice model (e.g. when switching languages live)."""
+        root_dir = Path(__file__).resolve().parent.parent.parent
+        raw = str(model_path).strip()
+        if raw.lower() in PIPER_VOICE_ALIASES:
+            target = root_dir / PIPER_VOICE_ALIASES[raw.lower()]
+        else:
+            target = Path(raw)
+            if not target.is_absolute():
+                target = root_dir / target
+        self.model_path = target
+        self.config_path = Path(config_path) if config_path else Path(f"{target}.json")
+        self.model_name = target.stem
+        self._voice = None  # Lazy-loads on next synthesize() call
 
     def clean_text_for_speech(self, text: str) -> str:
         return clean_text_for_speech(text)

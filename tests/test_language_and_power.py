@@ -1,0 +1,117 @@
+"""
+Unit tests for Multi-Language Pack Management (Piper ONNX + Whisper + Router + API)
+and Raspberry Pi Shutdown -> HDMI-CEC TV Standby integration.
+"""
+
+import json
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import yaml
+from fastapi.testclient import TestClient
+
+from src.router.classifier import DeterministicClassifier
+from src.router.engine import HybridRouter
+from src.services.device_control import DeviceControlService
+from src.services.language_manager import LanguageManager
+
+
+def test_language_manager_install_activate_and_persist(tmp_path, monkeypatch):
+    models_dir = tmp_path / "piper"
+    settings_path = tmp_path / "settings.yaml"
+    settings_path.write_text(
+        yaml.safe_dump({"audio": {"whisper_language": "en", "piper_model": "models/piper/en/en_US/ryan/medium/en_US-ryan-medium.onnx"}}),
+        encoding="utf-8",
+    )
+
+    mgr = LanguageManager(models_dir=models_dir, settings_path=settings_path)
+    assert mgr.resolve_language("Polish") == "pl"
+    assert mgr.resolve_language("po polsku") == "pl"
+    assert mgr.resolve_language("Deutsch") == "de"
+    assert mgr.get_active_language() == "en"
+    assert mgr.is_installed("pl") is False
+
+    # Simulate download without network
+    def fake_download(url: str, dest: Path, timeout: float = 120.0):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.name.endswith(".json"):
+            dest.write_text(json.dumps({"audio": {"sample_rate": 22050}}), encoding="utf-8")
+        else:
+            dest.write_bytes(b"\x00" * 200_000)
+
+    monkeypatch.setattr(mgr, "_download_file", fake_download)
+
+    inst = mgr.install_language("Polish")
+    assert inst["success"] is True
+    assert inst["code"] == "pl"
+    assert mgr.is_installed("pl") is True
+
+    act = mgr.set_active_language("polski", auto_install=False, persist=True, hot_swap_engines=False)
+    assert act["success"] is True
+    assert mgr.get_active_language() == "pl"
+    assert "Polish" in mgr.get_active_llm_instruction()
+    assert "nie" in mgr.get_active_barge_in_keywords()
+
+    saved = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
+    assert saved["audio"]["whisper_language"] == "pl"
+    assert "pl_PL-darkman-medium.onnx" in saved["audio"]["piper_model"]
+
+
+def test_language_tier1_classifier_and_web_api(tmp_path, monkeypatch):
+    clf = DeterministicClassifier()
+    m_inst = clf.classify("install Polish language")
+    assert m_inst is not None and m_inst.intent == "INSTALL_LANGUAGE" and m_inst.params["language"] == "polish"
+
+    m_set = clf.classify("switch language to German")
+    assert m_set is not None and m_set.intent == "SET_LANGUAGE" and m_set.params["language"] == "german"
+
+    m_pl = clf.classify("mów po polsku")
+    assert m_pl is not None and m_pl.intent == "SET_LANGUAGE" and m_pl.params["language"] == "polsku"
+
+    m_list = clf.classify("what languages are installed")
+    assert m_list is not None and m_list.intent == "LIST_LANGUAGES"
+
+    from src.web.app import app
+    client = TestClient(app)
+    res = client.get("/api/languages")
+    assert res.status_code == 200
+    body = res.json()
+    assert "active" in body and isinstance(body["languages"], list)
+    codes = {item["code"] for item in body["languages"]}
+    assert {"en", "pl", "de", "es", "fr"}.issubset(codes)
+
+
+def test_shutdown_raspberry_pi_also_turns_off_tv_via_cec(monkeypatch):
+    dev = DeviceControlService()
+    monkeypatch.setattr(dev, "is_raspberry_pi", lambda: True)
+
+    calls = []
+
+    def fake_tv_power(on: bool, switch_audio_to_speaker: bool = True):
+        calls.append(("tv_power", on, switch_audio_to_speaker))
+        return {"success": True, "on": on}
+
+    def fake_popen(cmd, *args, **kwargs):
+        calls.append(("popen", list(cmd)))
+        return MagicMock()
+
+    monkeypatch.setattr(dev, "control_tv_power", fake_tv_power)
+    monkeypatch.setattr("src.services.device_control.subprocess.Popen", fake_popen)
+    monkeypatch.setattr("src.services.device_control.time.sleep", lambda s: None)
+
+    res = dev.shutdown_raspberry_pi()
+    assert res["success"] is True
+    assert res["tv_standby"] is True
+    # TV standby fires BEFORE systemctl poweroff and preserves persisted 'tv' audio output preference!
+    assert calls == [
+        ("tv_power", False, False),
+        ("popen", ["sudo", "-n", "systemctl", "poweroff"]),
+    ]
+
+    # Verify router shutdown confirmation copy mentions turning off the TV
+    router = HybridRouter()
+    ctx1 = router.process_query("shut down the Raspberry Pi")
+    assert "turn off the TV" in ctx1.response_text
+    ctx2 = router.process_query("yes")
+    assert ctx2.action_dispatched == "SHUTDOWN_PI_CONFIRMED"
+    assert "turning off the TV" in ctx2.response_text

@@ -726,7 +726,7 @@ class DeviceControlService:
 
         return {"success": True, "enabled": True, "phys_addr": phys_addr, "message": "HDMI output turned back on."}
 
-    def control_tv_power(self, on: bool) -> Dict[str, Any]:
+    def control_tv_power(self, on: bool, switch_audio_to_speaker: bool = True) -> Dict[str, Any]:
         """
         Controls the connected TV's power state over HDMI-CEC (--image-view-on + --active-source / --standby).
         Keeps DRM HDMI detection active on standby so 'turn on the TV' can wake it back up over CEC.
@@ -780,12 +780,13 @@ class DeviceControlService:
             ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--standby"],
             capture_output=True, text=True, timeout=3.0, check=False,
         )
-        try:
-            from src.audio.tts import get_audio_output, set_audio_output
-            if get_audio_output() == "tv":
-                set_audio_output("speaker")
-        except Exception:
-            pass
+        if switch_audio_to_speaker:
+            try:
+                from src.audio.tts import get_audio_output, set_audio_output
+                if get_audio_output() == "tv":
+                    set_audio_output("speaker")
+            except Exception:
+                pass
         return {"success": True, "on": False, "phys_addr": phys_addr, "message": "TV put into standby via HDMI-CEC."}
 
     def switch_tv_input_to_jarvis(self) -> Dict[str, Any]:
@@ -879,20 +880,34 @@ class DeviceControlService:
         msg = "Toggled TV mute." if norm == "mute" else f"Turned the TV volume {norm} by {n_steps}."
         return {"success": True, "action": norm, "steps": n_steps, "message": msg}
 
-    def shutdown_raspberry_pi(self) -> Dict[str, Any]:
-        """Gracefully powers off the Raspberry Pi 5 (no-op safeguard on non-Pi hosts)."""
+    def shutdown_raspberry_pi(self, turn_off_tv: bool = True) -> Dict[str, Any]:
+        """Gracefully turns off the connected HDMI-CEC TV (best-effort) and powers off the Raspberry Pi 5."""
         if not self.is_raspberry_pi():
             return {
                 "success": True,
                 "simulated": True,
-                "message": "Simulated Raspberry Pi shutdown (not running on Raspberry Pi hardware)."
+                "tv_standby": bool(turn_off_tv),
+                "message": "Simulated TV standby and Raspberry Pi shutdown (not running on Raspberry Pi hardware)."
             }
+        tv_turned_off = False
+        if turn_off_tv:
+            try:
+                # Put TV into standby via HDMI-CEC without overwriting persisted 'tv' audio output preference
+                self.control_tv_power(on=False, switch_audio_to_speaker=False)
+                tv_turned_off = True
+                time.sleep(0.35)
+            except Exception as tv_exc:
+                logger.warning(f"TV CEC standby before Pi shutdown skipped: {tv_exc}")
         try:
             subprocess.Popen(["sudo", "-n", "systemctl", "poweroff"])
-            return {"success": True, "message": "Raspberry Pi poweroff initiated."}
+            return {
+                "success": True,
+                "tv_standby": tv_turned_off,
+                "message": "TV standby sent and Raspberry Pi poweroff initiated." if tv_turned_off else "Raspberry Pi poweroff initiated.",
+            }
         except Exception as exc:
             logger.error(f"Failed to power off Raspberry Pi: {exc}")
-            return {"success": False, "message": f"Failed to power off Raspberry Pi: {exc}"}
+            return {"success": False, "tv_standby": tv_turned_off, "message": f"Failed to power off Raspberry Pi: {exc}"}
 
     def reboot_raspberry_pi(self) -> Dict[str, Any]:
         """Gracefully reboots the Raspberry Pi 5 (no-op safeguard on non-Pi hosts)."""

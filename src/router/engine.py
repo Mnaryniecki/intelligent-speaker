@@ -239,7 +239,7 @@ class HybridRouter:
         ctx.end_conversation = False
         if action == "reboot_pi":
             return "Are you sure you want to reboot the Raspberry Pi?"
-        return "Are you sure you want to shut down the Raspberry Pi?"
+        return "Are you sure you want to shut down the Raspberry Pi and turn off the TV?"
 
     def _resolve_pending_confirmation(self, query: str, ctx: QueryContext) -> bool:
         """
@@ -289,7 +289,7 @@ class HybridRouter:
             ctx.response_text = (
                 "Rebooting the Raspberry Pi now. Back in a moment."
                 if action == "reboot_pi"
-                else "Shutting down the Raspberry Pi now. Goodbye."
+                else "Shutting down the Raspberry Pi and turning off the TV now. Goodbye."
             )
             return True
 
@@ -1372,6 +1372,32 @@ class HybridRouter:
             ctx.response_text = res.get("message", "Audio delay calibrated.")
             ctx.execution_success = bool(res.get("success", False))
 
+        elif match.intent == "INSTALL_LANGUAGE":
+            from src.services.language_manager import get_language_manager
+            lang = match.params.get("language", "")
+            res = get_language_manager().install_language(lang)
+            ctx.response_text = res.get("message", f"Processed language installation for {lang}.")
+            ctx.execution_success = bool(res.get("success", False))
+
+        elif match.intent == "SET_LANGUAGE":
+            from src.services.language_manager import get_language_manager
+            lang = match.params.get("language", "")
+            res = get_language_manager().set_active_language(lang, auto_install=True)
+            ctx.response_text = res.get("message", f"Switched language to {lang}.")
+            ctx.execution_success = bool(res.get("success", False))
+
+        elif match.intent == "LIST_LANGUAGES":
+            from src.services.language_manager import get_language_manager
+            langs = get_language_manager().list_languages()
+            installed = [l["name"] for l in langs if l["installed"]]
+            active = next((l["name"] for l in langs if l["active"]), "English")
+            avail = [l["name"] for l in langs if not l["installed"]]
+            ctx.response_text = (
+                f"Active language is {active}. Installed: {', '.join(installed) or 'none'}. "
+                f"Available to install: {', '.join(avail)}."
+            )
+            ctx.execution_success = True
+
         # 2. Robot Actuation & Diagnostics
         elif match.intent == "SET_SERVO_ANGLE":
             channel = match.params.get("channel", 0)
@@ -1581,11 +1607,21 @@ class HybridRouter:
             except Exception:
                 playlists_msg = ""
 
+        lang_instr = ""
+        try:
+            from src.services.language_manager import get_language_manager
+            instr = get_language_manager().get_active_llm_instruction()
+            if instr:
+                lang_instr = f"- {instr}\n"
+        except Exception:
+            lang_instr = ""
+
         return (
             "You are J.A.R.V.I.S., an exceptionally witty, articulate, and scientifically brilliant AI voice companion "
             "running on a Raspberry Pi 5 smart speaker with a live 3D holographic WebGL orb HUD displayed on the user's TV over HDMI "
             "and controlling a Franka Emika Panda robotic arm and home media ecosystem.\n\n"
             "## Persona & Conversational Style:\n"
+            f"{lang_instr}"
             "- Speak with genuine intelligence, warmth, humor, and dry British wit (like Tony Stark's J.A.R.V.I.S. in a live voice chat).\n"
             "- Keep spoken replies crisp, natural, and conversational (1 to 3 short sentences) so live voice back-and-forth feels fluid. When explicitly asked to list items (e.g. top tracks, devices, calendar), provide the requested list clearly.\n"
             "- STRICTLY FORBIDDEN phrases: NEVER say 'How can I assist you today?', 'How can I help you further?', 'What's on your mind?', 'I'm just a voice AI', 'Online and ready, sir', 'Systems nominal', or 'Standing by'.\n"

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>J.A.R.V.I.S. — Autonomous Voice Assistant (HRI Core)</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261122_3">
+  <link rel="stylesheet" href="/static/style.css?v=20261122_4">
   <!-- Google Fonts: Orbitron & Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -119,8 +119,12 @@
       </div>
     </aside>
 
-    <!-- Center Display: Subtitles / Response Banner -->
+    <!-- Center Display: User Input + Subtitles / Response Banner -->
     <div class="hud-center-transcript" id="transcript-banner">
+      <div class="user-bubble hidden" id="user-bubble">
+        <span class="user-prefix">YOU &gt;</span>
+        <span class="user-text" id="user-query-text"></span>
+      </div>
       <div class="speech-bubble" id="speech-bubble">
         <span class="ai-prefix">J.A.R.V.I.S. &gt;</span>
         <span class="ai-text" id="ai-response-text">"All systems operational. Ready for voice or text query."</span>
@@ -230,6 +234,6 @@
       }
     }
   </script>
-  <script src="/static/app.js?v=20261122_3"></script>
+  <script src="/static/app.js?v=20261122_4"></script>
 </body>
 </html>
