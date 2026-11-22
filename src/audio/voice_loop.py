@@ -438,6 +438,18 @@ def run_voice_loop(
                     if not is_detected:
                         continue
 
+                    # While in deep Sleep Mode, require confident wake-word score (>=0.55) and real acoustic
+                    # voice energy above the quiet-room AGC noise floor (raw_rms >= 0.0018) so faint ambient
+                    # noise spikes (e.g. score=0.33, raw_rms=0.0004) never accidentally wake the TV at night.
+                    if router is not None and getattr(router, "is_sleeping", False):
+                        if score < 0.55 or latest_raw_rms[0] < 0.0018:
+                            print(
+                                f"  💤 [Sleep Guard] Ignored weak wake-word spike while sleeping "
+                                f"(score: {score:.3f} < 0.55 or raw_rms: {latest_raw_rms[0]:.4f} < 0.0018)"
+                            )
+                            detector.reset(cooldown_seconds=0.5)
+                            continue
+
                     print(f"\n\n🚨 >>> WAKE-WORD DETECTED ('Hey Jarvis', score: {score:.3f}) <<<")
                 else:
                     pending_barge_in = False
