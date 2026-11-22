@@ -768,13 +768,15 @@ def play_speech_with_barge_in(
     vad=None,
     enable_speech_barge_in: bool = True,
     raw_rms_getter=None,
+    raw_audio_q=None,
 ) -> Dict[str, Any]:
     """
     Plays speech waveform while continuously monitoring for:
     1. Wake-word barge-in ("Hey Jarvis" spoken by user during speech — 100% echo-immune).
-    2. Echo-safe double-talk speech barge-in (Gemini Live style: user speaks clearly over
-       Jarvis's calibrated speaker/TV echo floor, detected via Silero VAD + adaptive reference
-       TTS envelope gating). Preserves ~480ms pre-roll audio so the user's opening words are never lost.
+    2. Real-Time Acoustic Echo Cancellation (AEC) speech barge-in (Gemini Live style):
+       Subtracts J.A.R.V.I.S.'s own outgoing TTS waveform from the live raw I2S mic stream
+       via FFT lag alignment + SpeexDSP MDF adaptive filter + residual echo suppressor,
+       then runs Silero VAD on the echo-cancelled residual and preserves echo-free pre-roll.
     3. Keyboard barge-in (user presses any key or Ctrl+C in terminal).
     """
     if samples is None or len(samples) == 0:
@@ -783,23 +785,48 @@ def play_speech_with_barge_in(
     # 1. Stop any residual playback
     stop_speaking()
 
-    # 2. Pre-compute 80ms RMS envelope of the outgoing TTS waveform for echo-ratio gating
-    frame_len = max(1, int(sample_rate * 0.08))
-    n_frames = max(1, int(np.ceil(len(samples) / frame_len)))
-    tts_env_frames = np.zeros(n_frames, dtype=np.float32)
+    # 2. Prepare exact 16 kHz outgoing playback reference waveform (matches what goes to aplay)
     eff_scale = get_tts_volume_scale() if volume_scale is None else float(volume_scale)
-    for fi in range(n_frames):
-        seg = samples[fi * frame_len : (fi + 1) * frame_len] * eff_scale
-        if len(seg) > 0:
-            tts_env_frames[fi] = float(np.sqrt(np.mean(np.square(np.tanh(seg) * 0.96))))
+    driven_ref = samples * eff_scale
+    scaled_ref = np.tanh(driven_ref) * 0.96 if eff_scale > 0.50 else np.clip(driven_ref, -0.96, 0.96)
 
-    # 3. Flush audio_q completely to eliminate stale chunks from recording / LLM latency
-    if audio_q is not None:
-        while not audio_q.empty():
-            try:
-                audio_q.get_nowait()
-            except Exception:
-                break
+    use_aec = bool(raw_audio_q is not None and vad is not None and enable_speech_barge_in)
+    ref_16k = None
+    aec = None
+    if use_aec:
+        try:
+            from src.audio.aec import SpeexEchoCanceller, estimate_playback_lag, resample_to_16k
+            ref_16k = resample_to_16k(scaled_ref, sample_rate)
+            aec = SpeexEchoCanceller(
+                sample_rate=16000,
+                frame_size=160,
+                filter_length=3200,
+                enable_preprocess=True,
+                echo_suppress_db=-40,
+                echo_suppress_active_db=-15,
+            )
+        except Exception as aec_err:
+            logger.warning(f"AEC init failed, falling back to envelope barge-in: {aec_err}")
+            use_aec = False
+            aec = None
+
+    # Pre-compute 80ms RMS envelope for fallback gating
+    frame_len = max(1, int(sample_rate * 0.08))
+    n_frames = max(1, int(np.ceil(len(scaled_ref) / frame_len)))
+    tts_env_frames = np.zeros(n_frames, dtype=np.float32)
+    for fi in range(n_frames):
+        seg = scaled_ref[fi * frame_len : (fi + 1) * frame_len]
+        if len(seg) > 0:
+            tts_env_frames[fi] = float(np.sqrt(np.mean(np.square(seg))))
+
+    # 3. Flush both audio queues right before starting playback so t=0 aligns cleanly
+    for q_obj in (audio_q, raw_audio_q):
+        if q_obj is not None:
+            while not q_obj.empty():
+                try:
+                    q_obj.get_nowait()
+                except Exception:
+                    break
 
     # 4. Thoroughly purge detector & VAD sliding windows
     if detector is not None:
@@ -814,14 +841,17 @@ def play_speech_with_barge_in(
     play_start = time.perf_counter()
     _universal_audio_play(samples, sample_rate, blocking=False, volume_scale=volume_scale)
 
-    # 6. Brief grace period (180ms) to allow audio output pipeline to establish
-    time.sleep(0.18)
-    if audio_q is not None:
-        while not audio_q.empty():
-            try:
-                audio_q.get_nowait()
-            except Exception:
-                break
+    # Brief yield for subprocess spawn (keep raw_audio_q intact when AEC is active for sample-accurate t=0!)
+    if not use_aec:
+        time.sleep(0.18)
+        if audio_q is not None:
+            while not audio_q.empty():
+                try:
+                    audio_q.get_nowait()
+                except Exception:
+                    break
+    else:
+        time.sleep(0.02)
 
     class NonBlockingKeyReader:
         def __init__(self):
@@ -863,120 +893,243 @@ def play_speech_with_barge_in(
     consecutive_speech_hits = 0
     barge_pre_roll = []
     max_barge_pre_roll = 6  # ~480ms rolling buffer so interrupting words aren't clipped
-    # Use pre-AGC raw RMS when available (avoids WebRTC AGC squashing user/echo ratio)
+
+    # Real-Time AEC state
+    raw_cal_chunks = []
+    raw_sample_cursor = 0
+    aec_locked = False
+    aec_retried = False
+    aec_ref_offset = 0
+    aec_est_lag = 0
+    aec_lag_conf = 0.0
+    aec_floor_rms = 0.0025
+    aec_in_rms_list = []
+    aec_out_rms_list = []
+    aec_max_vad = 0.0
+    aec_max_res_rms = 0.0
+
+    def _slice_ref(mic_start: int, length: int) -> np.ndarray:
+        out = np.zeros(length, dtype=np.float32)
+        if ref_16k is None or len(ref_16k) == 0:
+            return out
+        ref_start = mic_start - aec_ref_offset
+        ref_end = ref_start + length
+        src_lo = max(0, ref_start)
+        src_hi = min(len(ref_16k), ref_end)
+        if src_lo < src_hi:
+            dst_lo = src_lo - ref_start
+            out[dst_lo : dst_lo + (src_hi - src_lo)] = ref_16k[src_lo:src_hi]
+        return out
+
+    # Fallback envelope state (used only if raw_audio_q/AEC unavailable)
     use_raw_rms = callable(raw_rms_getter)
     echo_rms_samples = []
     echo_rms_est = 0.009 if use_raw_rms else 0.065
     calibration_end_s = 0.55
-    # Lookback window covers both I2S (~60ms) and HDMI TV (~260ms) acoustic propagation lag
     lag_back_frames = 4 if _audio_output_target == "tv" else 2
     diag_max_vad = 0.0
     diag_max_rms = 0.0
     diag_thresh = 0.0
 
-    with NonBlockingKeyReader() as key_reader:
-        try:
-            while is_speaking():
-                # 1. Check keyboard interrupt (Space, Enter, q, etc.)
-                if allow_keyboard_interrupt:
-                    key = key_reader.check_key()
-                    if key is not None:
-                        stop_speaking()
-                        print("\n🛑 Speech stopped by user.")
-                        return {"interrupted": True, "barge_in": False, "speech_barge_in": False, "key": key}
+    try:
+        with NonBlockingKeyReader() as key_reader:
+            try:
+                while is_speaking():
+                    # 1. Check keyboard interrupt (Space, Enter, q, etc.)
+                    if allow_keyboard_interrupt:
+                        key = key_reader.check_key()
+                        if key is not None:
+                            stop_speaking()
+                            print("\n🛑 Speech stopped by user.")
+                            return {"interrupted": True, "barge_in": False, "speech_barge_in": False, "key": key}
 
-                # 2. Check wake-word + echo-safe speech barge-in from mic queue
-                if audio_q is not None and (detector is not None or (vad is not None and enable_speech_barge_in)):
-                    while not audio_q.empty():
-                        try:
-                            chunk = audio_q.get_nowait()
-                        except queue.Empty:
-                            break
+                    # 2a. Wake-word barge-in ("Hey Jarvis") on AGC-cleaned stream — always echo-immune
+                    if audio_q is not None and (detector is not None or (not use_aec and vad is not None and enable_speech_barge_in)):
+                        while not audio_q.empty():
+                            try:
+                                chunk = audio_q.get_nowait()
+                            except queue.Empty:
+                                break
 
-                        barge_pre_roll.append(chunk)
-                        if len(barge_pre_roll) > max_barge_pre_roll:
-                            barge_pre_roll.pop(0)
+                            if not use_aec:
+                                barge_pre_roll.append(chunk)
+                                if len(barge_pre_roll) > max_barge_pre_roll:
+                                    barge_pre_roll.pop(0)
 
-                        # 2a. Wake-word barge-in ("Hey Jarvis") — always echo-immune
-                        if detector is not None:
-                            scores = detector.predict(chunk)
-                            target_key = getattr(detector, "target_key", "hey_jarvis")
-                            score = float(scores.get(target_key, 0.0) if scores else 0.0)
+                            if detector is not None:
+                                scores = detector.predict(chunk)
+                                target_key = getattr(detector, "target_key", "hey_jarvis")
+                                score = float(scores.get(target_key, 0.0) if scores else 0.0)
 
-                            if score >= wake_threshold:
-                                consecutive_wake_hits += 1
-                                if consecutive_wake_hits >= 2 or score >= (wake_threshold + 0.15):
-                                    stop_speaking()
-                                    if hasattr(detector, "reset"):
-                                        detector.reset(cooldown_seconds=0.0)
-                                    print(f"\n\n🚨 >>> WAKE-WORD BARGE-IN! ('{target_key}', confidence: {score:.3f}) <<<")
-                                    return {"interrupted": True, "barge_in": True, "speech_barge_in": False, "wake_word": target_key, "score": score}
-                            else:
-                                consecutive_wake_hits = 0
+                                if score >= wake_threshold:
+                                    consecutive_wake_hits += 1
+                                    if consecutive_wake_hits >= 2 or score >= (wake_threshold + 0.15):
+                                        stop_speaking()
+                                        if hasattr(detector, "reset"):
+                                            detector.reset(cooldown_seconds=0.0)
+                                        print(f"\n\n🚨 >>> WAKE-WORD BARGE-IN! ('{target_key}', confidence: {score:.3f}) <<<")
+                                        return {"interrupted": True, "barge_in": True, "speech_barge_in": False, "wake_word": target_key, "score": score}
+                                else:
+                                    consecutive_wake_hits = 0
 
-                        # 2b. Echo-safe double-talk speech barge-in (Gemini Live style)
-                        if vad is not None and enable_speech_barge_in:
-                            elapsed = time.perf_counter() - play_start
-                            cur_fi = int(elapsed / 0.08)
-                            lo_fi = max(0, cur_fi - lag_back_frames)
-                            hi_fi = min(n_frames, cur_fi + 1)
-                            peak_tts_env = float(np.max(tts_env_frames[lo_fi:hi_fi])) if lo_fi < hi_fi else 0.0
+                            # Fallback envelope gate when AEC isn't active
+                            if not use_aec and vad is not None and enable_speech_barge_in:
+                                elapsed = time.perf_counter() - play_start
+                                cur_fi = int(elapsed / 0.08)
+                                lo_fi = max(0, cur_fi - lag_back_frames)
+                                hi_fi = min(n_frames, cur_fi + 1)
+                                peak_tts_env = float(np.max(tts_env_frames[lo_fi:hi_fi])) if lo_fi < hi_fi else 0.0
 
-                            if chunk.dtype in (np.float32, np.float64):
-                                chunk_f32 = chunk.astype(np.float32)
-                                chunk_i16 = (np.clip(chunk_f32, -1.0, 1.0) * 32767).astype(np.int16)
-                            else:
-                                chunk_i16 = chunk.astype(np.int16)
-                                chunk_f32 = chunk_i16.astype(np.float32) / 32768.0
+                                if chunk.dtype in (np.float32, np.float64):
+                                    chunk_f32 = chunk.astype(np.float32)
+                                    chunk_i16 = (np.clip(chunk_f32, -1.0, 1.0) * 32767).astype(np.int16)
+                                else:
+                                    chunk_i16 = chunk.astype(np.int16)
+                                    chunk_f32 = chunk_i16.astype(np.float32) / 32768.0
 
-                            if use_raw_rms:
-                                try:
-                                    mic_rms = float(raw_rms_getter())
-                                except Exception:
+                                if use_raw_rms:
+                                    try:
+                                        mic_rms = float(raw_rms_getter())
+                                    except Exception:
+                                        mic_rms = float(np.sqrt(np.mean(np.square(chunk_f32)))) if len(chunk_f32) > 0 else 0.0
+                                else:
                                     mic_rms = float(np.sqrt(np.mean(np.square(chunk_f32)))) if len(chunk_f32) > 0 else 0.0
-                            else:
-                                mic_rms = float(np.sqrt(np.mean(np.square(chunk_f32)))) if len(chunk_f32) > 0 else 0.0
 
-                            # Directly calibrate actual room echo RMS during initial playback (resistant to spikes)
-                            if elapsed <= calibration_end_s:
-                                if peak_tts_env > 0.05:
-                                    echo_cap = (0.015 if _audio_output_target == "speaker" else 0.030) if use_raw_rms else 0.075
-                                    echo_rms_samples.append(min(echo_cap, mic_rms))
-                                    echo_rms_est = float(np.percentile(echo_rms_samples, 80))
+                                if elapsed <= calibration_end_s:
+                                    if peak_tts_env > 0.05:
+                                        echo_cap = (0.015 if _audio_output_target == "speaker" else 0.030) if use_raw_rms else 0.075
+                                        echo_rms_samples.append(min(echo_cap, mic_rms))
+                                        echo_rms_est = float(np.percentile(echo_rms_samples, 80))
+                                    continue
+
+                                vad_max = 0.0
+                                try:
+                                    for si in range(0, len(chunk_i16) - 512 + 1, 512):
+                                        vad(chunk_i16[si : si + 512])
+                                        v_score = float(vad.prediction_buffer[-1])
+                                        if v_score > vad_max:
+                                            vad_max = v_score
+                                except Exception:
+                                    vad_max = 0.0
+
+                                diag_max_vad = max(diag_max_vad, vad_max)
+                                diag_max_rms = max(diag_max_rms, mic_rms)
+                                rms_thresh = max(echo_rms_est * 1.60, 0.0185) if use_raw_rms else max(echo_rms_est * 1.45, 0.082)
+                                diag_thresh = rms_thresh
+                                is_gap_speech = (peak_tts_env < 0.04 and mic_rms >= (0.013 if use_raw_rms else 0.038))
+
+                                if vad_max >= 0.60 and (is_gap_speech or mic_rms >= rms_thresh):
+                                    consecutive_speech_hits += 1
+                                    if consecutive_speech_hits >= 3:
+                                        stop_speaking()
+                                        if detector is not None and hasattr(detector, "reset"):
+                                            detector.reset(cooldown_seconds=0.0)
+                                        print(f"\n\n🎙️ >>> LIVE SPEECH BARGE-IN! (vad={vad_max:.2f}, rms={mic_rms:.4f} >= thresh={rms_thresh:.4f}) <<<")
+                                        return {
+                                            "interrupted": True,
+                                            "barge_in": True,
+                                            "speech_barge_in": True,
+                                            "pre_roll": list(barge_pre_roll),
+                                        }
+                                else:
+                                    consecutive_speech_hits = 0
+
+                    # 2b. Real-Time SpeexDSP Acoustic Echo Cancellation (AEC) on raw pre-AGC stream
+                    if use_aec and raw_audio_q is not None and aec is not None:
+                        while not raw_audio_q.empty():
+                            try:
+                                raw_chunk = raw_audio_q.get_nowait()
+                            except queue.Empty:
+                                break
+
+                            raw_f32 = np.asarray(raw_chunk, dtype=np.float32).flatten()
+                            chunk_len = len(raw_f32)
+                            if chunk_len == 0:
                                 continue
 
-                            # Run Silero VAD on AGC-cleaned 512-sample sub-frames
-                            vad_max = 0.0
+                            if not aec_locked:
+                                raw_cal_chunks.append(raw_f32)
+                                total_cal = sum(len(c) for c in raw_cal_chunks)
+                                target_cal = 1280 * (12 if aec_retried else 7)  # ~560ms first lock, ~960ms retry
+                                if total_cal >= target_cal:
+                                    mic_cal = np.concatenate(raw_cal_chunks)
+                                    est_lag, lag_conf = estimate_playback_lag(
+                                        mic_cal,
+                                        ref_16k,
+                                        min_lag_ms=0.0,
+                                        max_lag_ms=420.0 if _audio_output_target == "tv" else 280.0,
+                                    )
+                                    if lag_conf < 0.12 and not aec_retried and len(ref_16k) > target_cal:
+                                        aec_retried = True
+                                        continue
+
+                                    aec_est_lag = est_lag
+                                    aec_lag_conf = lag_conf
+                                    # Keep 15ms (240 samples) causal lead inside SpeexDSP's 200ms MDF filter tail
+                                    aec_ref_offset = est_lag - 240
+                                    aec_locked = True
+
+                                    # Pre-converge SpeexDSP across all captured calibration chunks (<3ms CPU)
+                                    cal_res_rms = []
+                                    pos_cal = 0
+                                    for c_seg in raw_cal_chunks:
+                                        ref_seg = _slice_ref(pos_cal, len(c_seg))
+                                        res_seg = aec.process_chunk(c_seg, ref_seg)
+                                        cal_res_rms.append(float(np.sqrt(np.mean(np.square(res_seg)))))
+                                        pos_cal += len(c_seg)
+                                    raw_sample_cursor = pos_cal
+                                    if len(cal_res_rms) >= 2:
+                                        aec_floor_rms = min(0.010, max(0.0018, float(np.median(cal_res_rms[-3:]))))
+                                    try:
+                                        vad.reset_states()
+                                    except Exception:
+                                        pass
+                                continue
+
+                            # Live echo subtraction on this 80ms chunk
+                            ref_slice = _slice_ref(raw_sample_cursor, chunk_len)
+                            raw_sample_cursor += chunk_len
+
+                            clean_f32 = aec.process_chunk(raw_f32, ref_slice)
+                            in_rms = float(np.sqrt(np.mean(np.square(raw_f32))))
+                            res_rms = float(np.sqrt(np.mean(np.square(clean_f32))))
+                            aec_in_rms_list.append(in_rms)
+                            aec_out_rms_list.append(res_rms)
+                            if res_rms > aec_max_res_rms:
+                                aec_max_res_rms = res_rms
+
+                            # Gain-boost echo-cancelled residual (10x) so couch voice sits cleanly in VAD/Whisper sweet spot
+                            boosted_f32 = np.clip(clean_f32 * 10.0, -1.0, 1.0)
+                            barge_pre_roll.append(boosted_f32)
+                            if len(barge_pre_roll) > max_barge_pre_roll:
+                                barge_pre_roll.pop(0)
+
+                            boosted_i16 = (boosted_f32 * 32767.0).astype(np.int16)
+                            vad_clean = 0.0
                             try:
-                                for si in range(0, len(chunk_i16) - 512 + 1, 512):
-                                    vad(chunk_i16[si : si + 512])
+                                for si in range(0, len(boosted_i16) - 512 + 1, 512):
+                                    vad(boosted_i16[si : si + 512])
                                     v_score = float(vad.prediction_buffer[-1])
-                                    if v_score > vad_max:
-                                        vad_max = v_score
+                                    if v_score > vad_clean:
+                                        vad_clean = v_score
                             except Exception:
-                                vad_max = 0.0
+                                vad_clean = 0.0
 
-                            if vad_max > diag_max_vad:
-                                diag_max_vad = vad_max
-                            if mic_rms > diag_max_rms:
-                                diag_max_rms = mic_rms
+                            if vad_clean > aec_max_vad:
+                                aec_max_vad = vad_clean
 
-                            if use_raw_rms:
-                                # Pre-AGC raw signal: room floor ~0.001, Jarvis echo peak <=0.0156, user voice ~0.022-0.06+
-                                rms_thresh = max(echo_rms_est * 1.60, 0.0185)
-                                is_gap_speech = (peak_tts_env < 0.04 and mic_rms >= 0.013)
-                            else:
-                                rms_thresh = max(echo_rms_est * 1.45, 0.082)
-                                is_gap_speech = (peak_tts_env < 0.04 and mic_rms >= 0.038)
-                            diag_thresh = rms_thresh
-
-                            if vad_max >= 0.60 and (is_gap_speech or mic_rms >= rms_thresh):
+                            aec_thresh = max(aec_floor_rms * 2.4, 0.0065)
+                            if vad_clean >= 0.65 and res_rms >= aec_thresh:
                                 consecutive_speech_hits += 1
-                                if consecutive_speech_hits >= 3:  # ~240ms sustained human interruption (rejects single TTS syllables)
+                                if consecutive_speech_hits >= 3:  # ~240ms clean echo-cancelled human speech
                                     stop_speaking()
                                     if detector is not None and hasattr(detector, "reset"):
                                         detector.reset(cooldown_seconds=0.0)
-                                    print(f"\n\n🎙️ >>> LIVE SPEECH BARGE-IN! (vad={vad_max:.2f}, rms={mic_rms:.4f} >= thresh={rms_thresh:.4f}, echo={echo_rms_est:.4f}) <<<")
+                                    print(
+                                        f"\n\n🎙️ >>> LIVE AEC BARGE-IN! "
+                                        f"(vad={vad_clean:.2f}, aec_rms={res_rms:.4f} >= thresh={aec_thresh:.4f}, "
+                                        f"in_rms={in_rms:.4f}, lag={aec_est_lag/16.0:.0f}ms, corr={aec_lag_conf:.2f}) <<<"
+                                    )
                                     return {
                                         "interrupted": True,
                                         "barge_in": True,
@@ -985,14 +1138,33 @@ def play_speech_with_barge_in(
                                     }
                             else:
                                 consecutive_speech_hits = 0
+                                # Slowly track steady post-AEC residual floor when no speech detected
+                                if vad_clean < 0.35 and res_rms < 0.012:
+                                    aec_floor_rms = aec_floor_rms * 0.90 + res_rms * 0.10
 
-                time.sleep(0.015)
-        except KeyboardInterrupt:
-            stop_speaking()
-            print("\n🛑 Speech interrupted by user.")
-            return {"interrupted": True, "barge_in": False, "speech_barge_in": False, "key": "ctrl-c"}
+                    time.sleep(0.015)
+            except KeyboardInterrupt:
+                stop_speaking()
+                print("\n🛑 Speech interrupted by user.")
+                return {"interrupted": True, "barge_in": False, "speech_barge_in": False, "key": "ctrl-c"}
+    finally:
+        if aec is not None:
+            try:
+                aec.close()
+            except Exception:
+                pass
 
-    if vad is not None and enable_speech_barge_in and diag_max_rms > 0.0:
+    if use_aec and aec_in_rms_list:
+        mean_in = float(np.mean(aec_in_rms_list))
+        mean_out = float(np.mean(aec_out_rms_list))
+        erle_db = 20.0 * np.log10(max(mean_in, 1e-6) / max(mean_out, 1e-6))
+        print(
+            f"  🎚️ AEC monitor ({aec.backend if aec else 'none'}): "
+            f"lag={aec_est_lag/16.0:.0f}ms (corr={aec_lag_conf:.2f}), "
+            f"in_rms={mean_in:.4f} -> aec_rms={mean_out:.4f} (ERLE={erle_db:.1f}dB), "
+            f"floor={aec_floor_rms:.4f}, max_res={aec_max_res_rms:.4f}, max_vad={aec_max_vad:.2f}"
+        )
+    elif vad is not None and enable_speech_barge_in and diag_max_rms > 0.0:
         print(f"  🎚️ Barge-in monitor (raw={use_raw_rms}): echo_p80={echo_rms_est:.4f}, thresh={diag_thresh:.4f}, max_vad={diag_max_vad:.2f}, max_rms={diag_max_rms:.4f}")
     stop_speaking()
     return {"interrupted": False, "barge_in": False, "speech_barge_in": False}

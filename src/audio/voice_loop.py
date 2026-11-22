@@ -212,6 +212,7 @@ def run_voice_loop(
     tts = get_tts_engine() if speak else None
 
     audio_q: queue.Queue = queue.Queue(maxsize=64)
+    raw_audio_q: queue.Queue = queue.Queue(maxsize=64)
     wake_chime = generate_wake_chime(sample_rate=16000)
     processing_chime = generate_processing_chime(sample_rate=16000)
     followup_start_chime = generate_followup_start_chime(sample_rate=16000)
@@ -267,8 +268,17 @@ def run_voice_loop(
         else:
             ch0_16k = ch0
 
-        # Capture true pre-AGC RMS so live barge-in isn't blinded by WebRTC AGC compression
-        latest_raw_rms[0] = float(np.sqrt(np.mean(np.square(ch0_16k)))) if len(ch0_16k) > 0 else 0.0
+        # Capture true pre-AGC raw 16kHz frame for Real-Time SpeexDSP Acoustic Echo Cancellation
+        raw_frame = ch0_16k.copy()
+        latest_raw_rms[0] = float(np.sqrt(np.mean(np.square(raw_frame)))) if len(raw_frame) > 0 else 0.0
+        try:
+            raw_audio_q.put_nowait(raw_frame)
+        except queue.Full:
+            try:
+                raw_audio_q.get_nowait()
+                raw_audio_q.put_nowait(raw_frame)
+            except Exception:
+                pass
 
         # Clean audio with WebRTC Noise Suppression + Auto Gain Control
         if cleaner is not None:
@@ -487,6 +497,7 @@ def run_voice_loop(
                                         vad=recorder.vad,
                                         enable_speech_barge_in=True,
                                         raw_rms_getter=lambda: latest_raw_rms[0],
+                                        raw_audio_q=raw_audio_q,
                                     )
                                     if barge_res.get("barge_in"):
                                         pending_barge_in = True
@@ -634,6 +645,7 @@ def run_voice_loop(
                                     vad=recorder.vad,
                                     enable_speech_barge_in=True,
                                     raw_rms_getter=lambda: latest_raw_rms[0],
+                                    raw_audio_q=raw_audio_q,
                                 )
                                 if barge_res.get("barge_in"):
                                     pending_barge_in = True
