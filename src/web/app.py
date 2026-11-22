@@ -234,6 +234,7 @@ def get_system_state() -> Dict[str, Any]:
         "telemetry": router.robot.get_telemetry() if router.robot else {},
         "media": router.services.media.get_status() if router.services else {},
         "voice_state": getattr(router, "voice_state", "IDLE"),
+        "mic_telemetry": getattr(router, "mic_telemetry", {}),
         "lan_enabled": getattr(router, "lan_enabled", True),
         "audio_output": get_audio_output(),
         "aec_calibration": load_aec_calibration(),

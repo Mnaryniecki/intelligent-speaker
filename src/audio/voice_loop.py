@@ -271,14 +271,15 @@ def run_voice_loop(
             ch0 = indata.flatten()
 
         if decimation > 1:
-            # Anti-aliased boxcar decimation (48kHz -> 16kHz) prevents high-frequency foldover into AEC
+            # Keep crisp direct decimation for wake-word/STT consonants; use anti-aliased average for raw AEC
+            ch0_16k = ch0[::decimation]
             trim = (len(ch0) // decimation) * decimation
-            ch0_16k = ch0[:trim].reshape(-1, decimation).mean(axis=1).astype(np.float32)
+            raw_frame = ch0[:trim].reshape(-1, decimation).mean(axis=1).astype(np.float32)
         else:
             ch0_16k = ch0
+            raw_frame = ch0_16k.copy()
 
         # Capture true pre-AGC raw 16kHz frame for Real-Time SpeexDSP Acoustic Echo Cancellation
-        raw_frame = ch0_16k.copy()
         latest_raw_rms[0] = float(np.sqrt(np.mean(np.square(raw_frame)))) if len(raw_frame) > 0 else 0.0
         try:
             raw_audio_q.put_nowait(raw_frame)
@@ -345,16 +346,36 @@ def run_voice_loop(
             pending_speech_barge_in = False
             pending_barge_pre_roll = None
             last_nearmiss_log = 0.0
+            chunks_processed = 0
+            recent_max_score = 0.0
+            last_tel_update = time.time()
 
             while True:
                 if not pending_barge_in:
                     chunk = audio_q.get()
+                    chunks_processed += 1
 
                     pre_roll_chunks.append(chunk)
                     if len(pre_roll_chunks) > max_pre_roll:
                         pre_roll_chunks.pop(0)
 
                     is_detected, name, score = detector.is_detected(chunk)
+                    if score > recent_max_score:
+                        recent_max_score = score
+
+                    now_t = time.time()
+                    if router is not None and (now_t - last_tel_update) >= 1.0:
+                        clean_rms_now = float(np.sqrt(np.mean(np.square(chunk)))) if len(chunk) > 0 else 0.0
+                        router.mic_telemetry = {
+                            "raw_rms": round(latest_raw_rms[0], 5),
+                            "clean_rms": round(clean_rms_now, 5),
+                            "recent_wake_score": round(recent_max_score, 4),
+                            "threshold": round(detector.threshold, 2),
+                            "chunks_processed": chunks_processed,
+                            "updated_at": round(now_t, 1),
+                        }
+                        recent_max_score = 0.0
+                        last_tel_update = now_t
 
                     # Live terminal indicator (TTY only to prevent flooding journal logs)
                     if sys.stdout.isatty():
@@ -362,9 +383,9 @@ def run_voice_loop(
                         score_bar = "█" * bar_len + "░" * (16 - bar_len)
                         sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
                         sys.stdout.flush()
-                    elif not is_detected and score >= 0.15 and (time.time() - last_nearmiss_log) >= 1.5:
-                        last_nearmiss_log = time.time()
-                        print(f"  🔎 Wake-word near-miss (score: {score:.3f}, threshold: {detector.threshold:.2f})")
+                    elif not is_detected and score >= 0.08 and (now_t - last_nearmiss_log) >= 1.5:
+                        last_nearmiss_log = now_t
+                        print(f"  🔎 Wake-word near-miss (score: {score:.3f}, threshold: {detector.threshold:.2f}, raw_rms: {latest_raw_rms[0]:.4f})")
 
                     if not is_detected:
                         continue

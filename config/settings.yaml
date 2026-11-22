@@ -43,7 +43,7 @@ wakeword:
   enabled: true
   model_name: "hey_jarvis"
   models_dir: "models/openwakeword"
-  threshold: 0.35
+  threshold: 0.25
   debounce_seconds: 1.5
   inference_framework: "onnx"
   vad_threshold: 0.0
