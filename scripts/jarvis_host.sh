@@ -31,7 +31,7 @@ VENV_PY="${PROJECT_DIR}/.venv/bin/python3"
 RELAY_SCRIPT="${PROJECT_DIR}/scripts/omniroute_relay.py"
 WEBOTS_BRIDGE="${PROJECT_DIR}/scripts/webots_bridge.py"
 WEBOTS_BIN="/usr/local/webots/webots"
-WEBOTS_WORLD="/usr/local/webots/projects/robots/franka_emika/panda/worlds/panda.wbt"
+WEBOTS_WORLD="${PROJECT_DIR}/config/webots/jarvis_panda.wbt"
 OMNIROUTE_BIN="/opt/omniroute-bin/OmniRoute.AppImage"
 PI_HOST="192.168.50.164"
 IDLE_TIMEOUT_SEC="${JARVIS_IDLE_TIMEOUT:-600}"
@@ -153,12 +153,12 @@ start_webots() {
                 ln -sf /usr/lib/libsndio.so "${compat_dir}/libsndio.so.7"
                 extra_ld="${compat_dir}:"
             fi
-            echo -e "  ${CYAN}[....]${NC} Launching Webots (panda.wbt)..."
+            echo -e "  ${CYAN}[....]${NC} Launching Webots ($(basename "$WEBOTS_WORLD"))..."
             LD_LIBRARY_PATH="${extra_ld}${LD_LIBRARY_PATH:-}" setsid "$WEBOTS_BIN" "$WEBOTS_WORLD" </dev/null >"${STATE_DIR}/webots.log" 2>&1 &
             echo $! >"${STATE_DIR}/webots.pid"
-            sleep 3
+            sleep 5
         else
-            echo -e "  ${YELLOW}[WARN]${NC} Webots binary or panda.wbt not found; launching bridge only"
+            echo -e "  ${YELLOW}[WARN]${NC} Webots binary or jarvis_panda.wbt not found; launching bridge only"
         fi
     else
         echo -e "  ${YELLOW}[SKIP]${NC} Webots simulator already running"
