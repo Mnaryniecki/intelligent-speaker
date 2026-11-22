@@ -42,6 +42,11 @@ def test_clean_text_for_speech():
     assert "world" in cleaned
     assert "print('code')" in cleaned
 
+    # Numbered multiline lists must pause BEFORE each item number, not after it
+    numbered = "Here is the list:\n1. Alabama\n2. Alaska\n3. Arizona"
+    cleaned_list = clean_text_for_speech(numbered)
+    assert cleaned_list == "Here is the list: 1, Alabama. 2, Alaska. 3, Arizona."
+
 
 @requires_torch
 def test_find_cached_snapshot():

@@ -54,6 +54,25 @@ def clean_text_for_speech(text: str) -> str:
     text = re.sub(r"https?://\S+", "", text)
     # 5. Remove markdown symbols (*, _, #, ~)
     text = re.sub(r"[*_#~>]", "", text)
+    # 5b. Preserve line breaks as spoken pauses and rewrite numbered/bulleted lists
+    #     ("1. Alabama\n2. Alaska" -> "1, Alabama. 2, Alaska.") so TTS pauses BEFORE each item, not after the number.
+    if "\n" in text:
+        formatted_lines = []
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            # Convert leading bullet markers ("- Foo", "• Foo") cleanly
+            line = re.sub(r"^[-•·]\s+", "", line)
+            # Convert leading numbered list markers ("1. Foo" or "1) Foo") -> "1, Foo"
+            line = re.sub(r"^(\d+)[.)]\s+", r"\1, ", line)
+            if line and line[-1] not in ".!?;:":
+                line += "."
+            formatted_lines.append(line)
+        text = " ".join(formatted_lines)
+    else:
+        # Handle inline numbered lists too (e.g. "1. Alabama 2. Alaska")
+        text = re.sub(r"(?:^|(?<=\s))(\d+)\.\s+", r"\1, ", text)
     # 6. Normalize whitespace
     text = re.sub(r"\s+", " ", text).strip()
     # 7. Break ultra-long comma-only run-on sentences (>180 chars) so Piper VITS attention never slurs
