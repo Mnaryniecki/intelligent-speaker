@@ -258,23 +258,33 @@ class HybridRouter:
         cancel_exact = {
             "no", "nope", "nah", "cancel", "nevermind", "never mind", "stop", "abort",
             "negative", "wait", "not now", "no thanks", "no thank you", "don't", "do not",
+            "nie", "anuluj", "przestań", "stój", "nein", "abbrechen", "non", "annuler",
+            "cancelar", "ne", "ні", "não", "nao",
         }
         confirm_exact = {
             "yes", "yeah", "yep", "yup", "sure", "confirm", "confirmed", "do it",
             "go ahead", "proceed", "affirmative", "please do", "ok", "okay", "yes please",
             "yes shut down", "yes shutdown", "yes power off", "yes reboot", "yes restart",
             "shut down", "shutdown", "power off", "reboot", "restart",
+            "tak", "jasne", "pewnie", "potwierdzam", "wyłącz", "zrestartuj",
+            "ja", "sí", "si", "oui", "ano", "так", "sim",
         }
 
         is_cancel = (
             clean in cancel_exact
-            or clean.startswith(("no ", "nope ", "nah ", "cancel", "abort", "don't", "do not", "never mind", "nevermind"))
+            or clean.startswith((
+                "no ", "nope ", "nah ", "cancel", "abort", "don't", "do not", "never mind", "nevermind",
+                "nie ", "anuluj", "nein ", "non ",
+            ))
         )
         is_confirm = (
             not is_cancel
             and (
                 clean in confirm_exact
-                or clean.startswith(("yes ", "yeah ", "yep ", "confirm", "go ahead", "do it", "proceed"))
+                or clean.startswith((
+                    "yes ", "yeah ", "yep ", "confirm", "go ahead", "do it", "proceed",
+                    "tak ", "potwierdzam", "ja ", "sí ", "si ", "oui ",
+                ))
             )
         )
 
@@ -831,6 +841,86 @@ class HybridRouter:
                     "description": "Emergency stop: cut power immediately to all motors and actuators",
                     "parameters": {"type": "object", "properties": {}}
                 }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "control_tv_power",
+                    "description": "Turn the connected HDMI-CEC TV on (waking kiosk and switching input to Jarvis) or off (standby)",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "on": {"type": "boolean", "description": "true to turn the TV on, false to put the TV into standby"}
+                        },
+                        "required": ["on"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "switch_tv_hdmi_input",
+                    "description": "Switch the TV to a specific HDMI input port over HDMI-CEC (HDMI 1 = Xbox One, HDMI 2 = Jarvis, HDMI 3, HDMI 4)",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "port": {"type": "integer", "description": "HDMI input port number (1=Xbox One, 2=Jarvis, 3, or 4)"},
+                            "label": {"type": "string", "description": "Optional friendly label such as 'Xbox One' or 'Jarvis'"}
+                        },
+                        "required": ["port"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "control_tv_volume",
+                    "description": "Adjust the connected TV's hardware volume up/down or toggle TV mute via HDMI-CEC",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": ["up", "down", "mute"], "description": "TV volume action"},
+                            "steps": {"type": "integer", "description": "Number of volume steps (1-15, default 3)", "default": 3}
+                        },
+                        "required": ["action"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "set_audio_output",
+                    "description": "Switch Jarvis's audio output route between the HDMI TV ('tv') and built-in I2S speaker ('speaker')",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "target": {"type": "string", "enum": ["tv", "speaker"], "description": "Audio output destination"}
+                        },
+                        "required": ["target"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_current_time",
+                    "description": "Get the current local time and date on the smart speaker",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "system_power_action",
+                    "description": "Request shutting down the Raspberry Pi (also turns off the TV) or rebooting the Raspberry Pi — triggers a safety confirmation prompt",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {"type": "string", "enum": ["shutdown_pi", "reboot_pi"], "description": "Power action to request"}
+                        },
+                        "required": ["action"]
+                    }
+                }
             }
         ]
 
@@ -1048,6 +1138,38 @@ class HybridRouter:
             elif name == "emergency_stop":
                 self.robot.emergency_stop()
                 return "Emergency stop activated. All robot actuators halted."
+            elif name == "control_tv_power":
+                on_flag = _clean_bool_arg(args.get("on", True))
+                if not on_flag:
+                    ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "tv_power_off"}
+                    ctx.end_conversation = True
+                    return "TV standby scheduled after speech."
+                res = self.services.device.control_tv_power(on=True)
+                return res.get("message", "TV turned on.")
+            elif name == "switch_tv_hdmi_input":
+                port = _clean_int_arg(args.get("port"), 2)
+                label = _clean_str_arg(args.get("label"), "") or ("Xbox One (HDMI 1)" if port == 1 else ("Jarvis (HDMI 2)" if port == 2 else f"HDMI {port}"))
+                res = self.services.device.switch_tv_hdmi_input(port=port, label=label)
+                return res.get("message", f"Switched TV to {label}.")
+            elif name == "control_tv_volume":
+                action = _clean_str_arg(args.get("action"), "up")
+                steps = _clean_int_arg(args.get("steps"), 3)
+                res = self.services.device.control_tv_volume(action=action, steps=steps)
+                return res.get("message", f"Adjusted TV volume {action}.")
+            elif name == "set_audio_output":
+                from src.audio.tts import set_audio_output
+                target = _clean_str_arg(args.get("target"), "tv")
+                res = set_audio_output(target)
+                return res.get("message", f"Audio output switched to {target}.")
+            elif name == "get_current_time":
+                from datetime import datetime
+                now = datetime.now()
+                return f"Current local time: {now.strftime('%H:%M')} ({now.strftime('%A, %B %d, %Y')})."
+            elif name == "system_power_action":
+                act = _clean_str_arg(args.get("action"), "shutdown_pi")
+                if act not in ("shutdown_pi", "reboot_pi"):
+                    act = "shutdown_pi"
+                return self._queue_power_confirmation(act, ctx)
             return f"Executed action: {name}"
         except Exception as e:
             return f"Action {name} executed with notice: {e}"
@@ -2215,11 +2337,23 @@ class HybridRouter:
             return ctx
 
         # 1. Routing & Classification Stage
+        active_lang = "en"
+        try:
+            from src.services.language_manager import get_language_manager
+            active_lang = get_language_manager().get_active_language()
+        except Exception:
+            active_lang = "en"
+
         if self.is_conversational_followup(normalized_query):
             # Bypass single-word Edge overrides (e.g. bare "continue", "yes") to allow LLM to resolve active conversational context
             match = None
         else:
             match = self.classifier.classify(normalized_query)
+            # For non-English active languages, bypass English-only Tier 1 regexes so queries route
+            # to the multilingual LLM + tool calling (except language switching & safety E-stop).
+            if match is not None and active_lang != "en":
+                if match.intent not in ("SET_LANGUAGE", "INSTALL_LANGUAGE", "LIST_LANGUAGES", "EMERGENCY_STOP"):
+                    match = None
         ctx.routing_latency_ms = (time.perf_counter() - routing_start) * 1000.0
 
         # 2. Execution Stage (Tier 1 vs Tier 2 vs Tier 3)

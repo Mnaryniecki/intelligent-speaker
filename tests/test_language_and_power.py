@@ -115,3 +115,44 @@ def test_shutdown_raspberry_pi_also_turns_off_tv_via_cec(monkeypatch):
     ctx2 = router.process_query("yes")
     assert ctx2.action_dispatched == "SHUTDOWN_PI_CONFIRMED"
     assert "turning off the TV" in ctx2.response_text
+
+
+def test_non_english_bypasses_tier1_and_exposes_hardware_tools(monkeypatch):
+    from src.services.language_manager import get_language_manager
+    from src.schema import QueryContext
+
+    mgr = get_language_manager()
+    orig_code = mgr._active_code
+    try:
+        mgr._active_code = "pl"
+        router = HybridRouter()
+
+        # When Polish is active, an English Tier 1 phrase like "what time is it" must bypass Tier 1
+        routed_tiers = []
+        monkeypatch.setattr(router, "_execute_tier2_lan", lambda q, c: (routed_tiers.append("LAN"), setattr(c, "selected_tier", "LAN"), setattr(c, "response_text", "Jest 16:45."), True)[-1])
+        monkeypatch.setattr(router, "_execute_tier3_cloud", lambda q, c: (routed_tiers.append("CLOUD"), setattr(c, "selected_tier", "CLOUD"), setattr(c, "response_text", "Jest 16:45."), True)[-1])
+
+        ctx_time = router.process_query("what time is it")
+        assert ctx_time.selected_tier in ("LAN", "CLOUD")
+        assert len(routed_tiers) == 1
+
+        # Language switch & E-stop still hit Tier 1 immediately even in non-English mode
+        monkeypatch.setattr(mgr, "set_active_language", lambda lang, **kw: {"success": True, "message": f"Switched to {lang}."})
+        ctx_sw = router.process_query("switch language to English")
+        assert ctx_sw.selected_tier == "EDGE"
+        assert ctx_sw.action_dispatched == "SET_LANGUAGE"
+
+        # Multilingual confirmation ("tak" / "nie") works in Polish
+        ctx_req = QueryContext.create("wyłącz raspberry pi")
+        router._execute_tool("system_power_action", {"action": "shutdown_pi"}, ctx_req)
+        assert router.has_pending_confirmation() is True
+        ctx_yes = router.process_query("tak")
+        assert ctx_yes.action_dispatched == "SHUTDOWN_PI_CONFIRMED"
+
+        # Verify newly exposed hardware LLM tools are declared & executable
+        tool_names = {t["function"]["name"] for t in router._get_tools_spec()}
+        assert {"control_tv_power", "switch_tv_hdmi_input", "control_tv_volume", "set_audio_output", "get_current_time", "system_power_action"}.issubset(tool_names)
+        assert "Current local time:" in router._execute_tool("get_current_time", {}, QueryContext.create("która godzina"))
+    finally:
+        mgr._active_code = orig_code
+
