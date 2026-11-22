@@ -962,17 +962,17 @@ def play_speech_with_barge_in(
                                 diag_max_rms = mic_rms
 
                             if use_raw_rms:
-                                # Pre-AGC raw signal: room floor ~0.001, echo ~0.006-0.010, user voice ~0.016-0.06+
-                                rms_thresh = max(echo_rms_est * 1.45, 0.012)
-                                is_gap_speech = (peak_tts_env < 0.05 and mic_rms >= 0.009)
+                                # Pre-AGC raw signal: room floor ~0.001, Jarvis echo peak <=0.0156, user voice ~0.022-0.06+
+                                rms_thresh = max(echo_rms_est * 1.60, 0.0185)
+                                is_gap_speech = (peak_tts_env < 0.04 and mic_rms >= 0.013)
                             else:
-                                rms_thresh = max(echo_rms_est * 1.35, 0.078)
-                                is_gap_speech = (peak_tts_env < 0.05 and mic_rms >= 0.035)
+                                rms_thresh = max(echo_rms_est * 1.45, 0.082)
+                                is_gap_speech = (peak_tts_env < 0.04 and mic_rms >= 0.038)
                             diag_thresh = rms_thresh
 
-                            if vad_max >= 0.55 and (is_gap_speech or mic_rms >= rms_thresh):
+                            if vad_max >= 0.60 and (is_gap_speech or mic_rms >= rms_thresh):
                                 consecutive_speech_hits += 1
-                                if consecutive_speech_hits >= 2:  # ~160ms snappy human interruption
+                                if consecutive_speech_hits >= 3:  # ~240ms sustained human interruption (rejects single TTS syllables)
                                     stop_speaking()
                                     if detector is not None and hasattr(detector, "reset"):
                                         detector.reset(cooldown_seconds=0.0)

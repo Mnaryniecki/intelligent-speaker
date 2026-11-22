@@ -85,8 +85,8 @@ def _is_self_echo_transcript(transcript: str, last_response: str) -> bool:
     if not t_words or not r_words:
         return False
     if len(t_words) <= 10:
-        r_tail = set(r_words[-18:])
-        overlap = sum(1 for w in t_words if w in r_tail) / len(t_words)
+        r_tail = set(r_words[-24:])
+        overlap = sum(1 for w in t_words if w in r_tail or any(w in rw for rw in r_tail if len(w) >= 3)) / len(t_words)
         if overlap >= 0.70 and len(t_words) >= 2:
             return True
     return False
