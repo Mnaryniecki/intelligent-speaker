@@ -131,3 +131,35 @@ def test_get_tts_endpoint(client, monkeypatch):
     assert response.headers["content-type"] == "audio/wav"
     assert "x-tts-latency-ms" in response.headers
     assert response.content.startswith(b"RIFF")
+
+
+def test_lyrics_parser_and_endpoint(client, monkeypatch):
+    from src.services.lyrics_service import parse_lrc_lyrics, LyricsService
+
+    parsed = parse_lrc_lyrics("[00:08.35] Line one\n[00:15.5] Line two\n[01:02.125] Line three")
+    assert parsed == [
+        {"time_ms": 8350, "text": "Line one"},
+        {"time_ms": 15500, "text": "Line two"},
+        {"time_ms": 62125, "text": "Line three"},
+    ]
+
+    svc = LyricsService()
+    monkeypatch.setattr(
+        svc,
+        "_http_get_json",
+        lambda path, params: {
+            "trackName": "Test Song",
+            "artistName": "Test Artist",
+            "syncedLyrics": "[00:01.00] First line\n[00:05.00] Second line",
+        },
+    )
+    monkeypatch.setattr("src.services.lyrics_service.get_lyrics_service", lambda: svc)
+
+    res = client.get("/api/lyrics?track=Test+Song&artist=Test+Artist&duration_s=180")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["found"] is True
+    assert data["synced"] is True
+    assert len(data["lines"]) == 2
+    assert data["lines"][0] == {"time_ms": 1000, "text": "First line"}
+

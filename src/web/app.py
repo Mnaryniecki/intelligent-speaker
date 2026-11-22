@@ -272,6 +272,29 @@ def toggle_media_playback() -> Dict[str, Any]:
         return router.services.media.resume()
 
 
+@app.post("/api/media/next")
+def next_media_track() -> Dict[str, Any]:
+    """Skips to the next track."""
+    return router.services.media.next_track()
+
+
+@app.post("/api/media/prev")
+def prev_media_track() -> Dict[str, Any]:
+    """Returns to the previous track."""
+    return router.services.media.previous_track()
+
+
+@app.get("/api/lyrics")
+def get_media_lyrics(
+    track: str = Query(..., description="Track title"),
+    artist: str = Query("", description="Artist name"),
+    duration_s: Optional[float] = Query(None, description="Optional track duration in seconds"),
+) -> Dict[str, Any]:
+    """Fetches cached time-synced (or plain) song lyrics from LRCLIB for the HUD lyrics panel."""
+    from ..services.lyrics_service import get_lyrics_service
+    return get_lyrics_service().get_lyrics(track=track, artist=artist, duration_s=duration_s)
+
+
 @app.post("/api/media/volume")
 def set_media_volume(req: VolumeRequest) -> Dict[str, Any]:
     """Sets volume level (0-100%)."""

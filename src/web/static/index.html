@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>J.A.R.V.I.S. — Autonomous Voice Assistant (HRI Core)</title>
-  <link rel="stylesheet" href="/static/style.css?v=20261122_1">
+  <link rel="stylesheet" href="/static/style.css?v=20261122_3">
   <!-- Google Fonts: Orbitron & Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -31,30 +31,62 @@
       </div>
     </header>
 
-    <!-- Top Left HUD: Spotify & Media Player Card -->
-    <aside class="hud-card top-left-card" data-tab="media">
-      <div class="card-header">
-        <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14.5v-9l6 4.5-6 4.5z"/></svg>
-        <span>SPOTIFY / MEDIA STREAM</span>
-      </div>
-      <div class="card-body">
-        <div class="media-title" id="media-track">Daily Ambient Radio</div>
-        <div class="media-artist" id="media-artist">Local Stream</div>
-        <div class="media-controls">
-          <button id="media-prev" class="btn-ctrl" title="Previous">&#9664;&#9664;</button>
-          <button id="media-toggle" class="btn-ctrl btn-play" title="Play/Pause">&#9658;</button>
-          <button id="media-next" class="btn-ctrl" title="Next">&#9654;&#9654;</button>
-          <div class="volume-slider-wrap">
-            <input type="range" id="media-vol" min="0" max="100" value="70">
-            <span id="vol-label">70%</span>
+    <!-- Left HUD Stack: Spotify Playback + Live Synced Lyrics -->
+    <div class="hud-left-stack">
+      <aside class="hud-card top-left-card" data-tab="media">
+        <div class="card-header">
+          <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14.5v-9l6 4.5-6 4.5z"/></svg>
+          <span>SPOTIFY / MEDIA STREAM</span>
+        </div>
+        <div class="card-body">
+          <div class="media-meta-row">
+            <img id="media-art" class="media-art hidden" alt="Album cover" />
+            <div class="media-text-col">
+              <div class="media-title" id="media-track">Daily Ambient Radio</div>
+              <div class="media-artist" id="media-artist">Local Stream</div>
+            </div>
+          </div>
+          <div class="media-progress-wrap hidden" id="media-progress-wrap">
+            <div class="media-progress-track">
+              <div class="media-progress-fill" id="media-progress-fill"></div>
+            </div>
+            <div class="media-time-row">
+              <span id="media-pos-time">0:00</span>
+              <span id="media-dur-time">0:00</span>
+            </div>
+          </div>
+          <div class="media-controls">
+            <button id="media-prev" class="btn-ctrl" title="Previous">&#9664;&#9664;</button>
+            <button id="media-toggle" class="btn-ctrl btn-play" title="Play/Pause">&#9658;</button>
+            <button id="media-next" class="btn-ctrl" title="Next">&#9654;&#9654;</button>
+            <div class="volume-slider-wrap">
+              <input type="range" id="media-vol" min="0" max="100" value="70">
+              <span id="vol-label">70%</span>
+            </div>
+          </div>
+          <div class="audio-output-row">
+            <span class="audio-output-label">OUTPUT</span>
+            <button id="audio-output-btn" class="audio-output-pill" title="Toggle Audio Output (Built-in Speaker / TV HDMI)">SPEAKER (I2S)</button>
           </div>
         </div>
-        <div class="audio-output-row">
-          <span class="audio-output-label">OUTPUT</span>
-          <button id="audio-output-btn" class="audio-output-pill" title="Toggle Audio Output (Built-in Speaker / TV HDMI)">SPEAKER (I2S)</button>
+      </aside>
+
+      <!-- Live Synced Lyrics Card (directly underneath playback on left) -->
+      <aside class="hud-card lyrics-card" id="lyrics-card" data-tab="media">
+        <div class="card-header lyrics-header">
+          <div class="lyrics-header-left">
+            <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+            <span>LIVE LYRICS</span>
+          </div>
+          <span class="lyrics-mode-pill" id="lyrics-mode-pill">IDLE</span>
         </div>
-      </div>
-    </aside>
+        <div class="lyrics-viewport" id="lyrics-viewport">
+          <div class="lyrics-list" id="lyrics-list">
+            <div class="lyrics-empty">Waiting for music playback...</div>
+          </div>
+        </div>
+      </aside>
+    </div>
 
     <!-- Top Right HUD: Robot Telemetry & Kinematics Card -->
     <aside class="hud-card top-right-card" data-tab="robot">
@@ -198,6 +230,6 @@
       }
     }
   </script>
-  <script src="/static/app.js?v=20261122_2"></script>
+  <script src="/static/app.js?v=20261122_3"></script>
 </body>
 </html>

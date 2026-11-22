@@ -381,6 +381,10 @@ class MediaService:
                 "volume": self.volume,
                 "is_spotify_connected": True,
                 "mode": "pi_spotify_web",
+                "position_ms": pi_sp.get("position_ms"),
+                "duration_ms": pi_sp.get("duration_ms"),
+                "art_url": pi_sp.get("art_url"),
+                "position_updated_at": pi_sp.get("position_updated_at"),
             }
         if self.airplay.is_available() and self.airplay.has_stream():
             is_play = self.airplay.is_playing()

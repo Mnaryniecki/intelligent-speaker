@@ -179,11 +179,17 @@ class PiSpotifyWebService:
         expr = """(() => {
           const pp = document.querySelector('[data-testid="control-button-playpause"]');
           const trackEl = document.querySelector('[data-testid="context-item-link"]');
-          const artistEls = [...document.querySelectorAll('[data-testid="context-item-info-artist"], [data-testid="context-item-info-subtitles"] a')];
+          const widget = document.querySelector('[data-testid="now-playing-widget"]');
+          let artistEls = [...document.querySelectorAll('[data-testid="context-item-info-artist"], [data-testid="context-item-info-subtitles"] a')];
+          if (!artistEls.length && widget) {
+            artistEls = [...widget.querySelectorAll('a[href*="/artist/"]')];
+          }
+          const pb = document.querySelector('[data-testid="playback-progressbar"] input[type="range"]');
+          const artEl = document.querySelector('[data-testid="cover-art-image"]');
           const label = pp ? (pp.getAttribute('aria-label') || '') : '';
           const title = document.title || '';
           let track = trackEl ? trackEl.textContent.trim() : null;
-          let artist = artistEls.length ? artistEls.map(e => e.textContent.trim()).filter(Boolean).join(', ') : null;
+          let artist = artistEls.length ? [...new Set(artistEls.map(e => e.textContent.trim()).filter(Boolean))].join(', ') : null;
           if (title.includes(' \\u2022 ')) {
             const parts = title.split(' \\u2022 ');
             if (!track && parts[0]) track = parts[0].trim();
@@ -195,7 +201,10 @@ class PiSpotifyWebService:
             if (low.includes('pause')) status = 'PLAYING';
             else if (low.includes('play') && track) status = 'PAUSED';
           }
-          return { available: true, status, track, artist, title };
+          const position_ms = pb && pb.value !== '' ? Math.round(Number(pb.value)) : null;
+          const duration_ms = pb && pb.max !== '' ? Math.round(Number(pb.max)) : null;
+          const art_url = artEl ? artEl.src : null;
+          return { available: true, status, track, artist, title, position_ms, duration_ms, art_url };
         })()"""
         val = self._eval_js(expr)
         self._last_probe_ts = now
@@ -205,6 +214,10 @@ class PiSpotifyWebService:
                 "status": val.get("status", "STOPPED"),
                 "track": val.get("track"),
                 "artist": val.get("artist"),
+                "position_ms": val.get("position_ms"),
+                "duration_ms": val.get("duration_ms"),
+                "art_url": val.get("art_url"),
+                "position_updated_at": round(time.time(), 3),
             }
         else:
             self._last_state = {
@@ -212,6 +225,10 @@ class PiSpotifyWebService:
                 "status": "STOPPED",
                 "track": None,
                 "artist": None,
+                "position_ms": None,
+                "duration_ms": None,
+                "art_url": None,
+                "position_updated_at": round(time.time(), 3),
             }
         return dict(self._last_state)
 

@@ -876,10 +876,209 @@ function updateTelemetry(state, telemetry) {
   }
 }
 
+// ============================================================================
+// 6B. LIVE SYNCED LYRICS ENGINE (LRCLIB + Smooth Timestamp Interpolation)
+// ============================================================================
+const lyricsState = {
+  trackKey: '',
+  loadingKey: '',
+  synced: false,
+  lines: [],
+  activeIdx: -1,
+  isPlaying: false,
+  basePosMs: null,
+  durationMs: null,
+  baseClockMs: 0,
+};
+
+function formatMediaTime(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '0:00';
+  const totalSec = Math.floor(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+}
+
+function getInterpolatedPosMs() {
+  if (typeof lyricsState.basePosMs !== 'number') return null;
+  if (!lyricsState.isPlaying) return lyricsState.basePosMs;
+  const elapsed = Math.max(0, performance.now() - lyricsState.baseClockMs);
+  const pos = lyricsState.basePosMs + elapsed;
+  if (typeof lyricsState.durationMs === 'number' && lyricsState.durationMs > 0) {
+    return Math.min(lyricsState.durationMs, pos);
+  }
+  return pos;
+}
+
+function renderLyricsDOM(payload) {
+  const card = document.getElementById('lyrics-card');
+  const list = document.getElementById('lyrics-list');
+  const pill = document.getElementById('lyrics-mode-pill');
+  if (!list || !pill || !card) return;
+
+  lyricsState.activeIdx = -1;
+  if (!payload || !payload.found) {
+    lyricsState.synced = false;
+    lyricsState.lines = [];
+    pill.textContent = 'UNAVAILABLE';
+    pill.classList.remove('synced');
+    list.innerHTML = '<div class="lyrics-empty">No lyrics found for this track.</div>';
+    return;
+  }
+
+  if (payload.instrumental) {
+    lyricsState.synced = false;
+    lyricsState.lines = [];
+    pill.textContent = 'INSTRUMENTAL';
+    pill.classList.remove('synced');
+    list.innerHTML = '<div class="lyrics-empty">♪ Instrumental track ♪</div>';
+    return;
+  }
+
+  lyricsState.synced = Boolean(payload.synced);
+  lyricsState.lines = Array.isArray(payload.lines) ? payload.lines : [];
+  pill.textContent = lyricsState.synced ? 'SYNCED' : 'PLAIN';
+  pill.classList.toggle('synced', lyricsState.synced);
+  card.classList.remove('lyrics-idle');
+
+  list.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  lyricsState.lines.forEach((line, idx) => {
+    const div = document.createElement('div');
+    div.className = lyricsState.synced ? 'lyric-line' : 'lyric-line plain';
+    div.dataset.idx = String(idx);
+    div.textContent = line.text || '♪';
+    frag.appendChild(div);
+  });
+  list.appendChild(frag);
+  syncLyricsHighlight(true);
+}
+
+async function ensureLyricsLoaded(track, artist, durationMs) {
+  const card = document.getElementById('lyrics-card');
+  const list = document.getElementById('lyrics-list');
+  const pill = document.getElementById('lyrics-mode-pill');
+
+  const cleanTrack = (track || '').trim();
+  const cleanArtist = (artist || '').trim();
+  if (!cleanTrack || cleanTrack === 'None' || cleanTrack === 'Daily Ambient Radio') {
+    if (lyricsState.trackKey !== '') {
+      lyricsState.trackKey = '';
+      lyricsState.lines = [];
+      lyricsState.synced = false;
+      if (card) card.classList.add('lyrics-idle');
+      if (pill) { pill.textContent = 'IDLE'; pill.classList.remove('synced'); }
+      if (list) list.innerHTML = '<div class="lyrics-empty">Waiting for music playback...</div>';
+    }
+    return;
+  }
+
+  const key = `${cleanTrack.toLowerCase()}|||${cleanArtist.toLowerCase()}`;
+  if (key === lyricsState.trackKey || key === lyricsState.loadingKey) return;
+
+  lyricsState.loadingKey = key;
+  if (card) card.classList.remove('lyrics-idle');
+  if (pill) { pill.textContent = 'LOADING...'; pill.classList.remove('synced'); }
+  if (list) list.innerHTML = '<div class="lyrics-empty">Fetching synced lyrics...</div>';
+
+  try {
+    const qs = new URLSearchParams({ track: cleanTrack, artist: cleanArtist });
+    if (typeof durationMs === 'number' && durationMs > 1000) {
+      qs.set('duration_s', String(Math.round(durationMs / 1000)));
+    }
+    const res = await fetch(`/api/lyrics?${qs.toString()}`);
+    const data = await res.json();
+    if (lyricsState.loadingKey !== key) return;
+    lyricsState.trackKey = key;
+    lyricsState.loadingKey = '';
+    renderLyricsDOM(data);
+  } catch (err) {
+    if (lyricsState.loadingKey === key) {
+      lyricsState.loadingKey = '';
+      renderLyricsDOM({ found: false });
+    }
+  }
+}
+
+function syncLyricsHighlight(forceScroll = false) {
+  const posMs = getInterpolatedPosMs();
+  // Update sleek progress bar smoothly at 10 Hz
+  const fillEl = document.getElementById('media-progress-fill');
+  const posEl = document.getElementById('media-pos-time');
+  const durEl = document.getElementById('media-dur-time');
+  if (typeof posMs === 'number' && typeof lyricsState.durationMs === 'number' && lyricsState.durationMs > 0) {
+    const pct = Math.max(0, Math.min(100, (posMs / lyricsState.durationMs) * 100));
+    if (fillEl) fillEl.style.width = `${pct.toFixed(2)}%`;
+    if (posEl) posEl.textContent = formatMediaTime(posMs);
+    if (durEl) durEl.textContent = formatMediaTime(lyricsState.durationMs);
+  }
+
+  if (!lyricsState.synced || !lyricsState.lines.length || typeof posMs !== 'number') return;
+
+  // Small +220ms lookahead feels natural for reading ahead of vocals
+  const targetMs = posMs + 220;
+  let newIdx = -1;
+  for (let i = 0; i < lyricsState.lines.length; i++) {
+    const t = lyricsState.lines[i].time_ms;
+    if (typeof t === 'number' && t <= targetMs) {
+      newIdx = i;
+    } else if (typeof t === 'number' && t > targetMs) {
+      break;
+    }
+  }
+
+  if (newIdx === lyricsState.activeIdx && !forceScroll) return;
+  lyricsState.activeIdx = newIdx;
+
+  const list = document.getElementById('lyrics-list');
+  const viewport = document.getElementById('lyrics-viewport');
+  if (!list || !viewport) return;
+
+  const nodes = list.children;
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    el.classList.toggle('active', i === newIdx);
+    el.classList.toggle('past', newIdx >= 0 && i < newIdx);
+  }
+
+  if (newIdx >= 0 && nodes[newIdx]) {
+    const activeEl = nodes[newIdx];
+    const targetScroll = activeEl.offsetTop - (viewport.clientHeight * 0.36) + (activeEl.clientHeight * 0.5);
+    viewport.scrollTo({ top: Math.max(0, targetScroll), behavior: forceScroll ? 'auto' : 'smooth' });
+  }
+}
+
+setInterval(() => syncLyricsHighlight(false), 120);
+
 function updateMedia(media) {
   if (!media) return;
-  document.getElementById('media-track').textContent = media.current_track || 'Daily Ambient Radio';
-  document.getElementById('media-artist').textContent = media.is_radio ? 'Spotify Dynamic Radio' : (media.current_artist || 'Local Stream');
+  const trackName = media.current_track || 'Daily Ambient Radio';
+  const artistName = media.is_radio ? 'Spotify Dynamic Radio' : (media.current_artist || 'Local Stream');
+  document.getElementById('media-track').textContent = trackName;
+  document.getElementById('media-artist').textContent = artistName;
+
+  const artEl = document.getElementById('media-art');
+  if (artEl) {
+    if (media.art_url) {
+      if (artEl.src !== media.art_url) artEl.src = media.art_url;
+      artEl.classList.remove('hidden');
+    } else {
+      artEl.classList.add('hidden');
+    }
+  }
+
+  const progWrap = document.getElementById('media-progress-wrap');
+  lyricsState.isPlaying = media.status === 'PLAYING';
+  if (typeof media.position_ms === 'number' && typeof media.duration_ms === 'number' && media.duration_ms > 0) {
+    lyricsState.basePosMs = media.position_ms;
+    lyricsState.durationMs = media.duration_ms;
+    lyricsState.baseClockMs = performance.now();
+    if (progWrap) progWrap.classList.remove('hidden');
+  } else {
+    lyricsState.basePosMs = null;
+    lyricsState.durationMs = null;
+    if (progWrap) progWrap.classList.add('hidden');
+  }
 
   const playBtn = document.getElementById('media-toggle');
   if (media.status === 'PLAYING') {
@@ -887,6 +1086,8 @@ function updateMedia(media) {
   } else {
     playBtn.innerHTML = '&#9658;'; // Play icon
   }
+
+  ensureLyricsLoaded(media.current_track, media.current_artist, media.duration_ms);
 }
 
 // Media Controls Event Listeners
@@ -896,6 +1097,26 @@ document.getElementById('media-toggle').addEventListener('click', async () => {
     fetchState();
   } catch (e) {}
 });
+
+const prevBtn = document.getElementById('media-prev');
+if (prevBtn) {
+  prevBtn.addEventListener('click', async () => {
+    try {
+      await fetch('/api/media/prev', { method: 'POST' });
+      fetchState();
+    } catch (e) {}
+  });
+}
+
+const nextBtn = document.getElementById('media-next');
+if (nextBtn) {
+  nextBtn.addEventListener('click', async () => {
+    try {
+      await fetch('/api/media/next', { method: 'POST' });
+      fetchState();
+    } catch (e) {}
+  });
+}
 
 const volSlider = document.getElementById('media-vol');
 volSlider.addEventListener('input', async (e) => {
