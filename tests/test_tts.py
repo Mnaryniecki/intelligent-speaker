@@ -375,6 +375,28 @@ def test_gapless_alsa_pipe_streams_all_chunks_in_one_aplay_process(monkeypatch):
     assert 1.50 <= total_secs <= 1.85, f"Unexpected continuous stream duration: {total_secs:.3f}s"
 
 
+def test_detect_hdmi_alsa_device_prefers_shared_hdmi_tv_dmix(monkeypatch):
+    import shutil
+    import subprocess
+    import types
+    import src.audio.tts as tts_mod
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/aplay" if name == "aplay" else None)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: types.SimpleNamespace(returncode=0, stdout="card 1: vc4hdmi0 [vc4-hdmi-0], device 0: MAI PCM"),
+    )
+    monkeypatch.setattr(tts_mod.glob, "glob", lambda pattern: [])
+
+    monkeypatch.setattr(tts_mod, "_has_hdmi_tv_dmix", lambda: True)
+    assert tts_mod._detect_hdmi_alsa_device() == "hdmi_tv"
+
+    monkeypatch.setattr(tts_mod, "_has_hdmi_tv_dmix", lambda: False)
+    assert tts_mod._detect_hdmi_alsa_device() == "sysdefault:CARD=vc4hdmi0"
+
+
+
 
 
 

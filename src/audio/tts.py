@@ -537,8 +537,19 @@ _tts_volume_percent: int = 70
 _audio_output_target: str = "speaker"  # "speaker" (I2S MAX98357A via dmix) or "tv" (HDMI vc4hdmi0/1)
 
 
+def _has_hdmi_tv_dmix() -> bool:
+    """Returns True if /etc/asound.conf defines the shared multi-user `hdmi_tv` HDMI dmix PCM."""
+    try:
+        asound = Path("/etc/asound.conf")
+        if asound.is_file():
+            return "pcm.hdmi_tv" in asound.read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        pass
+    return False
+
+
 def _detect_hdmi_alsa_device() -> Optional[str]:
-    """Detects the active Raspberry Pi HDMI ALSA playback device (preferring connected HDMI port)."""
+    """Detects the active Raspberry Pi HDMI ALSA playback device (preferring shared `hdmi_tv` dmix when configured)."""
     import shutil
     import subprocess
 
@@ -555,19 +566,27 @@ def _detect_hdmi_alsa_device() -> Optional[str]:
         if preferred_card:
             break
 
+    use_shared_dmix = _has_hdmi_tv_dmix()
+
     # 2. Verify via aplay -l
     if shutil.which("aplay"):
         try:
             res = subprocess.run(["aplay", "-l"], capture_output=True, text=True, timeout=1.0)
             stdout = res.stdout or ""
             if preferred_card and preferred_card in stdout:
+                if preferred_card == "vc4hdmi0" and use_shared_dmix:
+                    return "hdmi_tv"
                 return f"sysdefault:CARD={preferred_card}"
             for card_name in ("vc4hdmi0", "vc4hdmi1"):
                 if card_name in stdout:
+                    if card_name == "vc4hdmi0" and use_shared_dmix:
+                        return "hdmi_tv"
                     return f"sysdefault:CARD={card_name}"
         except Exception:
             pass
 
+    if preferred_card == "vc4hdmi0" and use_shared_dmix:
+        return "hdmi_tv"
     return f"sysdefault:CARD={preferred_card}" if preferred_card else None
 
 
