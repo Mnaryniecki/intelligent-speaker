@@ -233,6 +233,7 @@ def test_sleep_mode_stops_all_services_and_hey_jarvis_wakes_everything(monkeypat
     assert ctx_sleep.selected_tier == "EDGE"
     assert ctx_sleep.action_dispatched == "SLEEP_MODE"
     assert ctx_sleep.end_conversation is True
+    assert "hey jarvis" not in ctx_sleep.response_text.lower()
     assert ctx_sleep.metadata.get("post_speech_action") == "enter_sleep_mode"
 
     router.run_post_speech_action(ctx_sleep, drain_delay_s=0.0)

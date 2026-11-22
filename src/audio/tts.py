@@ -1110,6 +1110,7 @@ def play_speech_with_barge_in(
     stream_cancel_ev: Optional[threading.Event] = None,
     stt=None,
     barge_in_keywords: Optional[Tuple[str, ...]] = ("jarvis", "no", "stop"),
+    spoken_text: str = "",
 ) -> Dict[str, Any]:
     """
     Plays speech waveform while continuously monitoring for:
@@ -1363,8 +1364,11 @@ def play_speech_with_barge_in(
     consecutive_speech_hits = 0
     barge_pre_roll = []
     max_barge_pre_roll = 8  # ~640ms rolling buffer so interrupting keywords ("jarvis"/"no"/"stop") aren't clipped
-    kw_tuple = tuple(barge_in_keywords) if barge_in_keywords else ()
-    kw_gate_active = bool(kw_tuple)
+    norm_spoken = re.sub(r"[^a-z0-9\s]", "", str(spoken_text or "").lower())
+    self_says_jarvis = ("jarvis" in norm_spoken.split() or "hey jarvis" in norm_spoken)
+    raw_kw = tuple(barge_in_keywords) if barge_in_keywords else ()
+    kw_tuple = tuple(k for k in raw_kw if not (self_says_jarvis and str(k).strip().lower() == "jarvis"))
+    kw_gate_active = bool(raw_kw)
     kw_verify_busy = [False]
     kw_verify_result: Dict[str, Any] = {}
     kw_verify_lock = threading.Lock()
@@ -1453,7 +1457,7 @@ def play_speech_with_barge_in(
                                 if len(barge_pre_roll) > max_barge_pre_roll:
                                     barge_pre_roll.pop(0)
 
-                            if detector is not None:
+                            if detector is not None and not self_says_jarvis:
                                 scores = detector.predict(chunk)
                                 target_key = getattr(detector, "target_key", "hey_jarvis")
                                 score = float(scores.get(target_key, 0.0) if scores else 0.0)
@@ -1811,6 +1815,7 @@ def speak_streaming_with_barge_in(
             skip_hdmi_wakeup=False,
             stt=stt,
             barge_in_keywords=barge_in_keywords,
+            spoken_text=text,
         )
 
     synth_q: queue.Queue = queue.Queue(maxsize=2)
@@ -1879,6 +1884,7 @@ def speak_streaming_with_barge_in(
                     stream_cancel_ev=cancel_ev,
                     stt=stt,
                     barge_in_keywords=barge_in_keywords,
+                    spoken_text=text,
                 )
         else:
             while True:
@@ -1902,6 +1908,7 @@ def speak_streaming_with_barge_in(
                     skip_hdmi_wakeup=(idx > 0),
                     stt=stt,
                     barge_in_keywords=barge_in_keywords,
+                    spoken_text=chunks[idx] if idx < len(chunks) else text,
                 )
                 if last_res.get("interrupted") or last_res.get("barge_in"):
                     cancel_ev.set()

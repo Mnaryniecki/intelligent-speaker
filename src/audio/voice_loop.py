@@ -661,13 +661,15 @@ def run_voice_loop(
                                         stt=stt,
                                         barge_in_keywords=get_language_manager().get_active_barge_in_keywords(),
                                     )
+                                    if barge_res.get("stop_only"):
+                                        ctx = None
+                                        continue
                                     if barge_res.get("barge_in"):
+                                        if router is not None and hasattr(router, "run_post_speech_action"):
+                                            router.run_post_speech_action(ctx, drain_delay_s=0.0)
                                         pending_barge_in = True
                                         pending_speech_barge_in = bool(barge_res.get("speech_barge_in"))
                                         pending_barge_pre_roll = barge_res.get("pre_roll")
-                                        continue
-                                    if barge_res.get("stop_only"):
-                                        ctx = None
                                         continue
                                 except Exception as tts_err:
                                     print(f"⚠️ TTS error: {tts_err}")
@@ -826,13 +828,15 @@ def run_voice_loop(
                                     stt=stt,
                                     barge_in_keywords=get_language_manager().get_active_barge_in_keywords(),
                                 )
+                                if barge_res.get("stop_only"):
+                                    follow_up_active = False
+                                    break
                                 if barge_res.get("barge_in"):
+                                    if router is not None and hasattr(router, "run_post_speech_action"):
+                                        router.run_post_speech_action(ctx, drain_delay_s=0.0)
                                     pending_barge_in = True
                                     pending_speech_barge_in = bool(barge_res.get("speech_barge_in"))
                                     pending_barge_pre_roll = barge_res.get("pre_roll")
-                                    follow_up_active = False
-                                    break
-                                if barge_res.get("stop_only"):
                                     follow_up_active = False
                                     break
                             except Exception as e:
