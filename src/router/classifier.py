@@ -39,7 +39,8 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.servo_pattern = re.compile(
-            r"(?:turn|rotate|move|set)\s+(?:(?:the\s+)?servo\s*(?:channel\s*)?(\d+)?\s+)?(?:to\s+)?(\d+(?:\.\d+)?)\s*(?:deg|degrees)?",
+            r"(?:turn|rotate|move|set)\s+(?:the\s+)?(?:servo|joint|motor|pwm)\s*(?:channel\s*)?(\d+)?\s+(?:to\s+)?(\d+(?:\.\d+)?)\s*(?:deg|degrees)?\b|"
+            r"(?:turn|rotate|set)\s+(?:(?:the\s+)?channel\s*(\d+)\s+)?(?:to\s+)?(\d+(?:\.\d+)?)\s*(?:deg|degrees)\b",
             re.IGNORECASE
         )
         self.gripper_pattern = re.compile(
@@ -579,18 +580,20 @@ class DeterministicClassifier:
                 params={}
             )
 
-        # 3. Servo Actuation
-        servo_match = self.servo_pattern.search(clean_text)
-        if servo_match:
-            channel_str, angle_str = servo_match.groups()
-            channel = int(channel_str) if channel_str is not None else 0
-            angle = float(angle_str)
-            return IntentMatch(
-                intent="SET_SERVO_ANGLE",
-                tier="EDGE",
-                confidence=1.0,
-                params={"channel": channel, "angle": angle}
-            )
+        # 3. Servo Actuation (only when explicitly mentioning servo/joint/channel/motor or degrees — never hijack Cartesian axis/position moves)
+        if not any(c_cue in clean_text.lower() for c_cue in ("axis", "position", "centimeter", "cm", "straight line", "forward", "backward", "left", "right", "upward", "downward")) or "servo" in clean_text.lower():
+            servo_match = self.servo_pattern.search(clean_text)
+            if servo_match:
+                channel_str = servo_match.group(1) if servo_match.group(1) is not None else servo_match.group(3)
+                angle_str = servo_match.group(2) if servo_match.group(2) is not None else servo_match.group(4)
+                channel = int(channel_str) if channel_str is not None else 0
+                angle = float(angle_str)
+                return IntentMatch(
+                    intent="SET_SERVO_ANGLE",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"channel": channel, "angle": angle}
+                )
 
         # 3b. Gripper Actuation
         grip_match = self.gripper_pattern.search(clean_text)
@@ -610,7 +613,7 @@ class DeterministicClassifier:
                 intent="MOVE_CARTESIAN",
                 tier="EDGE",
                 confidence=1.0,
-                params={"x": 20.0, "y": 0.0, "z": 15.0}
+                params={"x": 41.0, "y": 0.0, "z": 52.2}
             )
 
         cart_match = self.cartesian_pattern.search(clean_text)

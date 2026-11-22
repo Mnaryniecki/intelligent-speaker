@@ -212,6 +212,40 @@ class WebotsRobot(BaseRobot):
             "telemetry": data.get("telemetry", {})
         }
 
+    def undo_last_move(self) -> Dict[str, Any]:
+        """Reverts the Panda arm to its previous recorded movement history pose."""
+        res = self._post("/undo_move", {})
+        reverted = res.get("reverted_to", {})
+        if isinstance(reverted, dict) and "pose" in reverted:
+            self._cached_pose = dict(reverted["pose"])
+        return {
+            "success": bool(res.get("success", False)),
+            "reverted_to": reverted,
+            "message": res.get("message", "Reverted arm to its previous position."),
+            "result": res,
+        }
+
+    def get_movement_history(self, limit: int = 6) -> list:
+        """Returns the most recent recorded arm movements from the Webots bridge."""
+        data = self._get("/state")
+        hist = data.get("movement_history", [])
+        if isinstance(hist, list):
+            return hist[-max(1, int(limit)):]
+        return []
+
+    def get_movement_history_summary(self, limit: int = 5) -> str:
+        """Formats recent arm movement history compactly for LLM spatial memory."""
+        hist = self.get_movement_history(limit=limit)
+        if not hist:
+            return ""
+        parts = []
+        for h in hist:
+            p = h.get("pose", {})
+            parts.append(
+                f"#{h.get('step', 0)} {h.get('action', 'move')}->({p.get('x', 0)},{p.get('y', 0)},{p.get('z', 0)})cm {h.get('gripper_direction', 'DOWN')}"
+            )
+        return " | ".join(parts)
+
     def get_state_summary(self) -> str:
         data = self._get("/state")
         p = data.get("pose", self._cached_pose)

@@ -147,6 +147,8 @@ def _format_jarvis_action_speech(prompt: str, valid_actions: list, model_content
     if first_fn in ("orient_gripper", "point_gripper", "tilt_gripper"):
         d = valid_actions[0][1].get("direction", "")
         return f"Gripper oriented {d}." if d else "Gripper orientation updated."
+    if first_fn in ("undo_robot_move", "undo_move", "revert_move"):
+        return "Returning the arm to its previous position."
     if first_fn in ("move_linear", "linear_move"):
         return "Moving the arm in a straight line as commanded."
     if first_fn in ("move_cartesian", "arm_move"):
@@ -769,6 +771,27 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "undo_robot_move",
+                    "description": "Undo the robot arm's last movement and smoothly return it to the previous position from movement history",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "get_movement_history",
+                    "description": "Retrieve the recent movement history of the robotic arm (positions, actions, and gripper orientations)",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "limit": {"type": "integer", "description": "Number of recent moves to inspect", "default": 5}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "drive",
                     "description": "Navigate 2-wheel differential drive robot by translating distance (cm) and rotating relative heading angle (deg)",
                     "parameters": {
@@ -944,6 +967,17 @@ class HybridRouter:
                 except TypeError:
                     res = self.robot.move_cartesian(x, y, z)
                 return res.get("message", f"Moved arm to Cartesian (X={x}, Y={y}, Z={z})")
+            elif name in ("undo_robot_move", "undo_move", "revert_move"):
+                if hasattr(self.robot, "undo_last_move"):
+                    res = self.robot.undo_last_move()
+                    return res.get("message", "Returned arm to previous position.")
+                return "Undo movement is not supported on this robot."
+            elif name in ("get_movement_history", "movement_history", "robot_history"):
+                limit = _clean_int_arg(args.get("limit", 5), default=5)
+                if hasattr(self.robot, "get_movement_history_summary"):
+                    summary = self.robot.get_movement_history_summary(limit=limit)
+                    return f"Recent arm movement history: {summary}" if summary else "No movement history recorded yet."
+                return "Movement history is not supported on this robot."
             elif name in ("drive", "nav_to", "move_robot"):
                 dist = _clean_float_arg(args.get("distance_cm", args.get("distance", 0.0)), default=0.0)
                 angle = _clean_float_arg(args.get("angle_deg", args.get("angle", 0.0)), default=0.0)
@@ -1404,6 +1438,8 @@ class HybridRouter:
         """Dynamic system prompt providing J.A.R.V.I.S. persona, tabletop context, and trajectory synthesis rules."""
         telemetry = self.robot.get_telemetry()
         current_act_state = self.robot.get_state_summary()
+        move_hist_str = self.robot.get_movement_history_summary(limit=5) if hasattr(self.robot, "get_movement_history_summary") else ""
+        move_hist_msg = f"- Recent Arm Movement History (oldest -> newest): {move_hist_str}\n" if move_hist_str else ""
         robot_type = getattr(self.robot, "robot_type", "generic").upper()
 
         media_msg = ""
@@ -1442,6 +1478,7 @@ class HybridRouter:
             f"## Robot Platform Context:\n"
             f"- Platform: {robot_type}\n"
             f"- Telemetry: Battery={telemetry.get('battery_percent', 99)}%, Actuators={current_act_state}\n"
+            f"{move_hist_msg}"
             f"{media_msg}"
             f"{taste_msg}"
             f"{playlists_msg}"
@@ -1531,7 +1568,7 @@ class HybridRouter:
 
             # 2. Extract JSON tool calls from content if model outputted raw JSON
             known_tools = (
-                "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "move_linear", "linear_move", "orient_gripper", "point_gripper", "tilt_gripper", "drive", "trace_circle", "emergency_stop",
+                "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "move_linear", "linear_move", "orient_gripper", "point_gripper", "tilt_gripper", "undo_robot_move", "get_movement_history", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
                 "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "calibrate_audio_delay", "control_hdmi_display", "shutdown_raspberry_pi", "reboot_raspberry_pi", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"

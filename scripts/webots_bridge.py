@@ -47,6 +47,38 @@ class RobotState:
         self.current_a = 0.42
         self.temp_c = 34.5
         self.last_update = time.time()
+        self.move_seq = 0
+        self.movement_history = [
+            {
+                "step": 0,
+                "timestamp": round(self.last_update, 1),
+                "action": "home",
+                "pose": {"x": 41.0, "y": 0.0, "z": 52.2},
+                "gripper_direction": "DOWN",
+                "gripper_elevation_deg": -90.0,
+                "gripper_state": "OPEN",
+                "joints_rad": list(self.target_joints),
+            }
+        ]
+
+    def record_move(self, action: str, joints: list, pose: dict, orient: dict, gripper_m: Optional[float] = None):
+        """Appends a movement snapshot to the bounded ring buffer (must be called under self.lock)."""
+        self.move_seq += 1
+        g_val = self.target_gripper if gripper_m is None else float(gripper_m)
+        self.movement_history.append(
+            {
+                "step": self.move_seq,
+                "timestamp": round(time.time(), 1),
+                "action": action,
+                "pose": dict(pose),
+                "gripper_direction": orient.get("direction", "DOWN"),
+                "gripper_elevation_deg": orient.get("elevation_deg", -90.0),
+                "gripper_state": "OPEN" if g_val > 0.025 else "CLOSED",
+                "joints_rad": [round(float(j), 4) for j in joints],
+            }
+        )
+        if len(self.movement_history) > 20:
+            self.movement_history = self.movement_history[-20:]
 
 state = RobotState()
 
@@ -475,6 +507,7 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
                     "joints_deg": [round(math.degrees(j), 1) for j in state.actual_joints],
                     "gripper_pos_m": round(state.actual_gripper, 4),
                     "gripper_state": "OPEN" if state.actual_gripper > 0.025 else "CLOSED",
+                    "movement_history": list(state.movement_history[-8:]),
                     "telemetry": {
                         "battery_percent": state.battery_pct,
                         "motor_current_a": state.current_a,
@@ -483,6 +516,10 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
                     }
                 }
             self._send_json(data)
+        elif self.path in ("/history", "/api/history"):
+            with state.lock:
+                hist = list(state.movement_history)
+            self._send_json({"success": True, "count": len(hist), "movement_history": hist})
         else:
             self._send_json({"error": "Not Found", "path": self.path}, status_code=404)
 
@@ -539,6 +576,7 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
                 state.target_joints = new_joints
                 state.emergency_stop = False
                 state.status = "MOVING"
+                state.record_move("move_linear" if linear else "move_cartesian_ptp", new_joints, ach_pose, ach_orient)
             mode_tag = f"LIN ({len(lin_waypoints)} pts)" if linear else "PTP"
             logger.info(
                 f"Target Cartesian {mode_tag} Goal (rel={relative}): ({x:.1f}, {y:.1f}, {z:.1f})cm pitch={pitch_deg:.1f}° "
@@ -573,6 +611,7 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
                 state.target_joints = new_joints
                 state.emergency_stop = False
                 state.status = "MOVING"
+                state.record_move(f"orient_gripper({direction or pitch_deg})", new_joints, ach_pose, ach_orient)
             logger.info(
                 f"Orient Gripper: dir={direction}, pitch={pitch_deg} -> Achieved: {ach_orient['direction']} ({ach_orient['elevation_deg']}°) "
                 f"at ({ach_pose['x']}, {ach_pose['y']}, {ach_pose['z']})cm"
@@ -594,12 +633,44 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
                         for i in range(7)
                     ]
                     clamped = clamp_panda_joints(merged)
+                    ach_p, ach_tz = panda_fk(clamped)
+                    ach_orient = describe_gripper_orientation(ach_tz)
+                    ach_pose = {
+                        "x": round(float(ach_p[0]) * 100.0, 1),
+                        "y": round(float(ach_p[1]) * 100.0, 1),
+                        "z": round(float(ach_p[2]) * 100.0, 1),
+                    }
+                    state.trajectory_queue = []
+                    state.target_pose = ach_pose
                     state.target_joints = clamped
                     state.emergency_stop = False
                     state.status = "MOVING"
-                self._send_json({"success": True, "joints": clamped})
+                    state.record_move("set_joints", clamped, ach_pose, ach_orient)
+                self._send_json({"success": True, "joints": clamped, "target_pose": ach_pose})
             else:
                 self._send_json({"success": False, "error": "Expected 7 joint angles in radians"}, status_code=400)
+
+        elif self.path in ("/undo_move", "/api/undo_move", "/return_previous"):
+            with state.lock:
+                if len(state.movement_history) <= 1:
+                    prev = state.movement_history[0]
+                    msg = "Already at the initial home position — no earlier moves to undo."
+                else:
+                    state.movement_history.pop()  # discard current move
+                    prev = state.movement_history[-1]
+                    msg = (
+                        f"Reverted arm to previous step #{prev['step']} ({prev['action']}): "
+                        f"({prev['pose']['x']}, {prev['pose']['y']}, {prev['pose']['z']}) cm, "
+                        f"gripper {prev['gripper_direction']} ({prev['gripper_elevation_deg']}°)."
+                    )
+                state.trajectory_queue = []
+                state.target_joints = clamp_panda_joints(prev["joints_rad"])
+                state.target_pose = dict(prev["pose"])
+                state.target_gripper = 0.04 if prev.get("gripper_state", "OPEN") == "OPEN" else 0.005
+                state.emergency_stop = False
+                state.status = "MOVING"
+            logger.info(f"Undo Move: {msg}")
+            self._send_json({"success": True, "reverted_to": prev, "message": msg})
 
         elif self.path in ("/gripper", "/api/gripper"):
             action = str(req.get("action", "")).lower()
