@@ -78,8 +78,17 @@ class WebotsRobot(BaseRobot):
         # Map 0-180 degrees smoothly across the joint's physical radian range
         frac = max(0.0, min(1.0, float(value) / 180.0))
         rad = lo + frac * (hi - lo)
-        # Preserve all other 6 joints (None keeps current target in webots_bridge)
-        joints_payload = [rad if i == idx else None for i in range(7)]
+        # Preserve the other 6 joints from live state (clamped to valid Panda PROTO limits)
+        cur_joints = self._get("/state").get("joints_rad", [])
+        if isinstance(cur_joints, list) and len(cur_joints) == 7:
+            joints_payload = [float(j) for j in cur_joints]
+        else:
+            joints_payload = [0.0, -0.785, 0.0, -2.356, 0.0, 1.571, 0.785]
+        joints_payload[idx] = rad
+        joints_payload = [
+            max(joint_limits[i][0], min(joint_limits[i][1], joints_payload[i]))
+            for i in range(7)
+        ]
         res = self._post("/set_joints", {"joints": joints_payload})
         return {"channel": idx, "angle": value, "angle_rad": round(rad, 4), "result": res}
 
