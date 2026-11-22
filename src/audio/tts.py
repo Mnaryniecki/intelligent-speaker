@@ -717,6 +717,21 @@ def _get_aplay_list_cached() -> str:
     return _cached_aplay_list
 
 
+def _resolve_pi_alsa_device() -> Optional[str]:
+    """Resolves active Raspberry Pi ALSA playback device ('default' I2S or HDMI 'sysdefault:CARD=vc4hdmi0')."""
+    import shutil
+    if not shutil.which("aplay"):
+        return None
+    aplay_out = _get_aplay_list_cached()
+    if _audio_output_target == "tv":
+        hdmi_dev = _detect_hdmi_alsa_device()
+        if hdmi_dev:
+            return hdmi_dev
+    if "sndrpigooglevoi" in aplay_out or "voicehat" in aplay_out:
+        return "default"
+    return None
+
+
 def _prepend_hdmi_wakeup(samples: np.ndarray, sr: int, duration_s: float = 0.50) -> np.ndarray:
     """
     Prepends an ultra-quiet (-46 dBFS) wake-up lead-in when outputting over HDMI TV
@@ -726,6 +741,108 @@ def _prepend_hdmi_wakeup(samples: np.ndarray, sr: int, duration_s: float = 0.50)
     t_pre = np.linspace(0.0, duration_s, n_pre, endpoint=False, dtype=np.float32)
     wake = (np.sin(2.0 * np.pi * 200.0 * t_pre) * 0.005).astype(np.float32)
     return np.concatenate([wake, np.asarray(samples, dtype=np.float32)])
+
+
+def _append_hdmi_tail(samples: np.ndarray, sr: int, duration_s: float = 0.18) -> np.ndarray:
+    """Appends a brief silence tail for HDMI TV so the decoder finishes the final syllable before closing."""
+    n_tail = max(1, int(round(duration_s * sr)))
+    return np.concatenate([np.asarray(samples, dtype=np.float32), np.zeros(n_tail, dtype=np.float32)])
+
+
+def _prepare_pcm_48k_stereo(
+    samples: np.ndarray,
+    sr: int,
+    eff_scale: float,
+    prepend_hdmi_wakeup: bool = False,
+) -> Tuple[bytes, np.ndarray]:
+    """
+    Converts mono float32 TTS audio into:
+      1. 48 kHz 2-channel S16_LE raw PCM bytes for gapless `aplay -t raw` streaming, and
+      2. Exact 3:1 aligned 16 kHz float32 reference audio for real-time SpeexDSP AEC.
+    """
+    play_in = (
+        _prepend_hdmi_wakeup(samples, int(sr), duration_s=0.50)
+        if prepend_hdmi_wakeup
+        else np.asarray(samples, dtype=np.float32)
+    )
+    driven = play_in * eff_scale
+    scaled = np.tanh(driven) * 0.96 if eff_scale > 0.50 else np.clip(driven, -0.96, 0.96)
+
+    play_sr = int(sr)
+    if play_sr != 48000:
+        try:
+            from math import gcd
+            import scipy.signal
+            g = gcd(48000, play_sr)
+            play_48k = scipy.signal.resample_poly(scaled, 48000 // g, play_sr // g).astype(np.float32)
+        except Exception:
+            n_out = max(1, int(round(len(scaled) * 48000.0 / max(1, play_sr))))
+            play_48k = np.interp(
+                np.linspace(0.0, max(0, len(scaled) - 1), n_out),
+                np.arange(len(scaled)),
+                scaled,
+            ).astype(np.float32)
+    else:
+        play_48k = np.asarray(scaled, dtype=np.float32)
+
+    play_48k = np.clip(play_48k, -0.98, 0.98)
+    # Pad by 0-2 samples to keep exact 3:1 sample ratio between 48 kHz playback and 16 kHz AEC reference
+    rem = len(play_48k) % 3
+    if rem:
+        play_48k = np.concatenate([play_48k, np.zeros(3 - rem, dtype=np.float32)])
+
+    s16 = (play_48k * 32767.0).astype(np.int16)
+    stereo = np.empty((len(s16) * 2,), dtype=np.int16)
+    stereo[0::2] = s16
+    stereo[1::2] = s16
+
+    try:
+        import scipy.signal
+        ref_16k = scipy.signal.resample_poly(play_48k, 1, 3).astype(np.float32)
+    except Exception:
+        ref_16k = play_48k.reshape(-1, 3).mean(axis=1).astype(np.float32)
+
+    return stereo.tobytes(), ref_16k
+
+
+class _StreamingRefBuffer:
+    """Thread-safe growing 16 kHz reference waveform buffer for continuous multi-chunk SpeexDSP AEC."""
+
+    def __init__(self, initial: Optional[np.ndarray] = None):
+        self._lock = threading.Lock()
+        self._buf = (
+            np.asarray(initial, dtype=np.float32).copy()
+            if (initial is not None and len(initial) > 0)
+            else np.zeros(0, dtype=np.float32)
+        )
+
+    def append(self, chunk: np.ndarray) -> None:
+        if chunk is None or len(chunk) == 0:
+            return
+        arr = np.asarray(chunk, dtype=np.float32)
+        with self._lock:
+            if len(self._buf) == 0:
+                self._buf = arr.copy()
+            else:
+                self._buf = np.concatenate([self._buf, arr])
+
+    def snapshot(self) -> np.ndarray:
+        with self._lock:
+            return self._buf
+
+    def slice_at(self, start: int, length: int) -> np.ndarray:
+        out = np.zeros(length, dtype=np.float32)
+        with self._lock:
+            buf = self._buf
+        n = len(buf)
+        if n == 0:
+            return out
+        src_lo = max(0, start)
+        src_hi = min(n, start + length)
+        if src_lo < src_hi:
+            dst_lo = src_lo - start
+            out[dst_lo : dst_lo + (src_hi - src_lo)] = buf[src_lo:src_hi]
+        return out
 
 
 def _universal_audio_play(
@@ -787,14 +904,7 @@ def _universal_audio_play(
     played_via_alsa = False
     if shutil.which("aplay"):
         try:
-            aplay_out = _get_aplay_list_cached()
-            alsa_device = None
-            if _audio_output_target == "tv":
-                hdmi_dev = _detect_hdmi_alsa_device()
-                if hdmi_dev:
-                    alsa_device = hdmi_dev
-            if alsa_device is None and ("sndrpigooglevoi" in aplay_out or "voicehat" in aplay_out):
-                alsa_device = "default"
+            alsa_device = _resolve_pi_alsa_device()
 
             if alsa_device:
                 stereo = np.empty((len(s16) * 2,), dtype=np.int16)
@@ -894,6 +1004,10 @@ def play_speech_with_barge_in(
     raw_rms_getter=None,
     raw_audio_q=None,
     skip_hdmi_wakeup: bool = False,
+    stream_alsa_device: Optional[str] = None,
+    stream_chunks_q: Optional[queue.Queue] = None,
+    stream_sentinel: Optional[object] = None,
+    stream_cancel_ev: Optional[threading.Event] = None,
 ) -> Dict[str, Any]:
     """
     Plays speech waveform while continuously monitoring for:
@@ -903,7 +1017,10 @@ def play_speech_with_barge_in(
        via FFT lag alignment + SpeexDSP MDF adaptive filter + residual echo suppressor,
        then runs Silero VAD on the echo-cancelled residual and preserves echo-free pre-roll.
     3. Keyboard barge-in (user presses any key or Ctrl+C in terminal).
+    When stream_alsa_device + stream_chunks_q are provided, streams all chunks through a single
+    continuous 48 kHz raw-PCM `aplay` pipe so HDMI TVs never close/re-mute between sentences.
     """
+    global _current_playback_proc, _current_playback_file, _is_speaking_flag, _stop_event
     if samples is None or len(samples) == 0:
         return {"interrupted": False, "barge_in": False, "speech_barge_in": False}
 
@@ -912,13 +1029,28 @@ def play_speech_with_barge_in(
 
     # 2. Prepare exact 16 kHz outgoing playback reference waveform (matches what goes to aplay)
     eff_scale = get_tts_volume_scale() if volume_scale is None else float(volume_scale)
-    play_input = (
-        _prepend_hdmi_wakeup(samples, sample_rate, duration_s=0.50)
-        if (_audio_output_target == "tv" and not skip_hdmi_wakeup)
-        else samples
-    )
-    driven_ref = play_input * eff_scale
-    scaled_ref = np.tanh(driven_ref) * 0.96 if eff_scale > 0.50 else np.clip(driven_ref, -0.96, 0.96)
+    use_alsa_pipe = bool(stream_alsa_device and stream_chunks_q is not None)
+    prepend_wakeup = bool(_audio_output_target == "tv" and not skip_hdmi_wakeup)
+
+    pcm0_bytes = b""
+    ref_buf: Optional[_StreamingRefBuffer] = None
+    if use_alsa_pipe:
+        pcm0_bytes, ref0_16k = _prepare_pcm_48k_stereo(
+            samples, sample_rate, eff_scale, prepend_hdmi_wakeup=prepend_wakeup
+        )
+        ref_buf = _StreamingRefBuffer(ref0_16k)
+        play_input = np.asarray(samples, dtype=np.float32)
+        scaled_ref = ref0_16k
+    else:
+        play_input = (
+            _prepend_hdmi_wakeup(samples, sample_rate, duration_s=0.50)
+            if prepend_wakeup
+            else np.asarray(samples, dtype=np.float32)
+        )
+        if _audio_output_target == "tv":
+            play_input = _append_hdmi_tail(play_input, sample_rate, duration_s=0.18)
+        driven_ref = play_input * eff_scale
+        scaled_ref = np.tanh(driven_ref) * 0.96 if eff_scale > 0.50 else np.clip(driven_ref, -0.96, 0.96)
 
     use_aec = bool(raw_audio_q is not None and vad is not None and enable_speech_barge_in)
     ref_16k = None
@@ -928,7 +1060,11 @@ def play_speech_with_barge_in(
     if use_aec:
         try:
             from src.audio.aec import SpeexEchoCanceller, estimate_playback_lag, resample_to_16k, get_calibrated_lag
-            ref_16k = resample_to_16k(scaled_ref, sample_rate)
+            if ref_buf is None:
+                ref_16k = resample_to_16k(scaled_ref, sample_rate)
+                ref_buf = _StreamingRefBuffer(ref_16k)
+            else:
+                ref_16k = ref_buf.snapshot()
             cal_entry = get_calibrated_lag(_audio_output_target)
             aec = SpeexEchoCanceller(
                 sample_rate=16000,
@@ -945,7 +1081,8 @@ def play_speech_with_barge_in(
             aec = None
 
     # Pre-compute 80ms RMS envelope for fallback gating
-    frame_len = max(1, int(sample_rate * 0.08))
+    env_sr = 16000 if use_alsa_pipe else sample_rate
+    frame_len = max(1, int(env_sr * 0.08))
     n_frames = max(1, int(np.ceil(len(scaled_ref) / frame_len)))
     tts_env_frames = np.zeros(n_frames, dtype=np.float32)
     for fi in range(n_frames):
@@ -972,18 +1109,105 @@ def play_speech_with_barge_in(
         except Exception:
             pass
 
-    # 5. Start non-blocking playback at native 48 kHz (exact match to I2S hardware clock)
+    # 5. Start non-blocking playback at native 48 kHz (exact match to I2S/HDMI hardware clock)
+    feeder_thread: Optional[threading.Thread] = None
     _flush_capture_queues()
     play_start = time.perf_counter()
-    _universal_audio_play(
-        play_input,
-        sample_rate,
-        blocking=False,
-        volume_scale=volume_scale,
-        on_before_spawn=_flush_capture_queues,
-        native_48k=use_aec,
-        hdmi_wakeup=False,
-    )
+    if use_alsa_pipe:
+        import subprocess
+        _stop_event.clear()
+        _is_speaking_flag = True
+        _current_playback_file = None
+        cmd = ["aplay", "-D", str(stream_alsa_device), "-q", "-f", "S16_LE", "-r", "48000", "-c", "2", "-t", "raw"]
+        _flush_capture_queues()
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        _current_playback_proc = proc
+
+        def _pcm_feeder():
+            slice_bytes = 19200  # 100ms of 48 kHz stereo S16_LE
+            keepalive_bytes = b"\x00" * 7680  # 40ms silence keepalive
+            keepalive_ref = np.zeros(640, dtype=np.float32)
+
+            def _is_cancelled() -> bool:
+                return _stop_event.is_set() or (stream_cancel_ev is not None and stream_cancel_ev.is_set())
+
+            def _write_bytes(data: bytes) -> bool:
+                if not data or proc.stdin is None:
+                    return True
+                for off in range(0, len(data), slice_bytes):
+                    if _is_cancelled() or proc.poll() is not None:
+                        return False
+                    proc.stdin.write(data[off : off + slice_bytes])
+                    proc.stdin.flush()
+                return True
+
+            try:
+                if not _write_bytes(pcm0_bytes):
+                    return
+                keepalive_ms = 0
+                while not _is_cancelled() and proc.poll() is None:
+                    try:
+                        item = stream_chunks_q.get(timeout=0.04)
+                    except queue.Empty:
+                        if _is_cancelled() or proc.poll() is not None:
+                            break
+                        if ref_buf is not None:
+                            ref_buf.append(keepalive_ref)
+                        if not _write_bytes(keepalive_bytes):
+                            break
+                        keepalive_ms += 40
+                        continue
+
+                    if item is stream_sentinel:
+                        if _audio_output_target == "tv" and not _is_cancelled():
+                            tail_bytes = b"\x00" * (int(48000 * 0.18) * 4)
+                            if ref_buf is not None:
+                                ref_buf.append(np.zeros(int(16000 * 0.18), dtype=np.float32))
+                            _write_bytes(tail_bytes)
+                        break
+
+                    _, next_samples, next_sr = item
+                    if next_samples is None or len(next_samples) == 0:
+                        continue
+
+                    gap_ms = max(0, 80 - keepalive_ms)
+                    keepalive_ms = 0
+                    if gap_ms > 0:
+                        gap_frames_48k = int(48 * gap_ms)
+                        gap_frames_16k = int(16 * gap_ms)
+                        if ref_buf is not None:
+                            ref_buf.append(np.zeros(gap_frames_16k, dtype=np.float32))
+                        if not _write_bytes(b"\x00" * (gap_frames_48k * 4)):
+                            break
+
+                    pcm_k, ref_k = _prepare_pcm_48k_stereo(
+                        next_samples, next_sr, eff_scale, prepend_hdmi_wakeup=False
+                    )
+                    if ref_buf is not None:
+                        ref_buf.append(ref_k)
+                    if not _write_bytes(pcm_k):
+                        break
+            except (BrokenPipeError, OSError, ValueError):
+                pass
+            finally:
+                try:
+                    if proc.stdin is not None:
+                        proc.stdin.close()
+                except Exception:
+                    pass
+
+        feeder_thread = threading.Thread(target=_pcm_feeder, daemon=True)
+        feeder_thread.start()
+    else:
+        _universal_audio_play(
+            play_input,
+            sample_rate,
+            blocking=False,
+            volume_scale=volume_scale,
+            on_before_spawn=_flush_capture_queues,
+            native_48k=use_aec,
+            hdmi_wakeup=False,
+        )
 
     # Brief yield for subprocess spawn (keep raw_audio_q intact when AEC is active for sample-accurate t=0!)
     if not use_aec:
@@ -1053,17 +1277,9 @@ def play_speech_with_barge_in(
     aec_max_res_rms = 0.0
 
     def _slice_ref(mic_start: int, length: int) -> np.ndarray:
-        out = np.zeros(length, dtype=np.float32)
-        if ref_16k is None or len(ref_16k) == 0:
-            return out
-        ref_start = mic_start - aec_ref_offset
-        ref_end = ref_start + length
-        src_lo = max(0, ref_start)
-        src_hi = min(len(ref_16k), ref_end)
-        if src_lo < src_hi:
-            dst_lo = src_lo - ref_start
-            out[dst_lo : dst_lo + (src_hi - src_lo)] = ref_16k[src_lo:src_hi]
-        return out
+        if ref_buf is None:
+            return np.zeros(length, dtype=np.float32)
+        return ref_buf.slice_at(mic_start - aec_ref_offset, length)
 
     # Fallback envelope state (used only if raw_audio_q/AEC unavailable)
     use_raw_rms = callable(raw_rms_getter)
@@ -1203,9 +1419,10 @@ def play_speech_with_barge_in(
                                         # Wide enough (±120ms) to absorb aplay jitter while anchored near calibrated lag
                                         min_ms = max(0.0, cal_lag_ms - 120.0)
                                         max_ms = cal_lag_ms + 180.0
+                                        ref_snap = ref_buf.snapshot() if ref_buf is not None else np.zeros(0, dtype=np.float32)
                                         fine_lag, fine_conf = estimate_playback_lag(
                                             mic_cal,
-                                            ref_16k,
+                                            ref_snap,
                                             min_lag_ms=min_ms,
                                             max_lag_ms=max_ms,
                                         )
@@ -1225,13 +1442,14 @@ def play_speech_with_barge_in(
                                     target_cal = 1280 * (12 if aec_retried else 7)
                                     if total_cal >= target_cal:
                                         mic_cal = np.concatenate(raw_cal_chunks)
+                                        ref_snap = ref_buf.snapshot() if ref_buf is not None else np.zeros(0, dtype=np.float32)
                                         est_lag, lag_conf = estimate_playback_lag(
                                             mic_cal,
-                                            ref_16k,
+                                            ref_snap,
                                             min_lag_ms=0.0,
                                             max_lag_ms=650.0 if _audio_output_target == "tv" else 300.0,
                                         )
-                                        if lag_conf < 0.12 and not aec_retried and len(ref_16k) > target_cal:
+                                        if lag_conf < 0.12 and not aec_retried and len(ref_snap) > target_cal:
                                             aec_retried = True
                                             continue
                                         aec_est_lag = est_lag
@@ -1320,6 +1538,10 @@ def play_speech_with_barge_in(
                 print("\n🛑 Speech interrupted by user.")
                 return {"interrupted": True, "barge_in": False, "speech_barge_in": False, "key": "ctrl-c"}
     finally:
+        if feeder_thread is not None:
+            if stream_cancel_ev is not None and _stop_event.is_set():
+                stream_cancel_ev.set()
+            feeder_thread.join(timeout=0.5)
         if aec is not None:
             try:
                 aec.close()
@@ -1411,32 +1633,66 @@ def speak_streaming_with_barge_in(
     prod_thread = threading.Thread(target=_producer, daemon=True)
     prod_thread.start()
 
+    alsa_device = _resolve_pi_alsa_device()
     last_res: Dict[str, Any] = {"interrupted": False, "barge_in": False, "speech_barge_in": False}
     try:
-        while True:
-            item = synth_q.get()
-            if item is sentinel:
-                break
-            idx, samples, sr = item
-            if samples is None or len(samples) == 0:
-                continue
-            last_res = play_speech_with_barge_in(
-                samples,
-                sr,
-                detector=detector,
-                audio_q=audio_q,
-                wake_threshold=wake_threshold,
-                allow_keyboard_interrupt=allow_keyboard_interrupt,
-                vad=vad,
-                enable_speech_barge_in=enable_speech_barge_in,
-                raw_rms_getter=raw_rms_getter,
-                raw_audio_q=raw_audio_q,
-                # Only prepend 500ms HDMI wake-up on the very first chunk; keep subsequent chunks seamless!
-                skip_hdmi_wakeup=(idx > 0),
-            )
-            if last_res.get("interrupted") or last_res.get("barge_in"):
-                cancel_ev.set()
-                break
+        if alsa_device is not None:
+            # Raspberry Pi ALSA gapless single-process pipe:
+            # Keeps ONE `aplay` stream open across all chunks so HDMI TV never closes/re-mutes
+            # between sentences and SpeexDSP AEC stays continuously converged!
+            first_samples = None
+            first_sr = 22050
+            while True:
+                item = synth_q.get()
+                if item is sentinel:
+                    break
+                _, s0, sr0 = item
+                if s0 is not None and len(s0) > 0:
+                    first_samples = s0
+                    first_sr = sr0
+                    break
+            if first_samples is not None:
+                last_res = play_speech_with_barge_in(
+                    first_samples,
+                    first_sr,
+                    detector=detector,
+                    audio_q=audio_q,
+                    wake_threshold=wake_threshold,
+                    allow_keyboard_interrupt=allow_keyboard_interrupt,
+                    vad=vad,
+                    enable_speech_barge_in=enable_speech_barge_in,
+                    raw_rms_getter=raw_rms_getter,
+                    raw_audio_q=raw_audio_q,
+                    skip_hdmi_wakeup=False,
+                    stream_alsa_device=alsa_device,
+                    stream_chunks_q=synth_q,
+                    stream_sentinel=sentinel,
+                    stream_cancel_ev=cancel_ev,
+                )
+        else:
+            while True:
+                item = synth_q.get()
+                if item is sentinel:
+                    break
+                idx, samples, sr = item
+                if samples is None or len(samples) == 0:
+                    continue
+                last_res = play_speech_with_barge_in(
+                    samples,
+                    sr,
+                    detector=detector,
+                    audio_q=audio_q,
+                    wake_threshold=wake_threshold,
+                    allow_keyboard_interrupt=allow_keyboard_interrupt,
+                    vad=vad,
+                    enable_speech_barge_in=enable_speech_barge_in,
+                    raw_rms_getter=raw_rms_getter,
+                    raw_audio_q=raw_audio_q,
+                    skip_hdmi_wakeup=(idx > 0),
+                )
+                if last_res.get("interrupted") or last_res.get("barge_in"):
+                    cancel_ev.set()
+                    break
     finally:
         cancel_ev.set()
         while not synth_q.empty():

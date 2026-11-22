@@ -275,6 +275,7 @@ def test_split_text_for_streaming_and_barge_in_cancellation(monkeypatch):
             return {"interrupted": True, "barge_in": True, "speech_barge_in": True, "pre_roll": []}
         return {"interrupted": False, "barge_in": False, "speech_barge_in": False}
 
+    monkeypatch.setattr(tts_mod, "_resolve_pi_alsa_device", lambda: None)
     monkeypatch.setattr(tts_mod, "play_speech_with_barge_in", fake_play)
     res = tts_mod.speak_streaming_with_barge_in(
         FakeTTS(),
@@ -283,6 +284,96 @@ def test_split_text_for_streaming_and_barge_in_cancellation(monkeypatch):
     assert res["barge_in"] is True
     assert play_calls == [False, True]  # HDMI wake-up only on chunk 0, seamless on chunk 1!
     assert len(play_calls) == 2
+
+
+def test_gapless_alsa_pipe_streams_all_chunks_in_one_aplay_process(monkeypatch):
+    """
+    Verifies that on Raspberry Pi HDMI/I2S, multi-sentence replies stream through a SINGLE
+    continuous raw-PCM `aplay` process so the TV never closes and re-mutes between chunks.
+    """
+    import io
+    import subprocess
+    import src.audio.tts as tts_mod
+
+    spawned_cmds = []
+    written_buf = io.BytesIO()
+
+    class FakeStdin:
+        def __init__(self, proc):
+            self._proc = proc
+            self.closed = False
+
+        def write(self, data):
+            written_buf.write(data)
+            return len(data)
+
+        def flush(self):
+            pass
+
+        def close(self):
+            self.closed = True
+            self._proc._done = True
+
+    class FakeProc:
+        def __init__(self, cmd, **kwargs):
+            spawned_cmds.append(cmd)
+            self._done = False
+            self.stdin = FakeStdin(self)
+
+        def poll(self):
+            return 0 if self._done else None
+
+        def terminate(self):
+            self._done = True
+
+        def wait(self, timeout=None):
+            self._done = True
+            return 0
+
+        def kill(self):
+            self._done = True
+
+    class FakeTTS:
+        def __init__(self):
+            self.calls = []
+
+        def synthesize(self, text):
+            self.calls.append(text)
+            # 0.25s tone at 22050 Hz per sentence
+            n = int(22050 * 0.25)
+            t = np.linspace(0, 0.25, n, endpoint=False, dtype=np.float32)
+            return (0.25 * np.sin(2.0 * np.pi * 440.0 * t)).astype(np.float32), 22050
+
+    orig_popen = subprocess.Popen
+
+    def fake_popen(cmd, *args, **kwargs):
+        if cmd and cmd[0] == "aplay":
+            return FakeProc(cmd, **kwargs)
+        return orig_popen(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(tts_mod, "_audio_output_target", "tv")
+    monkeypatch.setattr(tts_mod, "_resolve_pi_alsa_device", lambda: "sysdefault:CARD=vc4hdmi0")
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+
+    fake_tts = FakeTTS()
+    res = tts_mod.speak_streaming_with_barge_in(
+        fake_tts,
+        "First sentence is calibrated nicely. Second sentence must never drop its opening words. Third sentence finishes smoothly.",
+        allow_keyboard_interrupt=False,
+        enable_speech_barge_in=False,
+    )
+
+    assert res["interrupted"] is False
+    assert len(fake_tts.calls) == 3
+    # CRITICAL: Exactly ONE `aplay` process spawned for all 3 sentences!
+    assert len(spawned_cmds) == 1
+    assert spawned_cmds[0][:4] == ["aplay", "-D", "sysdefault:CARD=vc4hdmi0", "-q"]
+    assert "-t" in spawned_cmds[0] and "raw" in spawned_cmds[0]
+    # Total PCM bytes should include: 0.50s HDMI wakeup + 3*0.25s speech + 2*0.08s gaps + 0.18s TV tail = ~1.59s @ 48kHz stereo S16_LE
+    total_frames = len(written_buf.getvalue()) // 4
+    total_secs = total_frames / 48000.0
+    assert 1.50 <= total_secs <= 1.85, f"Unexpected continuous stream duration: {total_secs:.3f}s"
+
 
 
 
