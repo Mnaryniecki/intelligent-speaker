@@ -396,6 +396,16 @@ def test_detect_hdmi_alsa_device_prefers_shared_hdmi_tv_dmix(monkeypatch):
     assert tts_mod._detect_hdmi_alsa_device() == "sysdefault:CARD=vc4hdmi0"
 
 
+def test_sync_shairport_delegates_to_shared_hdmi_mixer_when_present(monkeypatch):
+    import src.audio.tts as tts_mod
+
+    called = []
+    monkeypatch.setattr(tts_mod, "_sync_hdmi_mixer_audio_output", lambda target: called.append(target) or True)
+    tts_mod._sync_shairport_audio_output("speaker")
+    assert called == ["speaker"]
+
+
+
 
 
 

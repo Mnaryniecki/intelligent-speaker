@@ -590,10 +590,54 @@ def _detect_hdmi_alsa_device() -> Optional[str]:
     return f"sysdefault:CARD={preferred_card}" if preferred_card else None
 
 
+def _sync_hdmi_mixer_audio_output(target: str) -> bool:
+    """
+    Updates `/etc/jarvis-audio-output` and restarts `jarvis-hdmi-mixer.service` so the shared
+    HdmiMix loopback (Spotify Web Player, Bluetooth A2DP, AirPlay) routes immediately to
+    either HDMI TV or the built-in I2S speaker without dropping active sessions.
+    Returns True if the shared mixer service is installed and handled the route switch.
+    """
+    import shutil
+    import subprocess
+
+    service_unit = Path("/etc/systemd/system/jarvis-hdmi-mixer.service")
+    if not _has_hdmi_tv_dmix() or not service_unit.is_file() or not shutil.which("sudo"):
+        return False
+
+    norm = "tv" if str(target).strip().lower() == "tv" else "speaker"
+
+    def _worker():
+        try:
+            subprocess.run(
+                ["sudo", "-n", "tee", "/etc/jarvis-audio-output"],
+                input=f"{norm}\n",
+                text=True,
+                capture_output=True,
+                timeout=3.0,
+                check=False,
+            )
+            subprocess.run(
+                ["sudo", "-n", "systemctl", "restart", "jarvis-hdmi-mixer.service"],
+                capture_output=True,
+                timeout=5.0,
+                check=False,
+            )
+        except Exception as exc:
+            logger.debug(f"HDMI mixer output sync skipped: {exc}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return True
+
+
 def _sync_shairport_audio_output(target: str) -> None:
     """Best-effort background sync of Shairport-Sync (AirPlay) ALSA output device on Raspberry Pi."""
     import shutil
     import subprocess
+
+    # When the shared HdmiMix audio router is active, shairport-sync stays connected to `hdmi_tv`
+    # and the router switches HDMI <-> I2S without interrupting AirPlay/Spotify/Bluetooth.
+    if _sync_hdmi_mixer_audio_output(target):
+        return
 
     conf_path = Path("/etc/shairport-sync.conf")
     if not conf_path.is_file() or not shutil.which("sudo"):
