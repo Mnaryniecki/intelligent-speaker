@@ -529,3 +529,68 @@ def test_hdmi_and_raspberry_pi_deferred_post_speech_power_commands(tmp_path, mon
     assert ctx_mute.action_dispatched == "TV_CEC_VOLUME"
     assert tv_calls[-1] == ("tv_vol", "mute", 1)
 
+
+def test_media_service_pi_spotify_web_ducking_and_controls():
+    """Verify standalone Pi Spotify Web Player status, pause/resume ducking, and track skips."""
+    class FakePiSpotify:
+        def __init__(self):
+            self.playing = True
+            self.actions = []
+
+        def get_state(self, force=False):
+            return {
+                "available": True,
+                "status": "PLAYING" if self.playing else "PAUSED",
+                "track": "problems",
+                "artist": "d3r, asteria",
+            }
+
+        def is_playing(self):
+            return self.playing
+
+        def has_track(self):
+            return True
+
+        def pause(self):
+            self.playing = False
+            self.actions.append("pause")
+            return {"success": True, "message": "Paused Spotify playback on TV."}
+
+        def resume(self):
+            self.playing = True
+            self.actions.append("resume")
+            return {"success": True, "message": "Resumed Spotify playback."}
+
+        def next_track(self):
+            self.actions.append("next")
+            return {"success": True, "message": "Skipped to the next Spotify track."}
+
+        def previous_track(self):
+            self.actions.append("prev")
+            return {"success": True, "message": "Returned to the previous Spotify track."}
+
+    fake_pi = FakePiSpotify()
+    media = MediaService(
+        initial_volume=70,
+        spotify=SpotifyService(use_mpris=False),
+        device=None,
+        pi_spotify=fake_pi,
+    )
+    # Disable AirPlay probe in unit test
+    media.airplay.is_available = lambda: False
+
+    st = media.get_status()
+    assert st["status"] == "PLAYING"
+    assert st["current_track"] == "problems"
+    assert st["current_artist"] == "d3r, asteria"
+    assert st["mode"] == "pi_spotify_web"
+
+    assert media.pause()["success"] is True
+    assert media.status == "PAUSED"
+    assert media.resume()["success"] is True
+    assert media.status == "PLAYING"
+    assert media.next_track()["success"] is True
+    assert media.previous_track()["success"] is True
+    assert fake_pi.actions == ["pause", "resume", "next", "prev"]
+
+

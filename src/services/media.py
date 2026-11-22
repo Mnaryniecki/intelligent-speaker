@@ -8,10 +8,11 @@ providing unified multi-source playback controls for the smart speaker.
 from typing import Dict, Any, Optional
 from .spotify_service import SpotifyService
 from .airplay_service import AirPlayService
+from .pi_spotify_web import PiSpotifyWebService
 
 
 class MediaService:
-    """Manages audio playback state and audio controls across Spotify, AirPlay, and PC/KDE Connect."""
+    """Manages audio playback state and audio controls across Spotify, Pi Web Player, AirPlay, and PC/KDE Connect."""
 
     def __init__(
         self,
@@ -19,9 +20,11 @@ class MediaService:
         spotify: Optional[SpotifyService] = None,
         airplay: Optional[AirPlayService] = None,
         device: Optional[Any] = None,
+        pi_spotify: Optional[PiSpotifyWebService] = None,
     ):
         self.spotify = spotify if spotify is not None else SpotifyService()
         self.airplay = airplay if airplay is not None else AirPlayService()
+        self.pi_spotify = pi_spotify if pi_spotify is not None else PiSpotifyWebService()
         if device is not None:
             self.device = device
         else:
@@ -40,6 +43,9 @@ class MediaService:
 
     @property
     def status(self) -> str:
+        pi_sp = self.pi_spotify.get_state()
+        if pi_sp.get("status") == "PLAYING":
+            return "PLAYING"
         if self.airplay.is_available() and self.airplay.is_playing():
             return "PLAYING"
         if self.spotify.status == "PLAYING":
@@ -51,12 +57,17 @@ class MediaService:
                     return "PLAYING"
             except Exception:
                 pass
+        if pi_sp.get("status") == "PAUSED":
+            return "PAUSED"
         if self.airplay.is_available() and self.airplay.has_stream():
             return "PAUSED"
         return self.spotify.status
 
     @property
     def current_track(self) -> Optional[str]:
+        pi_sp = self.pi_spotify.get_state()
+        if pi_sp.get("track") and pi_sp.get("status") in ("PLAYING", "PAUSED"):
+            return pi_sp["track"]
         if self.airplay.is_available() and self.airplay.has_stream():
             meta = self.airplay.get_metadata()
             if meta.get("track"):
@@ -72,6 +83,9 @@ class MediaService:
 
     @property
     def artist(self) -> Optional[str]:
+        pi_sp = self.pi_spotify.get_state()
+        if pi_sp.get("artist") and pi_sp.get("status") in ("PLAYING", "PAUSED"):
+            return pi_sp["artist"]
         if self.airplay.is_available() and self.airplay.has_stream():
             meta = self.airplay.get_metadata()
             if meta.get("artist"):
@@ -140,6 +154,15 @@ class MediaService:
                 return kde_res
             return {"success": True, "message": "Paused video playback across PC and connected devices."}
 
+        # 0. Standalone Pi Spotify Web Player (instant ~15ms pause via local CDP!)
+        pi_sp_paused = False
+        try:
+            if self.pi_spotify.is_playing():
+                pi_sp_res = self.pi_spotify.pause()
+                pi_sp_paused = bool(pi_sp_res.get("success"))
+        except Exception:
+            pass
+
         # 1. Universal pause across PC workstation players (Spotify, YouTube, browser videos) and KDE Connect
         if hasattr(self, "device") and self.device:
             try:
@@ -164,10 +187,12 @@ class MediaService:
         except Exception:
             pass
 
+        if pi_sp_paused:
+            return {"success": True, "message": "Paused Spotify playback on the TV."}
         return {"success": True, "message": "Paused playback across PC players and connected devices."}
 
     def resume(self, media_hint: Optional[str] = None) -> Dict[str, Any]:
-        """Resume paused audio/video across AirPlay, Spotify, or PC Workstation / KDE Connect."""
+        """Resume paused audio/video across Pi Spotify Web Player, AirPlay, Spotify, or PC Workstation / KDE Connect."""
         # 0. Video-targeted resume bypasses Spotify and targets PC active video / KDE Connect (e.g. Firefox or YouTube ReVanced)
         if media_hint == "video" and hasattr(self, "device") and self.device:
             pc_res = self.device.pc_media_action("play")
@@ -177,6 +202,15 @@ class MediaService:
             if kde_res.get("success"):
                 return kde_res
             return {"success": False, "message": "No active video player found on PC or tablet."}
+
+        # 0b. Standalone Pi Spotify Web Player
+        try:
+            if self.pi_spotify.has_track():
+                pi_res = self.pi_spotify.resume()
+                if pi_res.get("success"):
+                    return pi_res
+        except Exception:
+            pass
 
         # 1. AirPlay
         if self.airplay.is_available() and self.airplay.has_stream():
@@ -219,6 +253,13 @@ class MediaService:
             if kde_res.get("success"):
                 return kde_res
             return {"success": True, "message": "Stopped video playback across PC and connected devices."}
+        # 0. Standalone Pi Spotify Web Player
+        try:
+            if self.pi_spotify.is_playing():
+                self.pi_spotify.pause()
+        except Exception:
+            pass
+
         # 1. Stop PC players and KDE Connect devices
         if hasattr(self, "device") and self.device:
             try:
@@ -249,7 +290,14 @@ class MediaService:
         return {"success": True, "message": "Audio playback stopped across all sources."}
 
     def next_track(self) -> Dict[str, Any]:
-        """Skip to next audio track across AirPlay, Spotify, or PC/KDE Connect."""
+        """Skip to next audio track across Pi Spotify Web Player, AirPlay, Spotify, or PC/KDE Connect."""
+        try:
+            if self.pi_spotify.has_track():
+                pi_res = self.pi_spotify.next_track()
+                if pi_res.get("success"):
+                    return pi_res
+        except Exception:
+            pass
         if self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.next_track()
         if self.spotify.is_authenticated and not self.spotify.is_rate_limited and self.spotify.status == "PLAYING":
@@ -259,7 +307,14 @@ class MediaService:
         return self.spotify.next_track()
 
     def previous_track(self) -> Dict[str, Any]:
-        """Return to previous audio track across AirPlay, Spotify, or PC/KDE Connect."""
+        """Return to previous audio track across Pi Spotify Web Player, AirPlay, Spotify, or PC/KDE Connect."""
+        try:
+            if self.pi_spotify.has_track():
+                pi_res = self.pi_spotify.previous_track()
+                if pi_res.get("success"):
+                    return pi_res
+        except Exception:
+            pass
         if self.airplay.is_available() and self.airplay.has_stream():
             return self.airplay.previous_track()
         if self.spotify.is_authenticated and not self.spotify.is_rate_limited and self.spotify.status == "PLAYING":
@@ -315,6 +370,18 @@ class MediaService:
 
     def get_status(self) -> Dict[str, Any]:
         """Retrieve current media playback summary."""
+        pi_sp = self.pi_spotify.get_state()
+        if pi_sp.get("available") and pi_sp.get("track") and pi_sp.get("status") in ("PLAYING", "PAUSED"):
+            return {
+                "status": pi_sp["status"],
+                "current_track": pi_sp["track"],
+                "current_artist": pi_sp.get("artist") or "Spotify",
+                "device": "TV (Spotify Web)",
+                "is_radio": False,
+                "volume": self.volume,
+                "is_spotify_connected": True,
+                "mode": "pi_spotify_web",
+            }
         if self.airplay.is_available() and self.airplay.has_stream():
             is_play = self.airplay.is_playing()
             meta = self.airplay.get_metadata()
@@ -348,6 +415,25 @@ class MediaService:
 
     def get_current_playback_info(self) -> Dict[str, Any]:
         """Retrieve detailed live playback telemetry and status message."""
+        pi_sp = self.pi_spotify.get_state()
+        if pi_sp.get("available") and pi_sp.get("track") and pi_sp.get("status") in ("PLAYING", "PAUSED"):
+            track = pi_sp["track"]
+            artist = pi_sp.get("artist") or "Spotify"
+            is_play = pi_sp["status"] == "PLAYING"
+            msg = (
+                f"Currently playing '{track}' by {artist} on Spotify."
+                if is_play
+                else f"Spotify playback is currently paused on '{track}' by {artist}."
+            )
+            return {
+                "is_playing": is_play,
+                "track": track,
+                "artist": artist,
+                "device": "TV (Spotify Web)",
+                "status": pi_sp["status"],
+                "message": msg,
+            }
+
         if self.airplay.is_available() and self.airplay.has_stream():
             meta = self.airplay.get_metadata()
             track = meta.get("track") or "AirPlay Stream"

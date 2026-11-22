@@ -533,8 +533,21 @@ def is_speaking() -> bool:
     return _is_speaking_flag
 
 
+def _load_persisted_audio_output() -> str:
+    """Loads persisted Pi audio output target ('tv' or 'speaker') from /etc/jarvis-audio-output if present."""
+    try:
+        state_file = Path("/etc/jarvis-audio-output")
+        if state_file.is_file():
+            val = state_file.read_text(encoding="utf-8", errors="ignore").strip().lower()
+            if val in ("tv", "speaker"):
+                return val
+    except Exception:
+        pass
+    return "speaker"
+
+
 _tts_volume_percent: int = 70
-_audio_output_target: str = "speaker"  # "speaker" (I2S MAX98357A via dmix) or "tv" (HDMI vc4hdmi0/1)
+_audio_output_target: str = _load_persisted_audio_output()  # "speaker" (I2S MAX98357A via dmix) or "tv" (HDMI vc4hdmi0/1)
 
 
 def _has_hdmi_tv_dmix() -> bool:

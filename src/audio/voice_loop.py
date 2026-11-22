@@ -449,12 +449,41 @@ def run_voice_loop(
                         except queue.Empty:
                             break
 
-                recorded_speech = recorder.record_until_silence(
-                    stream_generator(),
-                    pre_roll_chunks=captured_barge_pre_roll if is_live_speech_interrupt else None,
-                    speech_already_started=is_live_speech_interrupt,
-                    on_chunk_recorded=(lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   ")) if sys.stdout.isatty() else None,
-                )
+                # Temporarily mute Pi HDMI ALSA PCM during command capture so Bluetooth/TV audio never stalls Silero VAD
+                _hdmi_pcm_ducked = False
+                try:
+                    import shutil as _shutil
+                    import subprocess as _subproc
+                    if _shutil.which("amixer") and os.path.exists("/proc/asound/vc4hdmi0"):
+                        _subproc.run(
+                            ["amixer", "-c", "vc4hdmi0", "-q", "set", "PCM", "0%"],
+                            capture_output=True,
+                            timeout=0.4,
+                            check=False,
+                        )
+                        _hdmi_pcm_ducked = True
+                except Exception:
+                    pass
+
+                try:
+                    recorded_speech = recorder.record_until_silence(
+                        stream_generator(),
+                        pre_roll_chunks=captured_barge_pre_roll if is_live_speech_interrupt else None,
+                        speech_already_started=is_live_speech_interrupt,
+                        on_chunk_recorded=(lambda el: sys.stdout.write(f"\r  🔴 Recording command: {el:4.1f}s ...   ")) if sys.stdout.isatty() else None,
+                    )
+                finally:
+                    if _hdmi_pcm_ducked:
+                        try:
+                            import subprocess as _subproc
+                            _subproc.run(
+                                ["amixer", "-c", "vc4hdmi0", "-q", "set", "PCM", "100%"],
+                                capture_output=True,
+                                timeout=0.4,
+                                check=False,
+                            )
+                        except Exception:
+                            pass
 
                 # Purge any residual chunks recorded while VAD was finishing
                 while not audio_q.empty():
