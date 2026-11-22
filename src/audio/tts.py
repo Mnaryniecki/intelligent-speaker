@@ -56,6 +56,23 @@ def clean_text_for_speech(text: str) -> str:
     text = re.sub(r"[*_#~>]", "", text)
     # 6. Normalize whitespace
     text = re.sub(r"\s+", " ", text).strip()
+    # 7. Break ultra-long comma-only run-on sentences (>180 chars) so Piper VITS attention never slurs
+    if len(text) > 180:
+        out_sentences = []
+        for sent in re.split(r"(?<=[.!?])\s+", text):
+            if len(sent) <= 180 or "," not in sent:
+                out_sentences.append(sent)
+                continue
+            buf = ""
+            for part in sent.split(", "):
+                if buf and len(buf) + len(part) + 2 > 140:
+                    out_sentences.append(buf.rstrip(",") + ".")
+                    buf = part
+                else:
+                    buf = f"{buf}, {part}" if buf else part
+            if buf:
+                out_sentences.append(buf)
+        text = " ".join(out_sentences)
     return text
 
 
@@ -1225,7 +1242,7 @@ def play_speech_with_barge_in(
                             if vad_clean > aec_max_vad:
                                 aec_max_vad = vad_clean
 
-                            aec_thresh = max(aec_floor_rms * 2.4, 0.0065)
+                            aec_thresh = max(aec_floor_rms * 2.5, 0.0045)
                             if vad_clean >= 0.65 and res_rms >= aec_thresh:
                                 consecutive_speech_hits += 1
                                 if consecutive_speech_hits >= 3:  # ~240ms clean echo-cancelled human speech
