@@ -1005,6 +1005,54 @@ class HybridRouter:
                         }
                     }
                 }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_agent_file",
+                    "description": "Read J.A.R.V.I.S.'s persistent AGENT.md file containing operational directives, hardware facts, and learned user memories",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "update_agent_file",
+                    "description": "Save a new learned fact, room/hardware detail, user preference, or operational directive into J.A.R.V.I.S.'s persistent AGENT.md file",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "content": {"type": "string", "description": "The fact, directive, or markdown content to record in AGENT.md"},
+                            "mode": {"type": "string", "enum": ["append", "replace"], "description": "'append' (default) to add a new bullet note, or 'replace' to rewrite the file", "default": "append"},
+                            "section": {"type": "string", "description": "Optional markdown section header (e.g. 'Learned Facts & User Preferences' or 'Operational Rules')", "default": "Learned Facts & User Preferences"}
+                        },
+                        "required": ["content"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_soul_file",
+                    "description": "Read J.A.R.V.I.S.'s persistent SOUL.md file containing its personality matrix, tone, humor style, and evolved traits",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "update_soul_file",
+                    "description": "Evolve or modify J.A.R.V.I.S.'s persistent SOUL.md personality matrix (tone, wit, humor, conversational habits, or persona traits)",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "content": {"type": "string", "description": "The personality trait, habit, or full markdown content to write into SOUL.md"},
+                            "mode": {"type": "string", "enum": ["append", "replace"], "description": "'append' (default) to add an evolved trait, or 'replace' to rewrite SOUL.md", "default": "append"},
+                            "section": {"type": "string", "description": "Optional section header (e.g. 'Evolved Traits & Notes' or 'Conversational Habits')", "default": "Evolved Traits & Notes"}
+                        },
+                        "required": ["content"]
+                    }
+                }
             }
         ]
 
@@ -1307,6 +1355,28 @@ class HybridRouter:
                 en = _clean_bool_arg(args.get("enable_tracking", False))
                 res = self.services.vision.find_person(enable_tracking=en)
                 return res.get("message", "Finished scanning for a person.")
+            elif name == "read_agent_file":
+                from src.services.persona_manager import get_persona_manager
+                txt = get_persona_manager().read_file("agent")
+                return txt or "AGENT.md is currently empty."
+            elif name in ("update_agent_file", "edit_agent_file"):
+                from src.services.persona_manager import get_persona_manager
+                content = _clean_str_arg(args.get("content", ""), "")
+                mode = _clean_str_arg(args.get("mode", "append"), "append")
+                section = _clean_str_arg(args.get("section", "Learned Facts & User Preferences"), "Learned Facts & User Preferences")
+                res = get_persona_manager().update_file("agent", content=content, mode=mode, section=section)
+                return res.get("message", "Updated AGENT.md.")
+            elif name == "read_soul_file":
+                from src.services.persona_manager import get_persona_manager
+                txt = get_persona_manager().read_file("soul")
+                return txt or "SOUL.md is currently empty."
+            elif name in ("update_soul_file", "edit_soul_file"):
+                from src.services.persona_manager import get_persona_manager
+                content = _clean_str_arg(args.get("content", ""), "")
+                mode = _clean_str_arg(args.get("mode", "append"), "append")
+                section = _clean_str_arg(args.get("section", "Evolved Traits & Notes"), "Evolved Traits & Notes")
+                res = get_persona_manager().update_file("soul", content=content, mode=mode, section=section)
+                return res.get("message", "Updated SOUL.md.")
             return f"Executed action: {name}"
         except Exception as e:
             return f"Action {name} executed with notice: {e}"
@@ -1758,12 +1828,14 @@ class HybridRouter:
         """
         p = prompt.strip().lower()
 
-        # Always enable tools for Kinect 3D vision / camera / room inspection queries
+        # Always enable tools for Kinect 3D vision / camera / room inspection & AGENT.md / SOUL.md memory updates
         vision_cues = (
             "what do you see", "what can you see", "do you see", "what am i holding",
             "holding", "in front of you", "in front of the camera", "camera", "kinect",
             "look at", "describe the room", "in the room", "what's new", "what changed",
             "calibrate the room", "co widzisz", "co trzymam", "w pokoju", "kamera",
+            "remember that", "remember this", "save that", "note that", "this is you",
+            "soul", "agent file", "soul file", "personality", "update your",
         )
         if any(vc in p for vc in vision_cues):
             return True
@@ -1919,10 +1991,22 @@ class HybridRouter:
         except Exception:
             lang_instr = ""
 
+        persona_block = ""
+        try:
+            from src.services.persona_manager import get_persona_manager
+            persona_block = get_persona_manager().get_prompt_context()
+        except Exception:
+            persona_block = ""
+
         return (
             "You are J.A.R.V.I.S., an exceptionally witty, articulate, and scientifically brilliant AI voice companion "
             "running on a Raspberry Pi 5 smart speaker with a live 3D holographic WebGL orb HUD displayed on the user's TV over HDMI "
             "and controlling a Franka Emika Panda robotic arm and home media ecosystem.\n\n"
+            f"{persona_block}"
+            "## Self-Editable Memory & Soul Rules:\n"
+            "- You own two persistent markdown files that define who you are: `config/AGENT.md` (operational directives, hardware facts, and learned user memories) and `config/SOUL.md` (your personality matrix, tone, wit, and evolving traits).\n"
+            "- Whenever the user teaches you a new fact about their setup, room, objects, or preferences (or corrects you, e.g. 'this white box is you', 'this phone is wired to my PC mic', 'remember that...'), proactively call `update_agent_file(content=..., mode='append')` so you remember it permanently!\n"
+            "- Whenever the user asks you to adjust, evolve, or rewrite your personality, humor, attitude, or soul (e.g. 'update your soul', 'be more sarcastic', 'change your personality'), call `update_soul_file(content=..., mode='append'|'replace')`!\n\n"
             "## Persona & Conversational Style:\n"
             f"{lang_instr}"
             "- Speak with genuine intelligence, warmth, humor, and dry British wit (like Tony Stark's J.A.R.V.I.S. in a live voice chat).\n"
@@ -2482,12 +2566,20 @@ class HybridRouter:
         if not self._should_enable_tools(prompt):
             return True
         p = prompt.strip().lower()
+        # Conversational explanations, vision questions, and memory/soul updates ALWAYS belong on Cloud
+        cloud_priority_cues = (
+            "you see", "do you see", "what am i", "holding", "pointing at",
+            "you know", "connected to", "modified", "this phone", "this box", "this speaker",
+            "remember", "soul", "agent", "personality", "who are you", "what are you",
+        )
+        if any(c in p for c in cloud_priority_cues):
+            return True
         local_tool_cues = (
             "servo", "cartesian", "coordinate", "gripper", "claw", "block", "stack",
             "robot", "arm", "drive ", "trace ", "circle", "pwm", "actuator",
             "spotify", "playlist", "track", "song", "album", "artist", "radio",
             "timer", "alarm", "calendar", "schedule", "reminder", "event",
-            "tablet", "phone", "kde", "workstation", "pc ", "lock ", "hdmi", "volume"
+            "ring my phone", "find my phone", "ring my tablet", "kde", "lock the pc",
         )
         if any(cue in p for cue in local_tool_cues):
             return False

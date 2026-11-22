@@ -156,3 +156,54 @@ def test_non_english_bypasses_tier1_and_exposes_hardware_tools(monkeypatch):
     finally:
         mgr._active_code = orig_code
 
+
+def test_persona_manager_and_router_self_editing_and_cloud_routing(tmp_path, monkeypatch):
+    from src.services.persona_manager import PersonaManager
+    from src.schema import QueryContext
+
+    agent_p = tmp_path / "AGENT.md"
+    soul_p = tmp_path / "SOUL.md"
+    agent_p.write_text("# J.A.R.V.I.S. — Agent Profile\n\n## Learned Room & User Facts\n- Initial fact.\n", encoding="utf-8")
+    soul_p.write_text("# J.A.R.V.I.S. — Soul\n\n## Evolved Soul Traits & Preferences\n- Initial trait.\n", encoding="utf-8")
+
+    pm = PersonaManager(agent_path=agent_p, soul_path=soul_p)
+    assert "Initial fact." in pm.read_file("agent")
+    assert "Initial trait." in pm.read_file("soul")
+
+    res_a = pm.update_file("agent", "The small white box next to the TV is J.A.R.V.I.S.'s own physical enclosure.", mode="append", section="Learned Room & User Facts")
+    assert res_a["success"] is True
+    assert "small white box" in pm.read_file("agent")
+
+    res_s = pm.update_file("soul", "Speak with extra dry British wit when discussing hardware hacks.", mode="append", section="Evolved Soul Traits & Preferences")
+    assert res_s["success"] is True
+    assert "dry British wit" in pm.read_file("soul")
+
+    monkeypatch.setattr("src.services.persona_manager._persona_manager_singleton", pm)
+
+    router = HybridRouter()
+    sys_prompt = router._get_system_prompt()
+    assert "small white box" in sys_prompt
+    assert "dry British wit" in sys_prompt
+
+    tool_names = {t["function"]["name"] for t in router._get_tools_spec()}
+    assert {"read_agent_file", "update_agent_file", "read_soul_file", "update_soul_file"}.issubset(tool_names)
+
+    ctx = QueryContext.create("Remember that my vintage telephone plugs into my PC microphone jack.")
+    out = router._execute_tool(
+        "update_agent_file",
+        {"content": "Mateusz's vintage telephone plugs into his PC 3.5mm microphone jack.", "mode": "append"},
+        ctx,
+    )
+    assert "Updated AGENT.md" in out
+    assert "vintage telephone" in pm.read_file("agent")
+
+    # Verify conversational hardware explanations route to Cloud Gemini instead of being hijacked by 3B LAN tool cues
+    assert router._prefers_cloud_tier(
+        "This phone is not connected to the speaker, I modified it and connect it via mini jack to my PC as a microphone."
+    ) is True
+    assert router._prefers_cloud_tier(
+        "You see this box, the white box I'm pointing at. This is you."
+    ) is True
+    assert router._prefers_cloud_tier("Update your soul file to be more witty.") is True
+
+

@@ -233,12 +233,19 @@ class VisionService:
         scene = self.get_scene(force=True)
         b64 = base64.b64encode(jpg).decode("ascii")
         depth_hint = scene.get("summary", "")
+        persona_ctx = ""
+        try:
+            from src.services.persona_manager import get_persona_manager
+            persona_ctx = get_persona_manager().get_prompt_context()
+        except Exception:
+            persona_ctx = ""
         sys_text = (
             "You are J.A.R.V.I.S. looking through a live Microsoft Kinect RGB-D camera. "
             "Answer the user's visual question accurately, concisely (1-3 crisp spoken sentences), "
-            "and naturally with your signature wit. "
+            "and naturally with your signature wit. Use your persistent AGENT.md memory to recognize "
+            "known objects in Mateusz's room (such as your own white enclosure box next to the TV or his modified vintage telephone handset PC mic). "
             f"Live 3D Kinect depth detector sees: {depth_hint}. "
-            f"{language_instruction}"
+            f"{language_instruction}\n\n{persona_ctx}"
         ).strip()
 
         body = {

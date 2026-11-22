@@ -108,6 +108,13 @@ class WebcamModeRequest(BaseModel):
     mode: str = "raw"
 
 
+class PersonaUpdateRequest(BaseModel):
+    target: str = "agent"  # "agent" or "soul"
+    content: str
+    mode: str = "append"
+    section: Optional[str] = None
+
+
 @app.get("/")
 def get_index():
     """Serves the J.A.R.V.I.S. 3D point cloud dashboard."""
@@ -421,6 +428,26 @@ def set_vision_tracking_endpoint(req: CameraTrackingRequest) -> Dict[str, Any]:
 def set_vision_webcam_mode_endpoint(req: WebcamModeRequest) -> Dict[str, Any]:
     """Switches the workstation V4L2 virtual webcam (/dev/video0) mode ('raw', 'hud', or 'depth')."""
     return router.services.vision.set_webcam_mode(mode=req.mode)
+
+
+@app.get("/api/persona")
+def get_persona_files_endpoint() -> Dict[str, Any]:
+    """Returns J.A.R.V.I.S.'s current AGENT.md and SOUL.md contents."""
+    from ..services.persona_manager import get_persona_manager
+    mgr = get_persona_manager()
+    return {"agent": mgr.read_file("agent"), "soul": mgr.read_file("soul")}
+
+
+@app.post("/api/persona")
+def update_persona_file_endpoint(req: PersonaUpdateRequest) -> Dict[str, Any]:
+    """Updates J.A.R.V.I.S.'s AGENT.md or SOUL.md file ('append' or 'replace')."""
+    from ..services.persona_manager import get_persona_manager
+    return get_persona_manager().update_file(
+        target=req.target,
+        content=req.content,
+        mode=req.mode,
+        section=req.section,
+    )
 
 
 # Mount static assets (CSS, JS, fonts)
