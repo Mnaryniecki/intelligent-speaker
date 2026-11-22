@@ -736,8 +736,13 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
         pass
 
 
+class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def run_http_server(port: int = 9090):
-    server = ThreadingHTTPServer(("0.0.0.0", port), BridgeHTTPHandler)
+    server = _ReusableThreadingHTTPServer(("0.0.0.0", port), BridgeHTTPHandler)
     logger.info(f"Panda Bridge HTTP Server listening on http://0.0.0.0:{port}")
     server.serve_forever()
 
@@ -798,8 +803,8 @@ def main():
     while True:
         res = robot.step(timestep)
         if res == -1:
-            time.sleep(0.05)
-            continue
+            logger.info("Webots simulation reset or disconnected — restarting bridge worker for auto-reconnect...")
+            return
 
         with state.lock:
             estop = state.emergency_stop
@@ -853,5 +858,48 @@ def main():
                 state.status = "NOMINAL"
 
 
+def supervise_bridge():
+    """
+    Lightweight auto-reconnect supervisor for the Webots <extern> controller.
+    Whenever the user clicks Reset Simulation in Webots (causing libController to exit or
+    robot.step() to return -1), respawns a fresh worker so Webots reconnects in <1s.
+    """
+    import signal
+    import subprocess
+
+    stop_requested = False
+    active_proc = None
+
+    def _handle_stop(signum, frame):
+        nonlocal stop_requested
+        stop_requested = True
+        if active_proc is not None and active_proc.poll() is None:
+            try:
+                active_proc.terminate()
+            except Exception:
+                pass
+
+    signal.signal(signal.SIGTERM, _handle_stop)
+    signal.signal(signal.SIGINT, _handle_stop)
+
+    logger.info("Webots Panda Bridge Supervisor active (auto-reconnect on Webots simulation reset enabled).")
+    while not stop_requested:
+        t0 = time.time()
+        active_proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--worker"])
+        rc = active_proc.wait()
+        if stop_requested:
+            break
+        ran_for = time.time() - t0
+        # Brief pause before reconnecting (longer backoff if Webots itself is not open yet)
+        wait_s = 0.8 if ran_for > 3.0 else 2.0
+        logger.info(f"Bridge worker exited (code={rc}, uptime={ran_for:.1f}s). Auto-reconnecting in {wait_s:.1f}s...")
+        deadline = time.time() + wait_s
+        while not stop_requested and time.time() < deadline:
+            time.sleep(0.1)
+
+
 if __name__ == "__main__":
-    main()
+    if "--worker" in sys.argv:
+        main()
+    else:
+        supervise_bridge()
