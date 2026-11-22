@@ -160,37 +160,58 @@ class KinectSyncDriver:
                 "status": int(st.tilt_status),
             }
 
-    def wait_tilt_settled(self, timeout_s: float = 2.5) -> Dict[str, Any]:
+    def wait_tilt_settled(self, timeout_s: float = 3.2) -> Dict[str, Any]:
+        """Waits until the Kinect motor physically stops moving (tracked via 3-axis accelerometer pitch)."""
         deadline = time.perf_counter() + timeout_s
-        time.sleep(0.25)
+        time.sleep(0.30)
         last = self.get_tilt_telemetry()
+        prev_pitch = float(last.get("accel_pitch_deg", 0.0))
+        stable_hits = 0
         while time.perf_counter() < deadline:
+            time.sleep(0.20)
             last = self.get_tilt_telemetry()
-            if last.get("ok") and last.get("status") != TILT_STATUS_MOVING:
-                break
-            time.sleep(0.12)
+            cur_pitch = float(last.get("accel_pitch_deg", 0.0))
+            if last.get("ok") and last.get("status") != TILT_STATUS_MOVING and abs(cur_pitch - prev_pitch) < 0.7:
+                stable_hits += 1
+                if stable_hits >= 2:
+                    break
+            else:
+                stable_hits = 0
+            prev_pitch = cur_pitch
         return last
+
+    def recover_depth_stream(self) -> None:
+        """
+        Kinect for Windows (045e:02c2) disables its IR depth laser while tilting for eye safety;
+        stopping libfreenect_sync lets the next grab_rgbd() cleanly re-open & re-enable the IR stream.
+        """
+        with self._lock:
+            try:
+                self._lib.freenect_sync_stop()
+            except Exception:
+                pass
+        time.sleep(0.18)
 
     def home_gravity_zero(self) -> Dict[str, Any]:
         """
-        Physically exercises the tilt motor (-10 -> +10 -> 0) and uses the built-in 3-axis
-        accelerometer to locate true gravity-level 0 degrees (compensating for shelf/monitor angle).
+        Physically exercises the tilt motor (-10 -> +10 -> 0), waits for true accelerometer settle,
+        compensates any shelf/monitor pitch offset to reach gravity-level 0 deg, and re-enables IR depth.
         """
-        self.set_tilt(-10)
-        self.wait_tilt_settled(1.6)
-        self.set_tilt(10)
-        self.wait_tilt_settled(1.6)
-        self.set_tilt(0)
-        tel = self.wait_tilt_settled(1.8)
+        self.set_tilt(-10, recover_depth=False)
+        self.wait_tilt_settled(2.4)
+        self.set_tilt(10, recover_depth=False)
+        self.wait_tilt_settled(2.8)
+        self.set_tilt(0, recover_depth=False)
+        tel = self.wait_tilt_settled(2.4)
         pitch = float(tel.get("accel_pitch_deg", 0.0)) if tel.get("ok") else 0.0
-        # If the Kinect base sits on a tilted surface, nudge motor to cancel residual gravity pitch
         if abs(pitch) >= 2.0 and abs(pitch) <= 22.0:
             corr = max(-20, min(20, int(round(-pitch))))
-            self.set_tilt(corr)
-            tel = self.wait_tilt_settled(1.5)
+            self.set_tilt(corr, recover_depth=False)
+            tel = self.wait_tilt_settled(2.0)
             self.zero_offset_deg = corr
         else:
             self.zero_offset_deg = 0
+        self.recover_depth_stream()
         return {
             "zero_motor_deg": self.zero_offset_deg,
             "accel_pitch_deg": tel.get("accel_pitch_deg", 0.0),
@@ -226,11 +247,14 @@ class KinectSyncDriver:
 
             return rgb, depth
 
-    def set_tilt(self, degrees: int) -> int:
+    def set_tilt(self, degrees: int, recover_depth: bool = True) -> int:
         clamped = max(-30, min(30, int(degrees)))
         with self._lock:
             self._lib.freenect_sync_set_tilt_degs(clamped, self.device_index)
             self.tilt_deg = clamped
+        if recover_depth:
+            self.wait_tilt_settled(2.2)
+            self.recover_depth_stream()
         return clamped
 
     def set_led(self, mode: str) -> str:
@@ -492,8 +516,7 @@ class KinectVisionEngine:
         if abs(err_px) > 38.0:
             delta = max(-10, min(10, int(round(err_px * 0.065))))
             if delta != 0:
-                self.driver.set_tilt(self.driver.tilt_deg + delta)
-                self.driver.wait_tilt_settled(1.2)
+                self.driver.set_tilt(self.driver.tilt_deg + delta, recover_depth=True)
         return person
 
     def find_person(self, enable_tracking: bool = False) -> Dict[str, Any]:
@@ -514,10 +537,9 @@ class KinectVisionEngine:
                 continue
             seen_angles.append(clamped)
             if clamped != self.driver.tilt_deg:
-                self.driver.set_tilt(clamped)
-                self.driver.wait_tilt_settled(1.3)
-            # Wait ~0.45s for fresh YOLO frames at this angle
-            time.sleep(0.45)
+                self.driver.set_tilt(clamped, recover_depth=True)
+            # Wait ~0.55s for fresh YOLO + depth frames at this angle
+            time.sleep(0.55)
             with self._lock:
                 person = self._find_best_person(list(self._objects))
             if person:
@@ -587,7 +609,7 @@ class KinectVisionEngine:
         if not self._tracking_enabled or self._calibration_busy:
             return
         now = time.monotonic()
-        if (now - self._last_track_move_ts) < 0.70:
+        if (now - self._last_track_move_ts) < 2.2:
             return
 
         person = self._find_best_person(detected)
@@ -602,15 +624,23 @@ class KinectVisionEngine:
                 if delta != 0:
                     new_deg = max(-28, min(28, self.driver.tilt_deg + delta))
                     if new_deg != self.driver.tilt_deg:
-                        self.driver.set_tilt(new_deg)
                         self._last_track_move_ts = now
-        elif (now - self._last_person_seen_ts) > 4.0:
-            # Lost sight of person for >4s -> slowly sweep next vertical angle to reacquire
+                        threading.Thread(
+                            target=self.driver.set_tilt,
+                            args=(new_deg, True),
+                            daemon=True,
+                        ).start()
+        elif (now - self._last_person_seen_ts) > 5.0:
+            # Lost sight of person for >5s -> slowly sweep next vertical angle to reacquire
             base = self.driver.zero_offset_deg
             target_ang = max(-28, min(28, base + self._search_angles[self._search_idx % len(self._search_angles)]))
             self._search_idx += 1
-            self.driver.set_tilt(target_ang)
-            self._last_track_move_ts = now + 1.0  # Give motor + YOLO extra settle time during search
+            self._last_track_move_ts = now + 1.5
+            threading.Thread(
+                target=self.driver.set_tilt,
+                args=(target_ang, True),
+                daemon=True,
+            ).start()
 
     def _load_room_calibration(self) -> None:
         try:
@@ -811,6 +841,7 @@ class KinectVisionEngine:
     def _loop(self) -> None:
         min_dt = 1.0 / self.target_fps
         ema_fps = 0.0
+        zero_depth_streak = 0
         while not self._stop_evt.is_set():
             t0 = time.perf_counter()
             try:
@@ -821,9 +852,23 @@ class KinectVisionEngine:
                     continue
 
                 if depth_mm is not None:
+                    valid_px = int(((depth_mm >= 350) & (depth_mm <= 6000)).sum())
+                    if valid_px < 1000:
+                        zero_depth_streak += 1
+                        if zero_depth_streak >= 10 and not self._calibration_busy:
+                            logger.info("Kinect IR depth stream idle after tilt; auto-recovering...")
+                            self.driver.recover_depth_stream()
+                            zero_depth_streak = 0
+                    else:
+                        zero_depth_streak = 0
+
                     with self._lock:
                         self._latest_depth_mm = depth_mm
-                        if self._calibrating_target > 0 and len(self._calibrating_frames) < self._calibrating_target:
+                        if (
+                            valid_px >= 2000
+                            and self._calibrating_target > 0
+                            and len(self._calibrating_frames) < self._calibrating_target
+                        ):
                             self._calibrating_frames.append(depth_mm.copy())
                             if len(self._calibrating_frames) >= self._calibrating_target:
                                 self._cal_done_evt.set()
