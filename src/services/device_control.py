@@ -789,8 +789,95 @@ class DeviceControlService:
         return {"success": True, "on": False, "phys_addr": phys_addr, "message": "TV put into standby via HDMI-CEC."}
 
     def switch_tv_input_to_jarvis(self) -> Dict[str, Any]:
-        """Switches the TV's active HDMI input straight to J.A.R.V.I.S. over HDMI-CEC."""
+        """Switches the TV's active HDMI input straight to J.A.R.V.I.S. (HDMI 2) over HDMI-CEC."""
         return self.control_tv_power(on=True)
+
+    def switch_tv_hdmi_input(self, port: int, label: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Switches the connected TV to a specific HDMI input port (1-4) via HDMI-CEC
+        using --active-source and --set-stream-path (e.g. HDMI 1 -> 1.0.0.0 [Xbox One], HDMI 2 -> 2.0.0.0 [Jarvis]).
+        """
+        port_num = max(1, min(4, int(port)))
+        target_phys = f"{port_num}.0.0.0"
+        friendly = label or (f"HDMI {port_num}")
+
+        if not self.is_raspberry_pi():
+            return {
+                "success": True,
+                "simulated": True,
+                "port": port_num,
+                "phys_addr": target_phys,
+                "message": f"Simulated switching TV to {friendly} (HDMI {port_num})."
+            }
+
+        own_phys = self._ensure_cec_playback(wait_edid_s=1.5)
+        # If switching to the Pi's own HDMI port, also ensure kiosk & TV wake
+        if own_phys and own_phys.startswith(f"{port_num}."):
+            return self.control_tv_power(on=True)
+
+        # Wake TV if asleep, then route to target HDMI port
+        subprocess.run(
+            ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--image-view-on"],
+            capture_output=True, text=True, timeout=3.0, check=False,
+        )
+        subprocess.run(
+            ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--active-source", f"phys-addr={target_phys}"],
+            capture_output=True, text=True, timeout=3.0, check=False,
+        )
+        subprocess.run(
+            ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--set-stream-path", f"phys-addr={target_phys}"],
+            capture_output=True, text=True, timeout=3.0, check=False,
+        )
+        return {
+            "success": True,
+            "port": port_num,
+            "phys_addr": target_phys,
+            "message": f"Switched the TV input to {friendly}."
+        }
+
+    def control_tv_volume(self, action: str = "up", steps: int = 3) -> Dict[str, Any]:
+        """
+        Adjusts the connected TV's hardware speaker volume or mute toggle over HDMI-CEC
+        using USER_CONTROL_PRESSED (volume-up / volume-down / mute).
+        """
+        act = str(action or "up").strip().lower()
+        if act in ("up", "raise", "increase", "louder"):
+            ui_cmd = "volume-up"
+            norm = "up"
+        elif act in ("down", "lower", "decrease", "quieter"):
+            ui_cmd = "volume-down"
+            norm = "down"
+        elif act in ("mute", "unmute", "toggle_mute"):
+            ui_cmd = "mute"
+            norm = "mute"
+        else:
+            return {"success": False, "message": f"Unknown TV volume action '{action}'."}
+
+        n_steps = 1 if norm == "mute" else max(1, min(15, int(steps)))
+        if not self.is_raspberry_pi():
+            return {
+                "success": True,
+                "simulated": True,
+                "action": norm,
+                "steps": n_steps,
+                "message": "Toggled TV mute." if norm == "mute" else f"Adjusted TV volume {norm} by {n_steps} steps."
+            }
+
+        self._ensure_cec_playback(wait_edid_s=1.0)
+        for _ in range(n_steps):
+            subprocess.run(
+                ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--user-control-pressed", f"ui-cmd={ui_cmd}"],
+                capture_output=True, text=True, timeout=2.0, check=False,
+            )
+            subprocess.run(
+                ["sudo", "-n", "cec-ctl", "-d", "/dev/cec0", "--to", "0", "--user-control-released"],
+                capture_output=True, text=True, timeout=2.0, check=False,
+            )
+            if n_steps > 1:
+                time.sleep(0.08)
+
+        msg = "Toggled TV mute." if norm == "mute" else f"Turned the TV volume {norm} by {n_steps}."
+        return {"success": True, "action": norm, "steps": n_steps, "message": msg}
 
     def shutdown_raspberry_pi(self) -> Dict[str, Any]:
         """Gracefully powers off the Raspberry Pi 5 (no-op safeguard on non-Pi hosts)."""

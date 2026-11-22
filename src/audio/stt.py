@@ -121,7 +121,7 @@ class WhisperTranscriber:
         language: Optional[str] = None,
         initial_prompt: Optional[str] = (
             "Jarvis, Spotify, music, song, artist, playlist, track, play, pause, resume, stop, "
-            "volume, calibrate, audio, delay, latency, echo, HDMI, TV, speaker, "
+            "volume, mute, calibrate, audio, delay, latency, echo, HDMI, TV, Xbox, Xbox One, speaker, "
             "shutdown, reboot, restart, Raspberry Pi, display, screen, "
             "robot, arm, gripper, close the gripper, open the gripper, claw, orient, tilt, downwards, upwards, forward, "
             "degrees, servo, Cartesian, coordinates, move, centimeters, drive, "

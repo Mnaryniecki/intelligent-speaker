@@ -243,8 +243,23 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.tv_switch_jarvis_pattern = re.compile(
-            r"(?:switch|change|set)\s+(?:the\s+|my\s+)?(?:tv|television)(?:\s+input)?\s+to\s+(?:jarvis|the\s+pi|raspberry\s+pi|hdmi(?:\s*2)?)\b|"
+            r"(?:switch|change|set)\s+(?:the\s+|my\s+)?(?:tv|television)(?:\s+(?:input|source))?\s+to\s+(?:jarvis|the\s+pi|raspberry\s+pi)\b|"
             r"(?:show|put|display)\s+jarvis\s+on\s+(?:the\s+|my\s+)?(?:tv|television)\b",
+            re.IGNORECASE
+        )
+        self.tv_switch_input_pattern = re.compile(
+            r"(?:switch|change|set)\s+(?:(?:the\s+|my\s+)?(?:tv|television)(?:\s+(?:input|source))?\s+)?to\s+"
+            r"(?:(hdmi)\s*(\d)|(xbox(?:\s+one)?|console))\b|"
+            r"(?:switch|change)\s+(?:the\s+|my\s+)?(?:tv|television)\s+(?:input|source)\s+to\s+(?:(hdmi)\s*(\d)|(xbox(?:\s+one)?|console))\b",
+            re.IGNORECASE
+        )
+        self.tv_cec_volume_pattern = re.compile(
+            r"(?:turn|volume|set|nudge|bump)\s+(up|down)\s+(?:the\s+|my\s+)?(?:tv|television)(?:\s+volume)?(?:\s+by\s+(\d+))?\b|"
+            r"(?:increase|raise|boost)\s+(?:the\s+|my\s+)?(?:tv|television)\s+volume(?:\s+by\s+(\d+))?\b|"
+            r"(?:decrease|lower|reduce)\s+(?:the\s+|my\s+)?(?:tv|television)\s+volume(?:\s+by\s+(\d+))?\b|"
+            r"(?:the\s+|my\s+)?(?:tv|television)\s+volume\s+(up|down)(?:\s+by\s+(\d+))?\b|"
+            r"(?:mute|unmute)\s+(?:the\s+|my\s+)?(?:tv|television)\b|"
+            r"^(?:tv|television)\s+(mute|unmute)$",
             re.IGNORECASE
         )
         self.pi_shutdown_pattern = re.compile(
@@ -374,6 +389,47 @@ class DeterministicClassifier:
                     tier="EDGE",
                     confidence=1.0,
                     params={}
+                )
+            sw_in = self.tv_switch_input_pattern.search(c)
+            if sw_in:
+                _, port_a, alias_a, _, port_b, alias_b = sw_in.groups()
+                alias = (alias_a or alias_b or "").strip().lower()
+                if alias:
+                    return IntentMatch(
+                        intent="TV_SWITCH_INPUT",
+                        tier="EDGE",
+                        confidence=1.0,
+                        params={"port": 1, "label": "Xbox One (HDMI 1)"}
+                    )
+                port_num = int(port_a or port_b or 1)
+                lbl = "Jarvis (HDMI 2)" if port_num == 2 else f"HDMI {port_num}"
+                return IntentMatch(
+                    intent="TV_SWITCH_INPUT",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"port": port_num, "label": lbl}
+                )
+            tv_vol = self.tv_cec_volume_pattern.search(c)
+            if tv_vol:
+                g = tv_vol.groups()
+                c_low = c.lower()
+                if "mute" in c_low:
+                    act, steps = "mute", 1
+                elif g[0]:
+                    act, steps = g[0].lower(), int(g[1] or 3)
+                elif g[2] is not None or any(w in c_low for w in ("increase", "raise", "boost")):
+                    act, steps = "up", int(g[2] or 3)
+                elif g[3] is not None or any(w in c_low for w in ("decrease", "lower", "reduce")):
+                    act, steps = "down", int(g[3] or 3)
+                elif g[4]:
+                    act, steps = g[4].lower(), int(g[5] or 3)
+                else:
+                    act, steps = "up", 3
+                return IntentMatch(
+                    intent="TV_CEC_VOLUME",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"action": act, "steps": steps}
                 )
             if self.pi_reboot_pattern.search(c):
                 return IntentMatch(

@@ -505,3 +505,27 @@ def test_hdmi_and_raspberry_pi_deferred_post_speech_power_commands(tmp_path, mon
     ctx_aud = router.process_query("Switch audio to TV")
     assert ctx_aud.action_dispatched == "SET_AUDIO_OUTPUT"
 
+    # 7. Switch TV to Xbox One (HDMI 1), HDMI 3, and Hardware TV CEC Volume / Mute
+    monkeypatch.setattr(dev, "switch_tv_hdmi_input", lambda port, label=None: (tv_calls.append(("tv_hdmi", port, label)) or {"success": True, "port": port, "message": f"Switched to {label}"}))
+    monkeypatch.setattr(dev, "control_tv_volume", lambda action="up", steps=3: (tv_calls.append(("tv_vol", action, steps)) or {"success": True, "action": action, "steps": steps, "message": f"TV vol {action} {steps}"}))
+
+    ctx_xbox = router.process_query("Switch TV to Xbox One")
+    assert ctx_xbox.selected_tier == "EDGE"
+    assert ctx_xbox.action_dispatched == "TV_SWITCH_INPUT"
+    assert tv_calls[-1] == ("tv_hdmi", 1, "Xbox One (HDMI 1)")
+
+    ctx_h3 = router.process_query("Switch TV to HDMI 3")
+    assert ctx_h3.selected_tier == "EDGE"
+    assert ctx_h3.action_dispatched == "TV_SWITCH_INPUT"
+    assert tv_calls[-1] == ("tv_hdmi", 3, "HDMI 3")
+
+    ctx_vol_up = router.process_query("Turn up the TV volume by 5")
+    assert ctx_vol_up.selected_tier == "EDGE"
+    assert ctx_vol_up.action_dispatched == "TV_CEC_VOLUME"
+    assert tv_calls[-1] == ("tv_vol", "up", 5)
+
+    ctx_mute = router.process_query("Mute the TV")
+    assert ctx_mute.selected_tier == "EDGE"
+    assert ctx_mute.action_dispatched == "TV_CEC_VOLUME"
+    assert tv_calls[-1] == ("tv_vol", "mute", 1)
+

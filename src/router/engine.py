@@ -587,11 +587,13 @@ class HybridRouter:
                 "type": "function",
                 "function": {
                     "name": "control_tv_cec",
-                    "description": "Control the connected TV over HDMI-CEC: turn the TV on ('on'), put the TV into standby/off ('off'), or switch the TV's active HDMI input to Jarvis ('switch_to_jarvis')",
+                    "description": "Control the connected TV over HDMI-CEC: power ('on'/'off'), switch HDMI input ('switch_to_jarvis', 'switch_to_xbox', or hdmi_port 1-4), or adjust TV hardware volume ('volume_up', 'volume_down', 'mute')",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "action": {"type": "string", "description": "Action: 'on', 'off', or 'switch_to_jarvis'"}
+                            "action": {"type": "string", "description": "Action: 'on', 'off', 'switch_to_jarvis', 'switch_to_xbox', 'switch_hdmi', 'volume_up', 'volume_down', or 'mute'"},
+                            "hdmi_port": {"type": "integer", "description": "HDMI port number (1=Xbox One, 2=Jarvis, 3, 4) when action is 'switch_hdmi'"},
+                            "steps": {"type": "integer", "description": "Volume steps (1-15, default 3) for volume_up/volume_down", "default": 3}
                         },
                         "required": ["action"]
                     }
@@ -918,6 +920,25 @@ class HybridRouter:
                     ctx.end_conversation = True
                     ctx.metadata = {**(ctx.metadata or {}), "post_speech_action": "tv_power_off"}
                     return "Turning off the TV now."
+                if act in ("volume_up", "vol_up", "up"):
+                    steps = _clean_int_arg(args.get("steps", 3), default=3)
+                    res = self.services.device.control_tv_volume("up", steps=steps)
+                    return res.get("message", f"Turned TV volume up by {steps}.")
+                if act in ("volume_down", "vol_down", "down"):
+                    steps = _clean_int_arg(args.get("steps", 3), default=3)
+                    res = self.services.device.control_tv_volume("down", steps=steps)
+                    return res.get("message", f"Turned TV volume down by {steps}.")
+                if act in ("mute", "unmute"):
+                    res = self.services.device.control_tv_volume("mute", steps=1)
+                    return res.get("message", "Toggled TV mute.")
+                if act in ("switch_to_xbox", "xbox", "console"):
+                    res = self.services.device.switch_tv_hdmi_input(1, label="Xbox One (HDMI 1)")
+                    return res.get("message", "Switched the TV to Xbox One.")
+                if act in ("switch_hdmi", "hdmi") or args.get("hdmi_port") is not None:
+                    port = _clean_int_arg(args.get("hdmi_port", 1), default=1)
+                    lbl = "Jarvis (HDMI 2)" if port == 2 else f"HDMI {port}"
+                    res = self.services.device.switch_tv_hdmi_input(port, label=lbl)
+                    return res.get("message", f"Switched the TV to {lbl}.")
                 if act in ("switch", "switch_to_jarvis", "jarvis", "input"):
                     res = self.services.device.switch_tv_input_to_jarvis()
                     return res.get("message", "Switched the TV input to Jarvis.")
@@ -1306,6 +1327,20 @@ class HybridRouter:
         elif match.intent == "TV_SWITCH_JARVIS":
             res = self.services.device.switch_tv_input_to_jarvis()
             ctx.response_text = res.get("message", "Switched the TV input to Jarvis.")
+            ctx.execution_success = bool(res.get("success", True))
+
+        elif match.intent == "TV_SWITCH_INPUT":
+            port = int(match.params.get("port", 1))
+            label = match.params.get("label")
+            res = self.services.device.switch_tv_hdmi_input(port, label=label)
+            ctx.response_text = res.get("message", f"Switched the TV to {label or f'HDMI {port}'}.")
+            ctx.execution_success = bool(res.get("success", True))
+
+        elif match.intent == "TV_CEC_VOLUME":
+            act = match.params.get("action", "up")
+            steps = int(match.params.get("steps", 3))
+            res = self.services.device.control_tv_volume(action=act, steps=steps)
+            ctx.response_text = res.get("message", f"Adjusted TV volume ({act}).")
             ctx.execution_success = bool(res.get("success", True))
 
         elif match.intent == "SHUTDOWN_PI":
