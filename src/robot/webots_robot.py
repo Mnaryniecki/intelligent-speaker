@@ -63,11 +63,25 @@ class WebotsRobot(BaseRobot):
             return self._offline_cache
 
     def set_pwm(self, channel: int, value: float) -> Dict[str, Any]:
-        """Maps channel (0-6) and angle (0-180 deg) to Webots Panda joint."""
-        # Convert 0-180 deg to reasonable joint radian angle
-        rad = math.radians(value - 90.0)
-        res = self._post("/set_joints", {"joints": [rad if i == channel else 0.0 for i in range(7)]})
-        return {"channel": channel, "angle": value, "result": res}
+        """Maps channel (0-6) and angle (0-180 deg) to that Webots Panda joint while preserving other joints."""
+        joint_limits = [
+            (-2.8973, 2.8973),
+            (-1.7628, 1.7628),
+            (-2.8973, 2.8973),
+            (-3.0718, -0.4000),
+            (-2.8973, 2.8973),
+            (-0.0175, 3.7525),
+            (-2.8973, 2.8973),
+        ]
+        idx = max(0, min(6, int(channel)))
+        lo, hi = joint_limits[idx]
+        # Map 0-180 degrees smoothly across the joint's physical radian range
+        frac = max(0.0, min(1.0, float(value) / 180.0))
+        rad = lo + frac * (hi - lo)
+        # Preserve all other 6 joints (None keeps current target in webots_bridge)
+        joints_payload = [rad if i == idx else None for i in range(7)]
+        res = self._post("/set_joints", {"joints": joints_payload})
+        return {"channel": idx, "angle": value, "angle_rad": round(rad, 4), "result": res}
 
     def step_pwm(self, channel: int, target: float, step_size: float = 10.0, delay_seconds: float = 0.5) -> Dict[str, Any]:
         return self.set_pwm(channel, target)

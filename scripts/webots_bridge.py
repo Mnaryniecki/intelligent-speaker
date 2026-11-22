@@ -63,6 +63,31 @@ BLOCK_CLEARINGS = [
 ]
 
 
+# Physical joint limits for Webots Franka Emika Panda PROTO (radians)
+PANDA_JOINT_LIMITS = [
+    (-2.8973, 2.8973),   # panda_joint1
+    (-1.7628, 1.7628),   # panda_joint2
+    (-2.8973, 2.8973),   # panda_joint3
+    (-3.0718, -0.4000),  # panda_joint4 (Webots PROTO upper limit is -0.4 rad)
+    (-2.8973, 2.8973),   # panda_joint5
+    (-0.0175, 3.7525),   # panda_joint6
+    (-2.8973, 2.8973),   # panda_joint7
+]
+
+
+def clamp_panda_joints(joints: list, limits: Optional[list] = None) -> list:
+    """Clamps a 7-DOF joint vector against Franka Panda physical limits to prevent Webots warnings."""
+    active_limits = limits if (limits and len(limits) == 7) else PANDA_JOINT_LIMITS
+    clamped = []
+    for i in range(min(7, len(joints))):
+        lo, hi = active_limits[i]
+        val = float(joints[i])
+        if math.isnan(val) or math.isinf(val):
+            val = (lo + hi) * 0.5
+        clamped.append(max(lo, min(hi, val)))
+    return clamped
+
+
 def solve_panda_ik(x_cm: float, y_cm: float, z_cm: float) -> list:
     """
     Inverse Kinematics solver mapping task-space (x, y, z) in cm to 7-DOF Panda joints.
@@ -86,7 +111,7 @@ def solve_panda_ik(x_cm: float, y_cm: float, z_cm: float) -> list:
     q3 = 0.0
 
     q4 = -1.2 - (norm_r * 1.5) - (norm_z * 0.5)
-    q4 = max(-3.07, min(-0.06, q4))
+    q4 = max(-3.07, min(-0.40, q4))
 
     q5 = 0.0
 
@@ -96,7 +121,7 @@ def solve_panda_ik(x_cm: float, y_cm: float, z_cm: float) -> list:
 
     q7 = 0.785  # Standard gripper rotation
 
-    return [q1, q2, q3, q4, q5, q6, q7]
+    return clamp_panda_joints([q1, q2, q3, q4, q5, q6, q7])
 
 
 class BridgeHTTPHandler(BaseHTTPRequestHandler):
@@ -165,10 +190,15 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
             joints = req.get("joints", [])
             if len(joints) == 7:
                 with state.lock:
-                    state.target_joints = [float(j) for j in joints]
+                    merged = [
+                        state.target_joints[i] if joints[i] is None else float(joints[i])
+                        for i in range(7)
+                    ]
+                    clamped = clamp_panda_joints(merged)
+                    state.target_joints = clamped
                     state.emergency_stop = False
                     state.status = "MOVING"
-                self._send_json({"success": True, "joints": joints})
+                self._send_json({"success": True, "joints": clamped})
             else:
                 self._send_json({"success": False, "error": "Expected 7 joint angles in radians"}, status_code=400)
 
@@ -248,17 +278,29 @@ def main():
     if timestep <= 0:
         timestep = 32
 
-    # Discover and setup Panda joint motors (1 to 7)
+    # Discover and setup Panda joint motors (1 to 7) + query exact Webots motor limits
     joint_motors = []
     joint_sensors = []
+    motor_limits = []
     for i in range(1, 8):
         motor_name = f"panda_joint{i}"
         motor = robot.getDevice(motor_name)
+        lo, hi = PANDA_JOINT_LIMITS[i - 1]
         if motor is None:
             logger.error(f"Could not find motor device: {motor_name}")
         else:
             motor.setVelocity(1.2)  # Rad/s
+            try:
+                m_lo = float(motor.getMinPosition())
+                m_hi = float(motor.getMaxPosition())
+                if math.isfinite(m_lo) and math.isfinite(m_hi) and m_lo < m_hi:
+                    # Stay 1e-4 inside hardware stops to prevent Webots floating-point boundary warnings
+                    lo = max(lo, m_lo + 1e-4)
+                    hi = min(hi, m_hi - 1e-4)
+            except Exception:
+                pass
             joint_motors.append(motor)
+        motor_limits.append((lo, hi))
 
         sensor_name = f"panda_joint{i}_sensor"
         sensor = robot.getDevice(sensor_name)
@@ -303,16 +345,18 @@ def main():
             target_grip = state.target_gripper
 
         if estop:
-            # Hold current positions
+            # Hold current positions (clamped to valid Webots motor limits)
+            safe_hold = clamp_panda_joints(state.actual_joints, motor_limits)
             for i, motor in enumerate(joint_motors):
-                if motor and i < len(state.actual_joints):
-                    motor.setPosition(state.actual_joints[i])
+                if motor and i < len(safe_hold):
+                    motor.setPosition(safe_hold[i])
             continue
 
-        # Command motors to target setpoints
+        # Command motors to clamped target setpoints (guarantees zero Webots range warnings)
+        safe_q = clamp_panda_joints(target_q, motor_limits)
         for i, motor in enumerate(joint_motors):
-            if motor and i < len(target_q):
-                motor.setPosition(target_q[i])
+            if motor and i < len(safe_q):
+                motor.setPosition(safe_q[i])
 
         if finger_r:
             finger_r.setPosition(target_grip)
