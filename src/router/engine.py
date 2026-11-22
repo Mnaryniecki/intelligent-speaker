@@ -1059,15 +1059,9 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
-                    "name": "set_wake_word_threshold",
-                    "description": "Adjust and persist J.A.R.V.I.S.'s live openWakeWord acoustic trigger threshold (0.15 to 0.85; higher = less sensitive to prevent false wake-ups from ambient noise, lower = more sensitive)",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "threshold": {"type": "number", "description": "New wake-word threshold between 0.15 and 0.85 (e.g. 0.35)"},
-                            "delta": {"type": "number", "description": "Relative adjustment (e.g. +0.08 to increase threshold / reduce false wake-ups, -0.08 to decrease threshold)"}
-                        }
-                    }
+                    "name": "get_tuning_settings",
+                    "description": "Read J.A.R.V.I.S.'s current fine-tuning configuration (`config/tuning.yaml`) and live microphone/wake-word/AEC telemetry (read-only)",
+                    "parameters": {"type": "object", "properties": {}}
                 }
             },
             {
@@ -1418,14 +1412,9 @@ class HybridRouter:
                 section = _clean_str_arg(args.get("section", "Evolved Traits & Notes"), "Evolved Traits & Notes")
                 res = get_persona_manager().update_file("soul", content=content, mode=mode, section=section)
                 return res.get("message", "Updated SOUL.md.")
-            elif name == "set_wake_word_threshold":
-                thr = args.get("threshold")
-                dlt = args.get("delta")
-                res = self.set_wake_word_threshold(
-                    threshold=_clean_float_arg(thr, 0.35) if thr is not None else None,
-                    delta=_clean_float_arg(dlt, 0.08) if dlt is not None else None,
-                )
-                return res.get("message", "Updated wake-word threshold.")
+            elif name == "get_tuning_settings":
+                from src.services.tuning_config import get_tuning_config
+                return get_tuning_config().get_prompt_summary(self).strip()
             elif name == "repair_system_service":
                 srv = _clean_str_arg(args.get("service", "auto"), "auto")
                 vis = getattr(self.services, "vision", None) if self.services else None
@@ -1504,52 +1493,6 @@ class HybridRouter:
             "success": True,
             "sleeping": False,
             "message": "Waking up and spinning up all Raspberry Pi and workstation host services.",
-        }
-
-    def set_wake_word_threshold(
-        self,
-        threshold: Optional[float] = None,
-        delta: Optional[float] = None,
-        settings_path: Optional[Path] = None,
-    ) -> Dict[str, Any]:
-        """
-        Updates J.A.R.V.I.S.'s live openWakeWord threshold in memory and persists it to `config/settings.yaml`.
-        """
-        import yaml
-
-        cfg_path = Path(settings_path) if settings_path else (Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml")
-        cfg: Dict[str, Any] = {}
-        if cfg_path.is_file():
-            try:
-                cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-            except Exception:
-                cfg = {}
-
-        det = getattr(self, "wake_detector", None)
-        cur_thr = float(getattr(det, "threshold", cfg.get("wakeword", {}).get("threshold", 0.25)))
-        if threshold is not None:
-            new_thr = float(threshold)
-        elif delta is not None:
-            new_thr = cur_thr + float(delta)
-        else:
-            new_thr = cur_thr + 0.08
-        new_thr = round(max(0.15, min(0.85, new_thr)), 2)
-
-        if det is not None:
-            det.threshold = new_thr
-
-        try:
-            cfg.setdefault("wakeword", {})["threshold"] = new_thr
-            cfg_path.parent.mkdir(parents=True, exist_ok=True)
-            cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-        except Exception as exc:
-            logger.warning(f"Could not persist wake-word threshold to {cfg_path}: {exc}")
-
-        return {
-            "success": True,
-            "previous_threshold": round(cur_thr, 2),
-            "threshold": new_thr,
-            "message": f"Updated wake-word threshold from {cur_thr:.2f} to {new_thr:.2f} and saved it to settings.",
         }
 
     def set_lan_reasoning(self, enabled: bool, stop_all: bool = False) -> Dict[str, Any]:
@@ -1837,14 +1780,6 @@ class HybridRouter:
         elif match.intent == "WAKE_UP":
             res = self.wake_from_sleep_mode()
             ctx.response_text = "I'm awake. Spinning up all Raspberry Pi and workstation services now."
-            ctx.execution_success = bool(res.get("success", True))
-
-        elif match.intent == "SET_WAKE_THRESHOLD":
-            res = self.set_wake_word_threshold(
-                threshold=match.params.get("threshold"),
-                delta=match.params.get("delta"),
-            )
-            ctx.response_text = res.get("message", "Updated wake-word threshold.")
             ctx.execution_success = bool(res.get("success", True))
 
         elif match.intent == "REPAIR_SERVICE":
@@ -2172,11 +2107,19 @@ class HybridRouter:
         except Exception:
             persona_block = ""
 
+        tuning_block = ""
+        try:
+            from src.services.tuning_config import get_tuning_config
+            tuning_block = get_tuning_config().get_prompt_summary(self)
+        except Exception:
+            tuning_block = ""
+
         return (
             "You are J.A.R.V.I.S., an exceptionally witty, articulate, and scientifically brilliant AI voice companion "
             "running on a Raspberry Pi 5 smart speaker with a live 3D holographic WebGL orb HUD displayed on the user's TV over HDMI "
             "and controlling a Franka Emika Panda robotic arm and home media ecosystem.\n\n"
             f"{persona_block}"
+            f"{tuning_block}"
             "## Self-Editable Memory & Soul Rules:\n"
             "- You own two persistent markdown files that define who you are: `config/AGENT.md` (operational directives, hardware facts, and learned user memories) and `config/SOUL.md` (your personality matrix, tone, wit, and evolving traits).\n"
             "- Whenever the user teaches you a new fact about their setup, room, objects, or preferences (or corrects you, e.g. 'this white box is you', 'this phone is wired to my PC mic', 'remember that...'), proactively call `update_agent_file(content=..., mode='append')` so you remember it permanently!\n"

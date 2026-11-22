@@ -348,6 +348,13 @@ def set_sleep_mode_endpoint(req: SleepModeRequest) -> Dict[str, Any]:
     return router.wake_from_sleep_mode()
 
 
+@app.get("/api/tuning")
+def get_tuning_config_endpoint() -> Dict[str, Any]:
+    """Returns J.A.R.V.I.S.'s current fine-tuning configuration from `config/tuning.yaml` (read-only)."""
+    from ..services.tuning_config import get_tuning_config
+    return get_tuning_config().get_all()
+
+
 @app.post("/api/audio/output")
 def set_audio_output_endpoint(req: AudioOutputRequest) -> Dict[str, Any]:
     """Switches hardware audio output between 'speaker' (I2S MAX98357A) and 'tv' (HDMI)."""

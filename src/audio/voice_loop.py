@@ -190,35 +190,28 @@ def run_voice_loop(
     from src.audio.wakeword import WakeWordDetector, SpeechRecorder
     from src.audio.stt import get_whisper_transcriber
     from src.audio.tts import get_tts_engine
+    from src.services.tuning_config import get_tuning_config
 
-    silence_timeout_s = 1.10
-    max_speech_s = 25.0
-    try:
-        import yaml
-        cfg_p = Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
-        if cfg_p.is_file():
-            with open(cfg_p, "r", encoding="utf-8") as f:
-                c = yaml.safe_load(f) or {}
-                if threshold is None:
-                    threshold = float(c.get("wakeword", {}).get("threshold", 0.35))
-                silence_timeout_s = float(c.get("wakeword", {}).get("silence_timeout_s", 1.10))
-                max_speech_s = float(c.get("wakeword", {}).get("max_speech_s", 25.0))
-    except Exception:
-        if threshold is None:
-            threshold = 0.35
+    tuning = get_tuning_config()
+    if threshold is None:
+        threshold = float(tuning.get("wake_word", "threshold", 0.25))
+    silence_timeout_s = float(tuning.get("vad_and_conversation", "silence_timeout_s", 1.10))
+    max_speech_s = float(tuning.get("vad_and_conversation", "max_speech_s", 25.0))
+    vad_speech_thr = float(tuning.get("vad_and_conversation", "vad_speech_threshold", 0.30))
+    debounce_s = float(tuning.get("wake_word", "debounce_seconds", 1.5))
 
     print("\n" + "=" * 68)
     print("      🎙️  J.A.R.V.I.S. AUTONOMOUS CONTINUOUS VOICE LOOP")
     print("=" * 68)
     print("⚡ Initializing on-device audio stack...")
     print(f"  • Wake-Word Engine : openWakeWord ('Hey Jarvis', ONNX, threshold={threshold:.2f})")
-    print(f"  • VAD Engine       : Silero VAD (ONNX, {silence_timeout_s:.2f}s silence timeout, max {max_speech_s:.0f}s speech, threshold=0.30)")
+    print(f"  • VAD Engine       : Silero VAD (ONNX, {silence_timeout_s:.2f}s silence timeout, max {max_speech_s:.0f}s speech, threshold={vad_speech_thr:.2f})")
     print(f"  • Speech-To-Text   : faster-whisper (local int8/float16)")
     if speak:
         print(f"  • Text-To-Speech   : Piper Neural Voice (en_US-ryan-medium)")
 
-    detector = WakeWordDetector(threshold=threshold, debounce_seconds=1.5)
-    recorder = SpeechRecorder(silence_timeout_s=silence_timeout_s, max_duration_s=max_speech_s, vad_speech_threshold=0.30)
+    detector = WakeWordDetector(threshold=threshold, debounce_seconds=debounce_s)
+    recorder = SpeechRecorder(silence_timeout_s=silence_timeout_s, max_duration_s=max_speech_s, vad_speech_threshold=vad_speech_thr)
     stt = get_whisper_transcriber()
     tts = get_tts_engine() if speak else None
 
@@ -412,12 +405,16 @@ def run_voice_loop(
 
                     now_t = time.time()
                     if router is not None and (now_t - last_tel_update) >= 1.0:
+                        # Hot-reload wake-word threshold from config/tuning.yaml if modified on disk
+                        detector.threshold = float(tuning.get("wake_word", "threshold", detector.threshold))
                         clean_rms_now = float(np.sqrt(np.mean(np.square(wake_chunk)))) if len(wake_chunk) > 0 else 0.0
                         tel = {
                             "raw_rms": round(latest_raw_rms[0], 5),
                             "clean_rms": round(clean_rms_now, 5),
                             "recent_wake_score": round(recent_max_score, 4),
                             "threshold": round(detector.threshold, 2),
+                            "sleep_wake_threshold": round(float(tuning.get("wake_word", "sleep_wake_threshold", 0.55)), 2),
+                            "sleep_min_raw_rms": round(float(tuning.get("wake_word", "sleep_min_raw_rms", 0.0018)), 5),
                             "chunks_processed": chunks_processed,
                             "updated_at": round(now_t, 1),
                         }
@@ -428,12 +425,13 @@ def run_voice_loop(
                         last_tel_update = now_t
 
                     # Live terminal indicator (TTY only to prevent flooding journal logs)
+                    nearmiss_thr = float(tuning.get("wake_word", "nearmiss_log_threshold", 0.08))
                     if sys.stdout.isatty():
                         bar_len = int(min(1.0, score) * 16)
                         score_bar = "█" * bar_len + "░" * (16 - bar_len)
                         sys.stdout.write(f"\r  👂 Listening... [{score_bar}] {score:5.3f}   ")
                         sys.stdout.flush()
-                    elif not is_detected and score >= 0.08 and (now_t - last_nearmiss_log) >= 1.5:
+                    elif not is_detected and score >= nearmiss_thr and (now_t - last_nearmiss_log) >= 1.5:
                         last_nearmiss_log = now_t
                         extra = ""
                         if music_aec is not None and music_aec.get_telemetry().get("music_aec_active"):
@@ -444,14 +442,15 @@ def run_voice_loop(
                     if not is_detected:
                         continue
 
-                    # While in deep Sleep Mode, require confident wake-word score (>=0.55) and real acoustic
-                    # voice energy above the quiet-room AGC noise floor (raw_rms >= 0.0018) so faint ambient
-                    # noise spikes (e.g. score=0.33, raw_rms=0.0004) never accidentally wake the TV at night.
+                    # While in deep Sleep Mode, require confident wake-word score and real acoustic
+                    # voice energy from config/tuning.yaml so faint ambient noise spikes never wake the TV at night.
                     if router is not None and getattr(router, "is_sleeping", False):
-                        if score < 0.55 or latest_raw_rms[0] < 0.0018:
+                        sleep_thr = float(tuning.get("wake_word", "sleep_wake_threshold", 0.55))
+                        sleep_rms = float(tuning.get("wake_word", "sleep_min_raw_rms", 0.0018))
+                        if score < sleep_thr or latest_raw_rms[0] < sleep_rms:
                             print(
                                 f"  💤 [Sleep Guard] Ignored weak wake-word spike while sleeping "
-                                f"(score: {score:.3f} < 0.55 or raw_rms: {latest_raw_rms[0]:.4f} < 0.0018)"
+                                f"(score: {score:.3f} < {sleep_thr:.2f} or raw_rms: {latest_raw_rms[0]:.4f} < {sleep_rms:.4f})"
                             )
                             detector.reset(cooldown_seconds=0.5)
                             continue

@@ -1,0 +1,93 @@
+# =============================================================================
+# J.A.R.V.I.S. Fine-Tuning Configuration (`config/tuning.yaml`)
+# =============================================================================
+# Centralized fine-tuning knobs for acoustic triggers, Sleep Mode guards,
+# VAD & live-chat timing, SpeexDSP AEC barge-in, sidechain music ducking,
+# and Kinect 3D vision tracking.
+#
+# Hot-reloaded automatically on save: editing this file updates live runtime
+# thresholds without requiring a `jarvis.service` restart.
+# J.A.R.V.I.S. has read-only awareness of these values so it can explain its
+# behavior and recommend adjustments without mutating this file itself.
+# =============================================================================
+
+wake_word:
+  # Normal openWakeWord ("Hey Jarvis") trigger threshold (0.15 = very sensitive, 0.50 = strict)
+  threshold: 0.25
+  # Minimum wake-word confidence required to wake J.A.R.V.I.S. out of deep Sleep Mode
+  sleep_wake_threshold: 0.55
+  # Minimum raw pre-AGC I2S microphone RMS required to wake from Sleep Mode
+  # (blocks quiet-room +20 dB AGC noise spikes around ~0.0004 from waking the TV at night)
+  sleep_min_raw_rms: 0.0018
+  # Cooldown window after a wake-word detection (seconds)
+  debounce_seconds: 1.5
+  # Minimum score logged as a "Wake-word near-miss" in journalctl
+  nearmiss_log_threshold: 0.08
+
+vad_and_conversation:
+  # Silero VAD speech probability threshold (0.20 - 0.60)
+  vad_speech_threshold: 0.30
+  # Trailing silence duration (seconds) that ends a spoken command
+  silence_timeout_s: 1.10
+  # Maximum single utterance recording duration (seconds)
+  max_speech_s: 25.0
+  # Minimum recorded audio duration (seconds) to send to Whisper STT
+  min_command_duration_s: 0.40
+  # Gemini-Live style follow-up listening window after Jarvis replies (seconds)
+  live_chat_timeout_s: 6.5
+  # Extended follow-up window when user says "let's chat" / "conversation mode" (seconds)
+  extended_chat_timeout_s: 10.0
+  # Rolling conversation memory expiration when idle (seconds)
+  conversation_memory_timeout_s: 90.0
+  # Post-TTS acoustic tail decay delay before opening follow-up mic (seconds)
+  tv_acoustic_tail_wait_s: 0.28
+  speaker_acoustic_tail_wait_s: 0.16
+
+barge_in_and_aec:
+  # openWakeWord threshold while Jarvis is actively speaking TTS
+  wake_word_barge_in_threshold: 0.30
+  # Require Whisper keyword verification ("jarvis", "no", "stop") for mid-speech interruption
+  keyword_gate_enabled: true
+  # Fine-lag search window (+-ms) around calibrated acoustic delay
+  aec_fine_lag_window_ms: 45.0
+  # Minimum cross-correlation confidence required to lock fine AEC lag
+  aec_min_lag_confidence: 0.30
+  # Silero VAD threshold on 10x boosted post-AEC residual signal
+  aec_vad_threshold: 0.72
+  # Minimum post-AEC residual RMS required to consider near-end human speech
+  aec_min_rms_tv: 0.014
+  aec_min_rms_speaker: 0.011
+  # Minimum ratio of post-AEC residual RMS to raw input RMS (rejects pure speaker echo)
+  aec_residual_ratio: 0.62
+  # Number of consecutive 80ms chunks of post-AEC speech required to trigger keyword check
+  aec_consecutive_chunks: 4
+
+music_ducking:
+  # ALSA `MusicDuck` softvol level during voice interaction (28% = ~5% perceived volume bed)
+  ducked_volume_percent: 28
+  # Normal unducked music level
+  normal_volume_percent: 100
+  # Smooth cosine fade-down time on wake word (seconds)
+  fade_down_duration_s: 0.42
+  # Smooth cosine fade-up time after interaction finishes (seconds)
+  fade_up_duration_s: 1.15
+
+kinect_vision:
+  # YOLO11 model weights filename in models/yolo/
+  yolo_model: "yolo11s.pt"
+  # Object detection confidence threshold
+  confidence_threshold: 0.35
+  # Target RGB-D inference loop rate (Hz)
+  target_fps: 15.0
+  # Vertical deadband (pixels from Y=215 center) before tilting motor during follow-me mode
+  tracking_deadband_px: 45.0
+  # Proportional tilt step gain (degrees per pixel error)
+  tracking_step_gain: 0.055
+  # Maximum single tilt adjustment step during person tracking (degrees)
+  tracking_max_step_deg: 6
+  # Minimum interval between tracking motor adjustments (seconds)
+  tracking_min_interval_s: 2.2
+  # Time without seeing a person before sweeping vertically to re-acquire (seconds)
+  tracking_lost_sweep_after_s: 5.0
+  # Depth difference (cm closer than calibrated room baseline) to tag an object as [NEW]
+  foreground_new_object_delta_cm: 30.0

@@ -255,30 +255,28 @@ def test_sleep_mode_stops_all_services_and_hey_jarvis_wakes_everything(monkeypat
     assert ("tv", True) in events
 
 
-def test_self_healing_repair_service_and_wake_word_threshold(tmp_path, monkeypatch):
+def test_self_healing_repair_service_and_tuning_config_awareness(tmp_path, monkeypatch):
+    from src.services.tuning_config import TuningConfig
+
+    tuning_p = tmp_path / "tuning.yaml"
+    tuning_p.write_text("wake_word:\n  threshold: 0.28\n  sleep_wake_threshold: 0.60\n", encoding="utf-8")
+    tc = TuningConfig(path=tuning_p)
+    assert tc.get("wake_word", "threshold") == 0.28
+    assert tc.get("wake_word", "sleep_wake_threshold") == 0.60
+    assert tc.get("barge_in_and_aec", "aec_fine_lag_window_ms") == 45.0
+
+    monkeypatch.setattr("src.services.tuning_config._tuning_singleton", tc)
     router = HybridRouter()
-    settings_p = tmp_path / "settings.yaml"
-    settings_p.write_text("wakeword:\n  threshold: 0.25\n", encoding="utf-8")
+    sys_prompt = router._get_system_prompt()
+    assert "config/tuning.yaml" in sys_prompt
+    assert "threshold=0.28" in sys_prompt
+    assert "sleep_wake_threshold=0.6" in sys_prompt
 
-    class DummyDetector:
-        threshold = 0.25
-
-    router.wake_detector = DummyDetector()
-    res_wt = router.set_wake_word_threshold(delta=0.10, settings_path=settings_p)
-    assert res_wt["success"] is True
-    assert res_wt["threshold"] == 0.35
-    assert router.wake_detector.threshold == 0.35
-    assert "0.35" in settings_p.read_text(encoding="utf-8")
-
-    # Verify Tier 1 classifier for wake-word threshold and service repair
+    # Verify Tier 1 classifier and repair_system_service execution for offline Kinect bridge
     clf = DeterministicClassifier()
-    m_wt = clf.classify("increase the wake word threshold")
-    assert m_wt is not None and m_wt.intent == "SET_WAKE_THRESHOLD"
-
     m_rep = clf.classify("fix the kinect vision bridge")
     assert m_rep is not None and m_rep.intent == "REPAIR_SERVICE" and m_rep.params["service"] == "kinect"
 
-    # Verify repair_system_service executes restart-kinect when vision is offline
     executed_cmds = []
     monkeypatch.setattr(
         router.services.device,
