@@ -803,7 +803,7 @@ def play_speech_with_barge_in(
             aec = SpeexEchoCanceller(
                 sample_rate=16000,
                 frame_size=160,
-                filter_length=3200,
+                filter_length=2048,
                 enable_preprocess=True,
                 echo_suppress_db=-40,
                 echo_suppress_active_db=-15,

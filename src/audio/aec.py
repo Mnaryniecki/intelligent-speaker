@@ -107,6 +107,70 @@ def get_calibrated_lag(output_name: str, path: Optional[Path] = None) -> Optiona
     return None
 
 
+def estimate_envelope_lag(
+    mic_16k: np.ndarray,
+    ref_16k: np.ndarray,
+    min_lag_ms: float = 0.0,
+    max_lag_ms: float = 900.0,
+    sample_rate: int = 16000,
+    env_step: int = 32,
+) -> Tuple[int, float]:
+    """
+    Phase-invariant acoustic envelope cross-correlation (immune to TV EQ phase shift
+    and across-the-room reverberation). Computes smoothed RMS envelopes at 2 ms resolution
+    (env_step=32 samples @ 16 kHz) and finds the lag maximizing normalized correlation.
+    """
+    m = np.asarray(mic_16k, dtype=np.float32).flatten()
+    r = np.asarray(ref_16k, dtype=np.float32).flatten()
+    if len(m) < env_step * 10 or len(r) < env_step * 10:
+        return 0, 0.0
+
+    # Bandpass around 300-3800 Hz to suppress low-frequency room hum & high-frequency hiss
+    try:
+        import scipy.signal
+        b, a = scipy.signal.butter(2, [300.0, 3800.0], btype="bandpass", fs=sample_rate)
+        m_bp = scipy.signal.lfilter(b, a, m - np.mean(m))
+        r_bp = scipy.signal.lfilter(b, a, r - np.mean(r))
+    except Exception:
+        m_bp = m - np.mean(m)
+        r_bp = r - np.mean(r)
+
+    # Frame-wise RMS envelope (2ms hop)
+    nm = len(m_bp) // env_step
+    nr = len(r_bp) // env_step
+    m_env = np.sqrt(np.mean(m_bp[: nm * env_step].reshape(nm, env_step) ** 2, axis=1))
+    r_env = np.sqrt(np.mean(r_bp[: nr * env_step].reshape(nr, env_step) ** 2, axis=1))
+
+    m_env = m_env - np.mean(m_env)
+    r_env = r_env - np.mean(r_env)
+    if float(np.linalg.norm(m_env)) < 1e-6 or float(np.linalg.norm(r_env)) < 1e-6:
+        return 0, 0.0
+
+    try:
+        import scipy.signal
+        corr = scipy.signal.correlate(m_env, r_env, mode="full", method="fft")
+    except Exception:
+        corr = np.correlate(m_env, r_env, mode="full")
+
+    zero_idx = len(r_env) - 1
+    min_d = int(round((min_lag_ms * sample_rate / 1000.0) / env_step))
+    max_d = min(len(m_env) - len(r_env), int(round((max_lag_ms * sample_rate / 1000.0) / env_step)))
+    if max_d <= min_d:
+        return max(0, min_d * env_step), 0.0
+
+    lo = max(0, zero_idx + min_d)
+    hi = min(len(corr), zero_idx + max_d + 1)
+    if lo >= hi:
+        return max(0, min_d * env_step), 0.0
+
+    best_rel = int(np.argmax(corr[lo:hi]))
+    best_d_env = min_d + best_rel
+    m_ov = m_env[best_d_env : best_d_env + len(r_env)]
+    denom = float(np.linalg.norm(m_ov) * np.linalg.norm(r_env))
+    conf = float(max(0.0, np.dot(m_ov, r_env)) / denom) if denom > 1e-8 else 0.0
+    return int(best_d_env * env_step), min(1.0, conf)
+
+
 def calibrate_audio_delay(
     output_target: Optional[str] = None,
     raw_audio_q: Optional[queue.Queue] = None,
@@ -115,8 +179,10 @@ def calibrate_audio_delay(
 ) -> Dict[str, Any]:
     """
     Actively measures acoustic + audio-pipeline round-trip delay (in samples and ms)
-    for the active output device ('speaker' or 'tv') using a 250ms logarithmic chirp
-    and FFT matched-filter cross-correlation, then persists it for real-time AEC.
+    for the active output device ('speaker' or 'tv') using a logarithmic chirp
+    and hybrid waveform + phase-invariant envelope FFT cross-correlation, then persists it.
+    For HDMI TVs, prepends a quiet 650ms HDMI audio wake-up preamble so the TV's
+    IEC958 decoder unlocks before the chirp fires.
     """
     from src.audio.tts import get_audio_output, set_audio_output, _universal_audio_play, stop_speaking
 
@@ -126,8 +192,20 @@ def calibrate_audio_delay(
             return sw
 
     active_out = get_audio_output()
-    label = "TV over HDMI" if active_out == "tv" else "built-in speaker"
-    chirp = generate_calibration_chirp(sample_rate=16000, duration_s=0.25)
+    is_tv = (active_out == "tv")
+    label = "TV over HDMI" if is_tv else "built-in speaker"
+
+    # Build probe signal: for HDMI TVs, prepend a 650ms ultra-quiet wake-up hum so the TV unmutes its HDMI audio decoder first
+    chirp = generate_calibration_chirp(sample_rate=16000, duration_s=0.32 if is_tv else 0.25)
+    preamble_samples = int(0.65 * 16000) if is_tv else 0
+    if preamble_samples > 0:
+        t_pre = np.linspace(0.0, preamble_samples / 16000.0, preamble_samples, endpoint=False, dtype=np.float32)
+        wake_hum = (np.sin(2.0 * np.pi * 220.0 * t_pre) * 0.015).astype(np.float32)
+        probe = np.concatenate([wake_hum, chirp])
+        eff_record_s = max(record_seconds, 2.10)
+    else:
+        probe = chirp
+        eff_record_s = record_seconds
 
     q_use = raw_audio_q if raw_audio_q is not None else get_raw_audio_queue()
     stop_speaking()
@@ -141,12 +219,12 @@ def calibrate_audio_delay(
             except Exception:
                 break
 
-        _universal_audio_play(chirp, 16000, blocking=False, volume_scale=0.85)
+        _universal_audio_play(probe, 16000, blocking=False, volume_scale=0.95 if is_tv else 0.85)
 
-        target_samples = int(round(record_seconds * 16000))
+        target_samples = int(round(eff_record_s * 16000))
         chunks = []
         collected = 0
-        deadline = time.perf_counter() + record_seconds + 0.6
+        deadline = time.perf_counter() + eff_record_s + 0.7
         while collected < target_samples and time.perf_counter() < deadline:
             try:
                 c = q_use.get(timeout=0.15)
@@ -170,9 +248,9 @@ def calibrate_audio_delay(
                     capture_rate = 48000
                     capture_ch = 2
                     break
-            rec = sd.rec(int(round(record_seconds * capture_rate)), samplerate=capture_rate, channels=capture_ch, device=target_dev, dtype="float32")
+            rec = sd.rec(int(round(eff_record_s * capture_rate)), samplerate=capture_rate, channels=capture_ch, device=target_dev, dtype="float32")
             time.sleep(0.02)
-            _universal_audio_play(chirp, 16000, blocking=False, volume_scale=0.85)
+            _universal_audio_play(probe, 16000, blocking=False, volume_scale=0.95 if is_tv else 0.85)
             sd.wait()
             ch0 = rec[:, 0] if rec.ndim > 1 else rec.flatten()
             dec = capture_rate // 16000 if capture_rate >= 16000 else 1
@@ -185,30 +263,55 @@ def calibrate_audio_delay(
             }
 
     stop_speaking()
-    if mic_rec is None or len(mic_rec) < 4000:
+    if mic_rec is None or len(mic_rec) < preamble_samples + len(chirp) + 800:
         return {
             "success": False,
             "output": active_out,
             "message": f"Calibration failed: did not receive enough microphone audio for {label}.",
         }
 
-    # Matched-filter FFT cross-correlation across 5ms .. 900ms (covers both I2S and high-latency HDMI TVs!)
-    lag_samples, conf = estimate_playback_lag(
-        mic_rec,
+    # Slice off the known preamble window so detected lag is true playback->mic delay
+    mic_search = mic_rec[preamble_samples:]
+    max_search_ms = min(900.0, (len(mic_search) - len(chirp)) / 16.0)
+
+    # 1. Raw waveform matched-filter correlation (pinpoint sample accuracy for close speaker)
+    wf_lag, wf_conf = estimate_playback_lag(
+        mic_search,
         chirp,
         min_lag_ms=5.0,
-        max_lag_ms=min(900.0, (len(mic_rec) - len(chirp)) / 16.0),
+        max_lag_ms=max_search_ms,
         sample_rate=16000,
     )
+    # 2. Phase-invariant envelope correlation (reverb & TV-EQ resilient for across-the-room TV)
+    env_lag, env_conf = estimate_envelope_lag(
+        mic_search,
+        chirp,
+        min_lag_ms=5.0,
+        max_lag_ms=max_search_ms,
+        sample_rate=16000,
+    )
+
+    if wf_conf >= 0.22 or wf_conf >= env_conf:
+        lag_samples, conf, method = wf_lag, wf_conf, "waveform"
+    else:
+        # Refine envelope peak with a tight ±12ms waveform search if possible
+        fine_lo = max(5.0, (env_lag / 16.0) - 12.0)
+        fine_hi = min(max_search_ms, (env_lag / 16.0) + 12.0)
+        f_lag, f_conf = estimate_playback_lag(mic_search, chirp, min_lag_ms=fine_lo, max_lag_ms=fine_hi, sample_rate=16000)
+        lag_samples = f_lag if f_conf >= 0.12 else env_lag
+        conf = env_conf
+        method = "envelope"
+
     lag_ms = round(lag_samples / 16.0, 1)
 
     chirp_rms = float(np.sqrt(np.mean(np.square(chirp))))
-    ov_end = min(len(mic_rec), lag_samples + len(chirp))
-    ov_seg = mic_rec[lag_samples:ov_end] if lag_samples < ov_end else np.zeros(1, dtype=np.float32)
+    ov_end = min(len(mic_search), lag_samples + len(chirp))
+    ov_seg = mic_search[lag_samples:ov_end] if lag_samples < ov_end else np.zeros(1, dtype=np.float32)
     mic_echo_rms = float(np.sqrt(np.mean(np.square(ov_seg - np.mean(ov_seg)))))
     echo_gain = mic_echo_rms / max(chirp_rms, 1e-6)
 
-    if conf < 0.14:
+    min_accept_conf = 0.20 if method == "envelope" else 0.14
+    if conf < min_accept_conf:
         return {
             "success": False,
             "output": active_out,
@@ -216,6 +319,7 @@ def calibrate_audio_delay(
             "lag_ms": lag_ms,
             "confidence": round(conf, 3),
             "echo_gain": round(echo_gain, 5),
+            "method": method,
             "message": (
                 f"Could not detect a strong calibration chirp from {label} "
                 f"(confidence {int(round(conf * 100))} percent). Make sure the output is unmuted and try again."
@@ -232,6 +336,7 @@ def calibrate_audio_delay(
     return {
         "success": True,
         "output": active_out,
+        "method": method,
         **entry,
         "message": (
             f"Calibrated {label} audio delay to {int(round(lag_ms))} milliseconds "
