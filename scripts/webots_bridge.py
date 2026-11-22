@@ -310,6 +310,43 @@ def solve_gripper_orientation(
     return best_q if best_q is not None else clamp_panda_joints(q)
 
 
+def plan_cartesian_linear_trajectory(
+    q_start: list,
+    x_end: float,
+    y_end: float,
+    z_end: float,
+    pitch_end: float,
+    step_cm: float = 2.0,
+    steps_per_waypoint: int = 2,
+) -> list:
+    """
+    Plans a Cartesian Linear (LIN) interpolated trajectory in 3D space from current FK pose
+    to (x_end, y_end, z_end, pitch_end). Prevents joint-space PTP downward arcs from clipping
+    tabletop blocks by stepping every ~2 cm along an exact straight 3D line.
+    """
+    p0_m, tz0 = panda_fk(q_start)
+    x0, y0, z0 = float(p0_m[0]) * 100.0, float(p0_m[1]) * 100.0, float(p0_m[2]) * 100.0
+    pitch0 = describe_gripper_orientation(tz0)["elevation_deg"]
+
+    dist_cm = math.sqrt((x_end - x0) ** 2 + (y_end - y0) ** 2 + (z_end - z0) ** 2)
+    dpitch = abs(float(pitch_end) - pitch0)
+    n_steps = max(1, min(25, int(math.ceil(max(dist_cm / max(0.5, step_cm), dpitch / 8.0)))))
+
+    waypoints = []
+    prev_q = list(q_start)
+    for k in range(1, n_steps + 1):
+        t = float(k) / float(n_steps)
+        xk = x0 + t * (x_end - x0)
+        yk = y0 + t * (y_end - y0)
+        zk = z0 + t * (z_end - z0)
+        pk = pitch0 + t * (float(pitch_end) - pitch0)
+        qk = solve_panda_ik(xk, yk, zk, pitch_deg=pk, seed_q=prev_q)
+        prev_q = qk
+        hold_steps = steps_per_waypoint if k < n_steps else max(steps_per_waypoint, 4)
+        waypoints.append(({"joints": qk, "gripper": None, "desc": f"LIN {k}/{n_steps}"}, hold_steps))
+    return waypoints
+
+
 class BridgeHTTPHandler(BaseHTTPRequestHandler):
     def _send_json(self, data: dict, status_code: int = 200):
         body = json.dumps(data).encode("utf-8")
@@ -394,7 +431,8 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
             else:
                 pitch_deg = float(pitch_req)
 
-            new_joints = solve_panda_ik(x, y, z, pitch_deg=pitch_deg, seed_q=q_seed)
+            lin_waypoints = plan_cartesian_linear_trajectory(q_seed, x, y, z, pitch_deg)
+            new_joints = lin_waypoints[-1][0]["joints"]
             ach_p, ach_tz = panda_fk(new_joints)
             ach_orient = describe_gripper_orientation(ach_tz)
             ach_pose = {
@@ -404,15 +442,18 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
             }
             with state.lock:
                 state.target_pose = ach_pose
+                state.trajectory_queue = lin_waypoints
                 state.target_joints = new_joints
                 state.emergency_stop = False
                 state.status = "MOVING"
             logger.info(
-                f"Target Cartesian Goal (rel={relative}): ({x:.1f}, {y:.1f}, {z:.1f})cm pitch={pitch_deg:.1f}° "
+                f"Target Cartesian LIN Goal (rel={relative}, {len(lin_waypoints)} pts): ({x:.1f}, {y:.1f}, {z:.1f})cm pitch={pitch_deg:.1f}° "
                 f"-> Achieved: ({ach_pose['x']}, {ach_pose['y']}, {ach_pose['z']})cm, gripper={ach_orient['direction']} ({ach_orient['elevation_deg']}°)"
             )
             self._send_json({
                 "success": True,
+                "motion": "LIN",
+                "waypoints": len(lin_waypoints),
                 "target_pose": ach_pose,
                 "target_joints": new_joints,
                 "gripper_direction": ach_orient["direction"],
@@ -433,6 +474,7 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
                 "z": round(float(ach_p[2]) * 100.0, 1),
             }
             with state.lock:
+                state.trajectory_queue = []
                 state.target_pose = ach_pose
                 state.target_joints = new_joints
                 state.emergency_stop = False
@@ -515,6 +557,7 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
 
         elif self.path in ("/stop", "/emergency_stop", "/api/stop"):
             with state.lock:
+                state.trajectory_queue = []
                 state.emergency_stop = True
                 state.status = "EMERGENCY_STOP"
             logger.warning("EMERGENCY STOP TRIGGERED!")
@@ -598,7 +641,8 @@ def main():
             if state.trajectory_queue and not estop:
                 current_target, steps_left = state.trajectory_queue[0]
                 state.target_joints = current_target["joints"]
-                state.target_gripper = current_target["gripper"]
+                if current_target.get("gripper") is not None:
+                    state.target_gripper = current_target["gripper"]
                 state.status = "EXEC_TRAJECTORY"
                 if steps_left <= 1:
                     state.trajectory_queue.pop(0)
