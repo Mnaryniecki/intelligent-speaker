@@ -18,6 +18,7 @@ from ..router.engine import HybridRouter
 from ..robot import load_robot
 from ..audio.stt import get_whisper_transcriber
 from ..audio.tts import get_qwen_tts, get_tts_engine, get_audio_output, set_audio_output
+from ..audio.aec import calibrate_audio_delay, load_aec_calibration
 
 app = FastAPI(
     title="Autonomous Intelligent Speaker - Web Companion",
@@ -81,6 +82,10 @@ class LanReasoningRequest(BaseModel):
 
 class AudioOutputRequest(BaseModel):
     target: str
+
+
+class AudioCalibrateRequest(BaseModel):
+    target: Optional[str] = None
 
 
 @app.get("/")
@@ -231,6 +236,7 @@ def get_system_state() -> Dict[str, Any]:
         "voice_state": getattr(router, "voice_state", "IDLE"),
         "lan_enabled": getattr(router, "lan_enabled", True),
         "audio_output": get_audio_output(),
+        "aec_calibration": load_aec_calibration(),
         "last_query": getattr(router, "last_query_text", ""),
         "last_response": getattr(router, "last_response_text", ""),
         "last_tier": getattr(router, "last_tier", "EDGE"),
@@ -266,6 +272,13 @@ def set_lan_reasoning_endpoint(req: LanReasoningRequest) -> Dict[str, Any]:
 def set_audio_output_endpoint(req: AudioOutputRequest) -> Dict[str, Any]:
     """Switches hardware audio output between 'speaker' (I2S MAX98357A) and 'tv' (HDMI)."""
     return set_audio_output(req.target)
+
+
+@app.post("/api/audio/calibrate")
+def calibrate_audio_delay_endpoint(req: Optional[AudioCalibrateRequest] = None) -> Dict[str, Any]:
+    """Runs active chirp calibration to measure exact acoustic round-trip delay for AEC."""
+    target = req.target if req else None
+    return calibrate_audio_delay(output_target=target)
 
 
 # Mount static assets (CSS, JS, fonts)

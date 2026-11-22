@@ -793,10 +793,12 @@ def play_speech_with_barge_in(
     use_aec = bool(raw_audio_q is not None and vad is not None and enable_speech_barge_in)
     ref_16k = None
     aec = None
+    cal_entry = None
     if use_aec:
         try:
-            from src.audio.aec import SpeexEchoCanceller, estimate_playback_lag, resample_to_16k
+            from src.audio.aec import SpeexEchoCanceller, estimate_playback_lag, resample_to_16k, get_calibrated_lag
             ref_16k = resample_to_16k(scaled_ref, sample_rate)
+            cal_entry = get_calibrated_lag(_audio_output_target)
             aec = SpeexEchoCanceller(
                 sample_rate=16000,
                 frame_size=160,
@@ -1050,40 +1052,67 @@ def play_speech_with_barge_in(
                             if not aec_locked:
                                 raw_cal_chunks.append(raw_f32)
                                 total_cal = sum(len(c) for c in raw_cal_chunks)
-                                target_cal = 1280 * (12 if aec_retried else 7)  # ~560ms first lock, ~960ms retry
-                                if total_cal >= target_cal:
-                                    mic_cal = np.concatenate(raw_cal_chunks)
-                                    est_lag, lag_conf = estimate_playback_lag(
-                                        mic_cal,
-                                        ref_16k,
-                                        min_lag_ms=0.0,
-                                        max_lag_ms=420.0 if _audio_output_target == "tv" else 280.0,
-                                    )
-                                    if lag_conf < 0.12 and not aec_retried and len(ref_16k) > target_cal:
-                                        aec_retried = True
+                                if cal_entry is not None:
+                                    # Calibrated output: lock fast once mic buffer passes calibrated lag + 240ms of speech
+                                    cal_lag_ms = float(cal_entry.get("lag_ms", 120.0))
+                                    target_cal = max(1280 * 4, int((cal_lag_ms + 240.0) * 16.0))
+                                    if total_cal >= target_cal:
+                                        mic_cal = np.concatenate(raw_cal_chunks)
+                                        # Tight ±55ms fine search around calibrated delay absorbs aplay spawn jitter cleanly
+                                        min_ms = max(0.0, cal_lag_ms - 55.0)
+                                        max_ms = cal_lag_ms + 55.0
+                                        fine_lag, fine_conf = estimate_playback_lag(
+                                            mic_cal,
+                                            ref_16k,
+                                            min_lag_ms=min_ms,
+                                            max_lag_ms=max_ms,
+                                        )
+                                        if fine_conf >= 0.10:
+                                            aec_est_lag = fine_lag
+                                            aec_lag_conf = fine_conf
+                                        else:
+                                            aec_est_lag = int(cal_entry["lag_samples"])
+                                            aec_lag_conf = float(cal_entry.get("confidence", 0.5))
+                                        aec_ref_offset = aec_est_lag - 240
+                                        aec_locked = True
+                                    else:
+                                        continue
+                                else:
+                                    # Uncalibrated fallback: wider blind search
+                                    target_cal = 1280 * (12 if aec_retried else 7)
+                                    if total_cal >= target_cal:
+                                        mic_cal = np.concatenate(raw_cal_chunks)
+                                        est_lag, lag_conf = estimate_playback_lag(
+                                            mic_cal,
+                                            ref_16k,
+                                            min_lag_ms=0.0,
+                                            max_lag_ms=650.0 if _audio_output_target == "tv" else 280.0,
+                                        )
+                                        if lag_conf < 0.12 and not aec_retried and len(ref_16k) > target_cal:
+                                            aec_retried = True
+                                            continue
+                                        aec_est_lag = est_lag
+                                        aec_lag_conf = lag_conf
+                                        aec_ref_offset = est_lag - 240
+                                        aec_locked = True
+                                    else:
                                         continue
 
-                                    aec_est_lag = est_lag
-                                    aec_lag_conf = lag_conf
-                                    # Keep 15ms (240 samples) causal lead inside SpeexDSP's 200ms MDF filter tail
-                                    aec_ref_offset = est_lag - 240
-                                    aec_locked = True
-
-                                    # Pre-converge SpeexDSP across all captured calibration chunks (<3ms CPU)
-                                    cal_res_rms = []
-                                    pos_cal = 0
-                                    for c_seg in raw_cal_chunks:
-                                        ref_seg = _slice_ref(pos_cal, len(c_seg))
-                                        res_seg = aec.process_chunk(c_seg, ref_seg)
-                                        cal_res_rms.append(float(np.sqrt(np.mean(np.square(res_seg)))))
-                                        pos_cal += len(c_seg)
-                                    raw_sample_cursor = pos_cal
-                                    if len(cal_res_rms) >= 2:
-                                        aec_floor_rms = min(0.010, max(0.0018, float(np.median(cal_res_rms[-3:]))))
-                                    try:
-                                        vad.reset_states()
-                                    except Exception:
-                                        pass
+                                # Pre-converge SpeexDSP across all captured calibration chunks (<3ms CPU)
+                                cal_res_rms = []
+                                pos_cal = 0
+                                for c_seg in raw_cal_chunks:
+                                    ref_seg = _slice_ref(pos_cal, len(c_seg))
+                                    res_seg = aec.process_chunk(c_seg, ref_seg)
+                                    cal_res_rms.append(float(np.sqrt(np.mean(np.square(res_seg)))))
+                                    pos_cal += len(c_seg)
+                                raw_sample_cursor = pos_cal
+                                if len(cal_res_rms) >= 2:
+                                    aec_floor_rms = min(0.010, max(0.0018, float(np.median(cal_res_rms[-3:]))))
+                                try:
+                                    vad.reset_states()
+                                except Exception:
+                                    pass
                                 continue
 
                             # Live echo subtraction on this 80ms chunk

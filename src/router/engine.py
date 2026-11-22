@@ -464,6 +464,19 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "calibrate_audio_delay",
+                    "description": "Play a brief calibration sweep chirp and measure the exact input-output acoustic delay for echo cancellation on the active output ('speaker' or 'tv')",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "target": {"type": "string", "enum": ["tv", "speaker"], "description": "Optional target output to calibrate ('tv' or 'speaker'); uses active output if omitted"}
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "set_volume",
                     "description": "Set speaker audio playback volume percentage (0 to 100)",
                     "parameters": {
@@ -692,6 +705,11 @@ class HybridRouter:
                 target = _clean_str_arg(args.get("target", "tv"), default="tv")
                 res = set_audio_output(target)
                 return res.get("message", f"Audio output switched to {target}.")
+            elif name in ("calibrate_audio_delay", "calibrate_echo", "measure_audio_delay"):
+                from src.audio.aec import calibrate_audio_delay
+                target = _clean_str_arg(args.get("target", ""), default="") or None
+                res = calibrate_audio_delay(output_target=target)
+                return res.get("message", "Audio delay calibration finished.")
             elif name in ("set_volume", "volume"):
                 lvl = _clean_int_arg(args.get("level", 70), default=70)
                 res = self.services.media.set_volume(lvl)
@@ -994,6 +1012,13 @@ class HybridRouter:
             ctx.response_text = f"Audio output is currently routed to {label}."
             ctx.execution_success = True
 
+        elif match.intent == "CALIBRATE_AUDIO_DELAY":
+            from src.audio.aec import calibrate_audio_delay
+            target = match.params.get("target")
+            res = calibrate_audio_delay(output_target=target)
+            ctx.response_text = res.get("message", "Audio delay calibrated.")
+            ctx.execution_success = bool(res.get("success", False))
+
         # 2. Robot Actuation & Diagnostics
         elif match.intent == "SET_SERVO_ANGLE":
             channel = match.params.get("channel", 0)
@@ -1116,6 +1141,9 @@ class HybridRouter:
 
         if fn_name in ("set_audio_output", "switch_audio_output", "audio_output"):
             return any(cue in p_lower for cue in ("tv", "television", "hdmi", "speaker", "audio", "sound", "output", "voice", "switch", "route"))
+
+        if fn_name in ("calibrate_audio_delay", "calibrate_echo", "measure_audio_delay"):
+            return any(cue in p_lower for cue in ("calibrate", "delay", "latency", "echo", "aec", "sync", "measure", "offset"))
 
         if fn_name in ("set_volume", "volume"):
             return any(cue in p_lower for cue in ("volume", "loud", "quiet", "sound", "level", "percent", "%"))
@@ -1262,7 +1290,7 @@ class HybridRouter:
                 "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
-                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
+                "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "calibrate_audio_delay", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
             )
             if not parsed_actions and any(t in content for t in known_tools):
                 cleaned = re.sub(r"```json\s*", "", content)

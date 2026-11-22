@@ -12,11 +12,232 @@ microphone stream using:
 
 import ctypes
 import ctypes.util
+import json
 import logging
-from typing import Optional, Tuple
+import queue
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
 import numpy as np
 
 logger = logging.getLogger("aec_engine")
+
+_DEFAULT_CALIBRATION_PATH = Path(__file__).resolve().parent.parent.parent / "config" / "aec_calibration.json"
+_active_raw_audio_q: Optional[queue.Queue] = None
+_raw_q_lock = threading.Lock()
+
+
+def register_raw_audio_queue(q: Optional[queue.Queue]) -> None:
+    """Registers the live voice-loop raw pre-AGC 16kHz audio queue for calibration and AEC."""
+    global _active_raw_audio_q
+    with _raw_q_lock:
+        _active_raw_audio_q = q
+
+
+def get_raw_audio_queue() -> Optional[queue.Queue]:
+    """Returns the currently registered live raw audio queue, if any."""
+    with _raw_q_lock:
+        return _active_raw_audio_q
+
+
+def generate_calibration_chirp(
+    sample_rate: int = 16000,
+    duration_s: float = 0.25,
+    f0: float = 350.0,
+    f1: float = 3800.0,
+) -> np.ndarray:
+    """
+    Generates a Hann-windowed logarithmic chirp (350 Hz -> 3800 Hz) for high-SNR
+    matched-filter acoustic round-trip delay calibration across I2S and HDMI TV outputs.
+    """
+    n = max(160, int(round(sample_rate * duration_s)))
+    t = np.linspace(0.0, duration_s, n, endpoint=False, dtype=np.float64)
+    k = np.log(f1 / f0) / duration_s
+    phase = 2.0 * np.pi * f0 * (np.exp(k * t) - 1.0) / k
+    window = np.hanning(n)
+    chirp = (np.sin(phase) * window * 0.72).astype(np.float32)
+    return chirp
+
+
+def load_aec_calibration(path: Optional[Path] = None) -> Dict[str, Any]:
+    """Loads persisted per-output AEC round-trip delay calibration from disk."""
+    p = Path(path) if path else _DEFAULT_CALIBRATION_PATH
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_aec_calibration(
+    output_name: str,
+    lag_samples: int,
+    confidence: float,
+    echo_gain: float = 0.0,
+    path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Persists measured round-trip delay calibration for 'speaker' or 'tv'."""
+    p = Path(path) if path else _DEFAULT_CALIBRATION_PATH
+    data = load_aec_calibration(p)
+    entry = {
+        "lag_samples": int(lag_samples),
+        "lag_ms": round(float(lag_samples) / 16.0, 2),
+        "confidence": round(float(confidence), 4),
+        "echo_gain": round(float(echo_gain), 5),
+        "updated_at": round(time.time(), 1),
+    }
+    data[str(output_name).lower()] = entry
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    except Exception as exc:
+        logger.warning(f"Failed to persist AEC calibration to {p}: {exc}")
+    return entry
+
+
+def get_calibrated_lag(output_name: str, path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """Returns calibrated delay entry for the given audio output ('speaker' or 'tv'), if available."""
+    data = load_aec_calibration(path)
+    entry = data.get(str(output_name).lower())
+    if isinstance(entry, dict) and "lag_samples" in entry:
+        return entry
+    return None
+
+
+def calibrate_audio_delay(
+    output_target: Optional[str] = None,
+    raw_audio_q: Optional[queue.Queue] = None,
+    record_seconds: float = 1.25,
+    calibration_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """
+    Actively measures acoustic + audio-pipeline round-trip delay (in samples and ms)
+    for the active output device ('speaker' or 'tv') using a 250ms logarithmic chirp
+    and FFT matched-filter cross-correlation, then persists it for real-time AEC.
+    """
+    from src.audio.tts import get_audio_output, set_audio_output, _universal_audio_play, stop_speaking
+
+    if output_target:
+        sw = set_audio_output(output_target, sync_airplay=False)
+        if not sw.get("success", False):
+            return sw
+
+    active_out = get_audio_output()
+    label = "TV over HDMI" if active_out == "tv" else "built-in speaker"
+    chirp = generate_calibration_chirp(sample_rate=16000, duration_s=0.25)
+
+    q_use = raw_audio_q if raw_audio_q is not None else get_raw_audio_queue()
+    stop_speaking()
+
+    mic_rec = None
+    if q_use is not None:
+        # Flush stale mic audio right before triggering playback so t=0 aligns cleanly
+        while not q_use.empty():
+            try:
+                q_use.get_nowait()
+            except Exception:
+                break
+
+        _universal_audio_play(chirp, 16000, blocking=False, volume_scale=0.85)
+
+        target_samples = int(round(record_seconds * 16000))
+        chunks = []
+        collected = 0
+        deadline = time.perf_counter() + record_seconds + 0.6
+        while collected < target_samples and time.perf_counter() < deadline:
+            try:
+                c = q_use.get(timeout=0.15)
+                c_f32 = np.asarray(c, dtype=np.float32).flatten()
+                chunks.append(c_f32)
+                collected += len(c_f32)
+            except queue.Empty:
+                continue
+        if chunks:
+            mic_rec = np.concatenate(chunks)
+    else:
+        # Standalone fallback when voice loop isn't running
+        try:
+            import sounddevice as sd
+            capture_rate = 16000
+            capture_ch = 1
+            target_dev = None
+            for idx, dev in enumerate(sd.query_devices()):
+                if "voicehat" in dev["name"].lower():
+                    target_dev = idx
+                    capture_rate = 48000
+                    capture_ch = 2
+                    break
+            rec = sd.rec(int(round(record_seconds * capture_rate)), samplerate=capture_rate, channels=capture_ch, device=target_dev, dtype="float32")
+            time.sleep(0.02)
+            _universal_audio_play(chirp, 16000, blocking=False, volume_scale=0.85)
+            sd.wait()
+            ch0 = rec[:, 0] if rec.ndim > 1 else rec.flatten()
+            dec = capture_rate // 16000 if capture_rate >= 16000 else 1
+            mic_rec = ch0[::dec].astype(np.float32)
+        except Exception as exc:
+            return {
+                "success": False,
+                "output": active_out,
+                "message": f"Calibration failed because microphone capture was unavailable: {exc}",
+            }
+
+    stop_speaking()
+    if mic_rec is None or len(mic_rec) < 4000:
+        return {
+            "success": False,
+            "output": active_out,
+            "message": f"Calibration failed: did not receive enough microphone audio for {label}.",
+        }
+
+    # Matched-filter FFT cross-correlation across 5ms .. 900ms (covers both I2S and high-latency HDMI TVs!)
+    lag_samples, conf = estimate_playback_lag(
+        mic_rec,
+        chirp,
+        min_lag_ms=5.0,
+        max_lag_ms=min(900.0, (len(mic_rec) - len(chirp)) / 16.0),
+        sample_rate=16000,
+    )
+    lag_ms = round(lag_samples / 16.0, 1)
+
+    chirp_rms = float(np.sqrt(np.mean(np.square(chirp))))
+    ov_end = min(len(mic_rec), lag_samples + len(chirp))
+    ov_seg = mic_rec[lag_samples:ov_end] if lag_samples < ov_end else np.zeros(1, dtype=np.float32)
+    mic_echo_rms = float(np.sqrt(np.mean(np.square(ov_seg - np.mean(ov_seg)))))
+    echo_gain = mic_echo_rms / max(chirp_rms, 1e-6)
+
+    if conf < 0.14:
+        return {
+            "success": False,
+            "output": active_out,
+            "lag_samples": int(lag_samples),
+            "lag_ms": lag_ms,
+            "confidence": round(conf, 3),
+            "echo_gain": round(echo_gain, 5),
+            "message": (
+                f"Could not detect a strong calibration chirp from {label} "
+                f"(confidence {int(round(conf * 100))} percent). Make sure the output is unmuted and try again."
+            ),
+        }
+
+    entry = save_aec_calibration(
+        output_name=active_out,
+        lag_samples=lag_samples,
+        confidence=conf,
+        echo_gain=echo_gain,
+        path=calibration_path,
+    )
+    return {
+        "success": True,
+        "output": active_out,
+        **entry,
+        "message": (
+            f"Calibrated {label} audio delay to {int(round(lag_ms))} milliseconds "
+            f"with {int(round(conf * 100))} percent confidence."
+        ),
+    }
 
 # SpeexDSP C API constants (from <speex/speex_echo.h> & <speex/speex_preprocess.h>)
 _SPEEX_ECHO_SET_SAMPLING_RATE = 24

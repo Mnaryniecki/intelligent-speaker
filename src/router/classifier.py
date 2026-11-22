@@ -224,6 +224,11 @@ class DeterministicClassifier:
             r"^where\s+is\s+(?:the\s+|your\s+)?(?:audio|sound|voice)\s+(?:playing|going|routed)$",
             re.IGNORECASE
         )
+        self.calibrate_audio_pattern = re.compile(
+            r"(?:calibrate|measure|sync|calculate|test)\s+(?:the\s+|your\s+)?(?:(tv|television|hdmi|speaker|built[- ]?in)\s+)?(?:audio|sound|echo|mic|microphone|speaker|tv|hdmi)?\s*(?:delay|latency|echo|cancellation|aec|offset|sync)\b|"
+            r"\b(?:calibrate|measure)\s+(?:the\s+|your\s+)?(?:(tv|television|hdmi|speaker|built[- ]?in)\s+)?(?:audio|echo|mic|microphone)\b",
+            re.IGNORECASE
+        )
 
     def classify(self, text: str) -> Optional[IntentMatch]:
         clean_text = text.strip()
@@ -299,6 +304,20 @@ class DeterministicClassifier:
                     tier="EDGE",
                     confidence=1.0,
                     params={}
+                )
+            cal_m = self.calibrate_audio_pattern.search(c)
+            if cal_m:
+                raw_tgt = (cal_m.group(1) or cal_m.group(2) or "").strip().lower()
+                tgt = None
+                if raw_tgt in ("tv", "television", "hdmi"):
+                    tgt = "tv"
+                elif raw_tgt in ("speaker", "built-in", "builtin", "built in"):
+                    tgt = "speaker"
+                return IntentMatch(
+                    intent="CALIBRATE_AUDIO_DELAY",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"target": tgt}
                 )
 
         # 1. Media Stop / Pause / Resume / Skip / Current Track

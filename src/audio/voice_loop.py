@@ -110,8 +110,8 @@ def should_open_follow_up_window(ctx, router) -> bool:
     # 1. Closed discrete actions that should NEVER keep the mic open
     closed_actions = (
         "STOP_SPEECH", "MEDIA_STOP", "EMERGENCY_STOP", "LOCK_PC", "MEDIA_PAUSE",
-        "SET_VOLUME", "VOLUME_UP", "VOLUME_DOWN", "SET_AUDIO_OUTPUT", "SET_LAN_REASONING",
-        "SET_SERVO_ANGLE", "MOVE_CARTESIAN", "SET_GRIPPER",
+        "SET_VOLUME", "VOLUME_UP", "VOLUME_DOWN", "SET_AUDIO_OUTPUT", "CALIBRATE_AUDIO_DELAY",
+        "SET_LAN_REASONING", "SET_SERVO_ANGLE", "MOVE_CARTESIAN", "SET_GRIPPER",
         "SYSTEM_PING", "RING_DEVICE", "PLAY_PLAYLIST", "play_playlist",
         "MEDIA_PLAY", "play_music", "play_user_favorites"
     )
@@ -213,6 +213,11 @@ def run_voice_loop(
 
     audio_q: queue.Queue = queue.Queue(maxsize=64)
     raw_audio_q: queue.Queue = queue.Queue(maxsize=64)
+    try:
+        from src.audio.aec import register_raw_audio_queue
+        register_raw_audio_queue(raw_audio_q)
+    except Exception:
+        pass
     wake_chime = generate_wake_chime(sample_rate=16000)
     processing_chime = generate_processing_chime(sample_rate=16000)
     followup_start_chime = generate_followup_start_chime(sample_rate=16000)
@@ -689,6 +694,11 @@ def run_voice_loop(
     except KeyboardInterrupt:
         print("\n\n👋 Voice loop stopped.")
     finally:
+        try:
+            from src.audio.aec import register_raw_audio_queue
+            register_raw_audio_queue(None)
+        except Exception:
+            pass
         if router is not None:
             router.voice_state = "IDLE"
         try:

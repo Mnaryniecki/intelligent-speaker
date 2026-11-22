@@ -78,3 +78,52 @@ def test_resample_to_16k():
     x = np.sin(2 * np.pi * 440 * np.linspace(0, 1.0, sr, endpoint=False)).astype(np.float32)
     y = resample_to_16k(x, sr)
     assert abs(len(y) - 16000) <= 2
+
+
+def test_chirp_calibration_and_persistence(tmp_path, monkeypatch):
+    import queue
+    from src.audio.aec import (
+        generate_calibration_chirp,
+        calibrate_audio_delay,
+        get_calibrated_lag,
+    )
+    from src.router.classifier import DeterministicClassifier
+    import src.audio.tts as tts_mod
+
+    # 1. Verify Tier 1 classifier recognizes calibration commands for speaker and TV
+    clf = DeterministicClassifier()
+    m1 = clf.classify("calibrate audio delay")
+    assert m1 is not None and m1.intent == "CALIBRATE_AUDIO_DELAY" and m1.params["target"] is None
+    m2 = clf.classify("calibrate TV audio delay")
+    assert m2 is not None and m2.intent == "CALIBRATE_AUDIO_DELAY" and m2.params["target"] == "tv"
+    m3 = clf.classify("measure speaker echo latency")
+    assert m3 is not None and m3.intent == "CALIBRATE_AUDIO_DELAY" and m3.params["target"] == "speaker"
+
+    # 2. Simulate high-latency HDMI TV (480 ms = 7680 samples) through raw_audio_q
+    chirp = generate_calibration_chirp(sample_rate=16000, duration_s=0.25)
+    true_lag = 7680  # 480 ms TV DSP lag
+    rng = np.random.default_rng(123)
+    sim_mic = rng.standard_normal(20480).astype(np.float32) * 0.001
+    sim_mic[true_lag : true_lag + len(chirp)] += chirp * 0.04
+
+    fake_q: queue.Queue = queue.Queue()
+
+    def fake_play(*args, **kwargs):
+        for off in range(0, len(sim_mic), 1280):
+            fake_q.put(sim_mic[off : off + 1280])
+
+    monkeypatch.setattr(tts_mod, "_universal_audio_play", fake_play)
+    monkeypatch.setattr(tts_mod, "stop_speaking", lambda: None)
+    tts_mod.set_audio_output("tv", sync_airplay=False)
+
+    cal_file = tmp_path / "aec_cal.json"
+    res = calibrate_audio_delay(raw_audio_q=fake_q, record_seconds=1.2, calibration_path=cal_file)
+    assert res["success"] is True
+    assert res["output"] == "tv"
+    assert abs(res["lag_samples"] - true_lag) <= 2
+    assert res["confidence"] > 0.70
+
+    loaded = get_calibrated_lag("tv", path=cal_file)
+    assert loaded is not None
+    assert abs(loaded["lag_ms"] - 480.0) <= 0.2
+    tts_mod.set_audio_output("speaker", sync_airplay=False)
