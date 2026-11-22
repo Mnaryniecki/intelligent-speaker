@@ -104,6 +104,10 @@ class CameraTrackingRequest(BaseModel):
     enabled: bool = True
 
 
+class WebcamModeRequest(BaseModel):
+    mode: str = "raw"
+
+
 @app.get("/")
 def get_index():
     """Serves the J.A.R.V.I.S. 3D point cloud dashboard."""
@@ -411,6 +415,12 @@ def find_vision_person_endpoint() -> Dict[str, Any]:
 def set_vision_tracking_endpoint(req: CameraTrackingRequest) -> Dict[str, Any]:
     """Enables or disables continuous Insta360-style motorized person auto-tracking."""
     return router.services.vision.set_tracking(enabled=req.enabled)
+
+
+@app.post("/api/vision/webcam")
+def set_vision_webcam_mode_endpoint(req: WebcamModeRequest) -> Dict[str, Any]:
+    """Switches the workstation V4L2 virtual webcam (/dev/video0) mode ('raw', 'hud', or 'depth')."""
+    return router.services.vision.set_webcam_mode(mode=req.mode)
 
 
 # Mount static assets (CSS, JS, fonts)

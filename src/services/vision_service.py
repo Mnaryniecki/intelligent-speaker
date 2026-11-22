@@ -152,6 +152,22 @@ class VisionService:
         except Exception as exc:
             return {"success": False, "message": f"Kinect vision bridge is offline ({exc})."}
 
+    def set_webcam_mode(self, mode: str = "raw") -> Dict[str, Any]:
+        """Switches the V4L2 virtual webcam (/dev/video0) feed between 'raw', 'hud', and 'depth'."""
+        req = urllib.request.Request(
+            f"{self.bridge_url}/webcam",
+            data=json.dumps({"mode": str(mode or "raw")}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                self._last_poll_ts = 0.0
+                return data
+        except Exception as exc:
+            return {"success": False, "message": f"Kinect vision bridge is offline ({exc})."}
+
     def reset_room_calibration(self) -> Dict[str, Any]:
         """Clears the persisted Kinect room calibration baseline."""
         req = urllib.request.Request(

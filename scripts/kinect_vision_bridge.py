@@ -16,12 +16,14 @@ Endpoints:
   POST /reset_room        -> Clears persisted room calibration baseline
   POST /find_person       -> Actively sweeps tilt motor to locate & center on a person
   POST /tracking          -> Enables/disables Insta360-style continuous person follow mode
+  POST /webcam            -> Switches V4L2 virtual webcam (/dev/video0) feed {"mode": "raw"|"hud"|"depth"}
 """
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import fcntl
 import json
 import logging
 import math
@@ -68,6 +70,114 @@ LED_MODES = {
 TILT_STATUS_STOPPED = 0x00
 TILT_STATUS_LIMIT = 0x01
 TILT_STATUS_MOVING = 0x04
+
+# Linux 64-bit V4L2 loopback output constants (struct v4l2_format = 208 bytes)
+VIDIOC_S_FMT = 0xC0D05605
+V4L2_BUF_TYPE_VIDEO_OUTPUT = 2
+V4L2_FIELD_NONE = 1
+V4L2_COLORSPACE_SRGB = 8
+V4L2_PIX_FMT_YUYV = 0x56595559
+
+
+class _V4L2PixFormat(ctypes.Structure):
+    _fields_ = [
+        ("width", ctypes.c_uint32),
+        ("height", ctypes.c_uint32),
+        ("pixelformat", ctypes.c_uint32),
+        ("field", ctypes.c_uint32),
+        ("bytesperline", ctypes.c_uint32),
+        ("sizeimage", ctypes.c_uint32),
+        ("colorspace", ctypes.c_uint32),
+        ("priv", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("ycbcr_enc", ctypes.c_uint32),
+        ("quantization", ctypes.c_uint32),
+        ("xfer_func", ctypes.c_uint32),
+    ]
+
+
+class _V4L2FmtUnion(ctypes.Union):
+    _fields_ = [("pix", _V4L2PixFormat), ("raw_data", ctypes.c_uint8 * 200)]
+
+
+class _V4L2Format(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_uint32),
+        ("_pad", ctypes.c_uint32),
+        ("fmt", _V4L2FmtUnion),
+    ]
+
+
+class V4L2WebcamSink:
+    """Zero-overhead V4L2 loopback virtual webcam writer (640x480 YUYV 4:2:2)."""
+
+    def __init__(self, device_path: str = "/dev/video0", width: int = KINECT_W, height: int = KINECT_H):
+        self.device_path = device_path
+        self.width = int(width)
+        self.height = int(height)
+        self._fd: Optional[int] = None
+        self.active: bool = False
+        self.mode: str = "raw"  # "raw" (clean RGB webcam), "hud" (JARVIS 3D boxes), or "depth"
+
+    def open(self) -> bool:
+        if self._fd is not None:
+            return True
+        if not self.device_path or not os.path.exists(self.device_path):
+            return False
+        try:
+            fd = os.open(self.device_path, os.O_RDWR | os.O_NONBLOCK)
+            fmt = _V4L2Format()
+            fmt.type = V4L2_BUF_TYPE_VIDEO_OUTPUT
+            fmt.fmt.pix.width = self.width
+            fmt.fmt.pix.height = self.height
+            fmt.fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV
+            fmt.fmt.pix.field = V4L2_FIELD_NONE
+            fmt.fmt.pix.bytesperline = self.width * 2
+            fmt.fmt.pix.sizeimage = self.width * self.height * 2
+            fmt.fmt.pix.colorspace = V4L2_COLORSPACE_SRGB
+            fcntl.ioctl(fd, VIDIOC_S_FMT, fmt)
+            self._fd = fd
+            self.active = True
+            logger.info(f"V4L2 virtual webcam active on {self.device_path} (640x480 YUYV, mode={self.mode})")
+            return True
+        except Exception as exc:
+            logger.warning(f"Could not open V4L2 loopback {self.device_path}: {exc}")
+            self._fd = None
+            self.active = False
+            return False
+
+    def set_mode(self, mode: str) -> str:
+        norm = str(mode or "raw").strip().lower()
+        if norm in ("hud", "annotated", "overlay", "jarvis"):
+            self.mode = "hud"
+        elif norm in ("depth", "3d", "thermal"):
+            self.mode = "depth"
+        else:
+            self.mode = "raw"
+        return self.mode
+
+    def write_frame(self, raw_rgb: np.ndarray, annot_bgr: np.ndarray, depth_bgr: np.ndarray) -> None:
+        if self._fd is None and not self.open():
+            return
+        try:
+            if self.mode == "hud":
+                yuyv = cv2.cvtColor(annot_bgr, cv2.COLOR_BGR2YUV_YUYV)
+            elif self.mode == "depth":
+                yuyv = cv2.cvtColor(depth_bgr, cv2.COLOR_BGR2YUV_YUYV)
+            else:
+                yuyv = cv2.cvtColor(raw_rgb, cv2.COLOR_RGB2YUV_YUYV)
+            os.write(self._fd, yuyv.tobytes())
+        except Exception as exc:
+            logger.debug(f"V4L2 frame write skipped: {exc}")
+
+    def close(self) -> None:
+        if self._fd is not None:
+            try:
+                os.close(self._fd)
+            except Exception:
+                pass
+            self._fd = None
+        self.active = False
 
 
 class _FreenectRawTiltState(ctypes.Structure):
@@ -451,11 +561,13 @@ class KinectVisionEngine:
         conf_threshold: float = 0.40,
         target_fps: float = 15.0,
         device_index: int = 0,
+        v4l2_device: str = "/dev/video0",
     ):
         self.model_name = model_name
         self.conf_threshold = float(conf_threshold)
         self.target_fps = max(1.0, float(target_fps))
         self.driver = KinectSyncDriver(device_index=device_index)
+        self.webcam = V4L2WebcamSink(device_path=v4l2_device)
 
         self._lock = threading.Lock()
         self._stop_evt = threading.Event()
@@ -820,6 +932,7 @@ class KinectVisionEngine:
 
     def start(self) -> None:
         self._load_yolo()
+        self.webcam.open()
         try:
             self.driver.set_led("green")
         except Exception:
@@ -832,6 +945,7 @@ class KinectVisionEngine:
         self._stop_evt.set()
         if self._thread is not None:
             self._thread.join(timeout=2.0)
+        self.webcam.close()
         try:
             self.driver.set_led("off")
         except Exception:
@@ -930,6 +1044,9 @@ class KinectVisionEngine:
                 )
                 depth_bgr = render_depth_colormap_bgr(depth_mm)
 
+                # Push live frame to V4L2 virtual webcam (/dev/video0) for Discord/OBS/Browser
+                self.webcam.write_frame(rgb, annot_bgr, depth_bgr)
+
                 _, raw_enc = cv2.imencode(".jpg", raw_bgr, [cv2.IMWRITE_JPEG_QUALITY, 82])
                 _, annot_enc = cv2.imencode(".jpg", annot_bgr, [cv2.IMWRITE_JPEG_QUALITY, 78])
                 _, depth_enc = cv2.imencode(".jpg", depth_bgr, [cv2.IMWRITE_JPEG_QUALITY, 75])
@@ -968,6 +1085,9 @@ class KinectVisionEngine:
                 "tilt_deg": self.driver.tilt_deg,
                 "zero_offset_deg": self.driver.zero_offset_deg,
                 "tracking_enabled": self._tracking_enabled,
+                "webcam_active": self.webcam.active,
+                "webcam_device": self.webcam.device_path if self.webcam.active else None,
+                "webcam_mode": self.webcam.mode,
                 "frame_count": self._frame_count,
                 "object_count": len(self._objects),
                 "object_counts": counts,
@@ -1116,6 +1236,17 @@ def make_handler(engine: KinectVisionEngine):
                 self._send_json(res)
                 return
 
+            if parsed.path == "/webcam":
+                mode = engine.webcam.set_mode(str(body.get("mode", "raw")))
+                self._send_json({
+                    "success": True,
+                    "webcam_active": engine.webcam.active,
+                    "webcam_device": engine.webcam.device_path,
+                    "webcam_mode": mode,
+                    "message": f"Kinect virtual webcam ({engine.webcam.device_path}) switched to {mode.upper()} mode.",
+                })
+                return
+
             self._send_json({"error": "Not found"}, status=404)
 
     return VisionHandler
@@ -1128,9 +1259,15 @@ def main() -> int:
     parser.add_argument("--model", default="yolo11s.pt")
     parser.add_argument("--conf", type=float, default=0.40)
     parser.add_argument("--fps", type=float, default=15.0)
+    parser.add_argument("--v4l2-device", default="/dev/video0")
     args = parser.parse_args()
 
-    engine = KinectVisionEngine(model_name=args.model, conf_threshold=args.conf, target_fps=args.fps)
+    engine = KinectVisionEngine(
+        model_name=args.model,
+        conf_threshold=args.conf,
+        target_fps=args.fps,
+        v4l2_device=args.v4l2_device,
+    )
     engine.start()
 
     server = _ReusableThreadingHTTPServer((args.host, args.port), make_handler(engine))

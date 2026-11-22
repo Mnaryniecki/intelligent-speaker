@@ -1190,6 +1190,7 @@ if (audioOutputBtn) {
 const visionUiState = {
   online: false,
   mode: 'rgb', // 'rgb' or 'depth'
+  webcamMode: 'raw', // 'raw', 'hud', or 'depth'
   trackingEnabled: false,
   lastFrameFetchMs: 0,
 };
@@ -1200,6 +1201,7 @@ function updateVisionHUD(vision) {
   const listEl = document.getElementById('vision-objects-list');
   const countEl = document.getElementById('vision-obj-count');
   const followBtn = document.getElementById('vision-follow-btn');
+  const webcamBtn = document.getElementById('vision-webcam-btn');
   const img = document.getElementById('vision-feed-img');
   if (!card) return;
 
@@ -1212,6 +1214,14 @@ function updateVisionHUD(vision) {
   if (followBtn) {
     followBtn.classList.toggle('active', visionUiState.trackingEnabled);
     followBtn.textContent = visionUiState.trackingEnabled ? 'FOLLOW ON' : 'FOLLOW';
+  }
+
+  if (vision.webcam_mode) {
+    visionUiState.webcamMode = vision.webcam_mode;
+  }
+  if (webcamBtn) {
+    webcamBtn.textContent = `CAM:${String(visionUiState.webcamMode || 'raw').toUpperCase()}`;
+    webcamBtn.classList.toggle('active', visionUiState.webcamMode !== 'raw');
   }
 
   const cal = vision.room_calibration || {};
@@ -1283,6 +1293,22 @@ if (visionModeBtn) {
     visionUiState.mode = visionUiState.mode === 'rgb' ? 'depth' : 'rgb';
     visionModeBtn.textContent = visionUiState.mode === 'depth' ? 'DEPTH' : 'RGB';
     visionUiState.lastFrameFetchMs = 0;
+  });
+}
+
+const visionWebcamBtn = document.getElementById('vision-webcam-btn');
+if (visionWebcamBtn) {
+  visionWebcamBtn.addEventListener('click', async () => {
+    const order = ['raw', 'hud', 'depth'];
+    const nextMode = order[(order.indexOf(visionUiState.webcamMode) + 1) % order.length];
+    try {
+      await fetch('/api/vision/webcam', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: nextMode }),
+      });
+      fetchState();
+    } catch (e) {}
   });
 }
 
