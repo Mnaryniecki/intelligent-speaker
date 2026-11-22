@@ -213,6 +213,17 @@ class WebotsRobot(BaseRobot):
             "telemetry": data.get("telemetry", {})
         }
 
+    def reset_simulation(self) -> Dict[str, Any]:
+        """Triggers a full Webots simulation + physics reset (restores all tabletop blocks & Panda home pose)."""
+        res = self._post("/reset_simulation", {})
+        self._cached_pose = {"x": 41.0, "y": 0.0, "z": 52.2}
+        return {
+            "success": bool(res.get("success", False)),
+            "supervisor_reset": bool(res.get("supervisor_reset", False)),
+            "message": res.get("message", "Webots simulation reset."),
+            "result": res,
+        }
+
     def undo_last_move(self) -> Dict[str, Any]:
         """Reverts the Panda arm to its previous recorded movement history pose."""
         res = self._post("/undo_move", {})

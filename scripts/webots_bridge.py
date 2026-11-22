@@ -20,11 +20,14 @@ os.environ["WEBOTS_HOME"] = WEBOTS_HOME
 sys.path.append(os.path.join(WEBOTS_HOME, "lib", "controller", "python"))
 
 try:
-    from controller import Robot
-except ImportError as e:
-    print(f"Error importing Webots controller library: {e}")
-    print("Ensure /usr/local/webots/lib/controller/python is in sys.path and WEBOTS_HOME is set.")
-    sys.exit(1)
+    from controller import Supervisor as WebotsRobotBase
+except ImportError:
+    try:
+        from controller import Robot as WebotsRobotBase
+    except ImportError as e:
+        print(f"Error importing Webots controller library: {e}")
+        print("Ensure /usr/local/webots/lib/controller/python is in sys.path and WEBOTS_HOME is set.")
+        sys.exit(1)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("webots_panda_bridge")
@@ -41,6 +44,8 @@ class RobotState:
         self.target_pose = {"x": 38.0, "y": 0.0, "z": 52.0}
         self.actual_pose = {"x": 38.0, "y": 0.0, "z": 52.0}
         self.emergency_stop = False
+        self.reset_requested = False
+        self.is_supervisor = False
         self.status = "NOMINAL"
         self.trajectory_queue = []
         self.battery_pct = 98
@@ -720,6 +725,43 @@ class BridgeHTTPHandler(BaseHTTPRequestHandler):
             logger.info(f"Queued block stacking routine: Block {src+1} -> Block {dst+1} ({len(waypoints)} waypoints)")
             self._send_json({"success": True, "source": src + 1, "target": dst + 1, "waypoints": len(waypoints)})
 
+        elif self.path in ("/reset_simulation", "/api/reset_simulation", "/reset"):
+            with state.lock:
+                is_sup = state.is_supervisor
+                state.trajectory_queue = []
+                state.emergency_stop = False
+                state.target_joints = list(PANDA_HOME_JOINTS)
+                state.target_gripper = 0.04
+                state.target_pose = {"x": 41.0, "y": 0.0, "z": 52.2}
+                state.move_seq = 0
+                state.movement_history = [
+                    {
+                        "step": 0,
+                        "timestamp": round(time.time(), 1),
+                        "action": "simulation_reset",
+                        "pose": {"x": 41.0, "y": 0.0, "z": 52.2},
+                        "gripper_direction": "DOWN",
+                        "gripper_elevation_deg": -90.0,
+                        "gripper_state": "OPEN",
+                        "joints_rad": list(PANDA_HOME_JOINTS),
+                    }
+                ]
+                if is_sup:
+                    state.reset_requested = True
+                    state.status = "RESETTING"
+                else:
+                    state.status = "MOVING"
+            if is_sup:
+                logger.info("Full Webots Simulation Reset requested via Supervisor API!")
+                self._send_json({"success": True, "supervisor_reset": True, "message": "Webots simulation reset to initial state."})
+            else:
+                logger.warning("Reset requested but Panda node does not have supervisor TRUE yet; returned arm to home pose.")
+                self._send_json({
+                    "success": True,
+                    "supervisor_reset": False,
+                    "message": "Returned arm to home pose. Reload jarvis_panda.wbt once in Webots to enable full block and physics reset."
+                })
+
         elif self.path in ("/stop", "/emergency_stop", "/api/stop"):
             with state.lock:
                 state.trajectory_queue = []
@@ -748,8 +790,12 @@ def run_http_server(port: int = 9090):
 
 
 def main():
-    logger.info("Initializing Webots Robot instance...")
-    robot = Robot()
+    logger.info("Initializing Webots Robot/Supervisor instance...")
+    robot = WebotsRobotBase()
+    is_sup = bool(getattr(robot, "getSupervisor", lambda: False)())
+    with state.lock:
+        state.is_supervisor = is_sup
+    logger.info(f"Webots Supervisor capability: {'ENABLED' if is_sup else 'DISABLED (reload jarvis_panda.wbt to enable full reset)'}")
     timestep = int(robot.getBasicTimeStep())
     if timestep <= 0:
         timestep = 32
@@ -807,6 +853,9 @@ def main():
             return
 
         with state.lock:
+            do_reset = state.reset_requested
+            if do_reset:
+                state.reset_requested = False
             estop = state.emergency_stop
             if state.trajectory_queue and not estop:
                 current_target, steps_left = state.trajectory_queue[0]
@@ -820,6 +869,15 @@ def main():
                     state.trajectory_queue[0] = (current_target, steps_left - 1)
             target_q = list(state.target_joints)
             target_grip = state.target_gripper
+
+        if do_reset and is_sup:
+            try:
+                logger.info("Executing Webots Supervisor simulationReset() + simulationResetPhysics()...")
+                robot.simulationReset()
+                robot.simulationResetPhysics()
+            except Exception as reset_err:
+                logger.error(f"Supervisor simulationReset failed: {reset_err}")
+            continue
 
         if estop:
             # Hold current positions (clamped to valid Webots motor limits)

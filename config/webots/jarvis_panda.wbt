@@ -786,6 +786,7 @@ Panda {
   translation -2.45568e-06 2.2 0.7
   rotation 0 0 1 1.5708
   controller "<extern>"
+  supervisor TRUE
 }
 Bolt {
   translation 0.08 2.19 0.69

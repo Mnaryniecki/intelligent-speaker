@@ -47,6 +47,21 @@ class DeterministicClassifier:
             r"^(?:(open|close|release|grip|clamp)\s+(?:the\s+)?(?:gripper|claw|hand|fingers?|held\s+item|item|object)|(?:gripper|claw|hand)\s+(open|close))$",
             re.IGNORECASE
         )
+        self.reset_simulation_pattern = re.compile(
+            r"^(?:please\s+)?(?:reset|restart|reload)\s+(?:the\s+)?(?:webots(?:\s+(?:simulation|sim|world))?|simulation|sim|world|scene|blocks?|table(?:top)?|robot\s+simulation)$",
+            re.IGNORECASE
+        )
+        self.relative_move_pattern = re.compile(
+            r"^(?:please\s+)?(?:move|shift|slide|nudge|go)\s+"
+            r"(?:(?:the\s+)?(?:robot\s+)?(?:arm|gripper|hand|claw|robot|it)\s+)?"
+            r"(?:(in\s+a\s+straight\s+line|straight|linearly)\s+)?"
+            r"(?:(forward|forwards|ahead|backward|backwards|back|left|right|up|upward|upwards|down|downward|downwards)\s+"
+            r"(?:by\s+)?(\d+(?:\.\d+)?)\s*(?:cm|centimeters?|centimetres?)|"
+            r"(?:by\s+)?(\d+(?:\.\d+)?)\s*(?:cm|centimeters?|centimetres?)\s+"
+            r"(forward|forwards|ahead|backward|backwards|back|left|right|up|upward|upwards|down|downward|downwards))"
+            r"(?:\s+(in\s+a\s+straight\s+line|straight|linearly))?$",
+            re.IGNORECASE
+        )
         self.cartesian_pattern = re.compile(
             r"^(?:move|reach|go|position|set\s+position)(?:\s+(?:the\s+)?(?:arm|robot|gripper|hand))?\s+(?:to\s+)?(?:origin|home|x\s*[:=]?\s*(-?\d+(?:\.\d+)?)\s*(?:y\s*[:=]?\s*(-?\d+(?:\.\d+)?))?\s*(?:z\s*[:=]?\s*(-?\d+(?:\.\d+)?))?|coordinate[s]?\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*,\s*(-?\d+(?:\.\d+)?))?)$",
             re.IGNORECASE
@@ -606,6 +621,43 @@ class DeterministicClassifier:
                 confidence=1.0,
                 params={"state": state, "action": action}
             )
+
+        # 3b2. Full Webots Simulation Reset
+        if any(self.reset_simulation_pattern.match(c) for c in candidates):
+            return IntentMatch(
+                intent="RESET_SIMULATION",
+                tier="EDGE",
+                confidence=1.0,
+                params={}
+            )
+
+        # 3b3. Deterministic Directional Relative Arm Move ("move forward 10 cm [in a straight line]")
+        for c in candidates:
+            rel_m = self.relative_move_pattern.match(c)
+            if rel_m:
+                lin_pre, dir1, dist1, dist2, dir2, lin_post = rel_m.groups()
+                direction = (dir1 or dir2 or "").lower()
+                dist_cm = float(dist1 or dist2 or 0.0)
+                linear = bool(lin_pre or lin_post)
+                dx = dy = dz = 0.0
+                if direction in ("forward", "forwards", "ahead"):
+                    dx = dist_cm
+                elif direction in ("backward", "backwards", "back"):
+                    dx = -dist_cm
+                elif direction == "left":
+                    dy = dist_cm
+                elif direction == "right":
+                    dy = -dist_cm
+                elif direction in ("up", "upward", "upwards"):
+                    dz = dist_cm
+                elif direction in ("down", "downward", "downwards"):
+                    dz = -dist_cm
+                return IntentMatch(
+                    intent="MOVE_RELATIVE",
+                    tier="EDGE",
+                    confidence=1.0,
+                    params={"x": dx, "y": dy, "z": dz, "direction": direction, "distance_cm": dist_cm, "linear": linear}
+                )
 
         # 3c. Cartesian Positioning
         if clean_text.lower() in ("move to origin", "move to home", "home", "origin", "go home", "return arm to home position", "return to home", "arm to home"):

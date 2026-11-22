@@ -767,6 +767,14 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "reset_simulation",
+                    "description": "Reset the entire Webots simulation (restores knocked-over blocks, physics, and Panda robot arm back to their initial starting positions)",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "undo_robot_move",
                     "description": "Undo the robot arm's last movement and smoothly return it to the previous position from movement history",
                     "parameters": {"type": "object", "properties": {}}
@@ -965,6 +973,11 @@ class HybridRouter:
                 except TypeError:
                     res = self.robot.move_cartesian(x if x is not None else 35.0, y if y is not None else 0.0, z if z is not None else 25.0)
                 return res.get("message", f"Moved arm to Cartesian (X={x}, Y={y}, Z={z})")
+            elif name in ("reset_simulation", "reset_webots", "restart_simulation"):
+                if hasattr(self.robot, "reset_simulation"):
+                    res = self.robot.reset_simulation()
+                    return res.get("message", "Webots simulation reset.")
+                return "Simulation reset is not supported on this robot."
             elif name in ("undo_robot_move", "undo_move", "revert_move"):
                 if hasattr(self.robot, "undo_last_move"):
                     res = self.robot.undo_last_move()
@@ -1295,6 +1308,30 @@ class HybridRouter:
             ctx.response_text = "Gripper opened." if state else "Gripper secured."
             ctx.execution_success = True
 
+        elif match.intent == "RESET_SIMULATION":
+            if hasattr(self.robot, "reset_simulation"):
+                res = self.robot.reset_simulation()
+                ctx.response_text = res.get("message", "Simulation reset.")
+                ctx.execution_success = bool(res.get("success", True))
+            else:
+                ctx.response_text = "Simulation reset is only available in Webots."
+                ctx.execution_success = False
+
+        elif match.intent == "MOVE_RELATIVE":
+            dx = float(match.params.get("x", 0.0))
+            dy = float(match.params.get("y", 0.0))
+            dz = float(match.params.get("z", 0.0))
+            linear = bool(match.params.get("linear", False))
+            if linear and hasattr(self.robot, "move_linear"):
+                res = self.robot.move_linear(dx, dy, dz, relative=True)
+            else:
+                try:
+                    res = self.robot.move_cartesian(dx, dy, dz, relative=True)
+                except TypeError:
+                    res = self.robot.move_cartesian(dx, dy, dz)
+            ctx.response_text = res.get("message", f"Moved arm {match.params.get('direction', '')} {match.params.get('distance_cm', '')} centimeters.")
+            ctx.execution_success = True
+
         elif match.intent == "MOVE_CARTESIAN":
             x = match.params.get("x", 20.0)
             y = match.params.get("y", 15.0)
@@ -1566,7 +1603,7 @@ class HybridRouter:
 
             # 2. Extract JSON tool calls from content if model outputted raw JSON
             known_tools = (
-                "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "move_linear", "linear_move", "orient_gripper", "point_gripper", "tilt_gripper", "undo_robot_move", "get_movement_history", "drive", "trace_circle", "emergency_stop",
+                "step_servo", "set_servo_angle", "set_pwm", "step_pwm", "move_cartesian", "move_linear", "linear_move", "orient_gripper", "point_gripper", "tilt_gripper", "reset_simulation", "undo_robot_move", "get_movement_history", "drive", "trace_circle", "emergency_stop",
                 "set_gripper", "gripper",
                 "play_playlist", "start_playlist",
                 "play_music", "pause_music", "resume_music", "stop_music", "next_track", "previous_track", "set_volume", "get_current_song", "get_playback_status", "play_user_favorites", "get_listening_history", "get_top_tracks", "transfer_playback", "control_device_media", "list_media_players", "set_lan_reasoning", "set_audio_output", "calibrate_audio_delay", "control_hdmi_display", "shutdown_raspberry_pi", "reboot_raspberry_pi", "add_calendar_event", "list_calendar_events", "set_timer", "cancel_timer"
