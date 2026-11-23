@@ -66,8 +66,10 @@ class WhisperTranscriber:
         compute_type: Optional[str] = None,
         config_path: Optional[str] = None
     ):
-        # 1. Load defaults from settings.yaml if available
-        cfg_file = Path(config_path) if config_path else Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
+        # 1. Load defaults from config/config.yaml (or settings.yaml) if available
+        root_cfg_dir = Path(__file__).resolve().parent.parent.parent / "config"
+        default_cfg = root_cfg_dir / "config.yaml" if (root_cfg_dir / "config.yaml").is_file() else (root_cfg_dir / "settings.yaml")
+        cfg_file = Path(config_path) if config_path else default_cfg
         if cfg_file.is_file():
             try:
                 with open(cfg_file, "r") as f:

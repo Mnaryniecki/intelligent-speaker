@@ -1940,8 +1940,10 @@ class QwenTTS:
                 "PyTorch is not installed in this environment. "
                 "For edge deployment (e.g. Raspberry Pi 5), use PiperTTS instead."
             )
-        # 1. Load config defaults from settings.yaml if available
-        cfg_file = Path(config_path) if config_path else Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
+        # 1. Load config defaults from config/config.yaml if available
+        root_cfg_dir = Path(__file__).resolve().parent.parent.parent / "config"
+        default_cfg = root_cfg_dir / "config.yaml" if (root_cfg_dir / "config.yaml").is_file() else (root_cfg_dir / "settings.yaml")
+        cfg_file = Path(config_path) if config_path else default_cfg
         audio_cfg = {}
         if cfg_file.is_file():
             try:
@@ -2157,7 +2159,9 @@ class PiperTTS:
         dsp_effect: Optional[str] = None,
     ):
         root_dir = Path(__file__).resolve().parent.parent.parent
-        cfg_file = root_dir / "config" / "settings.yaml"
+        cfg_file = root_dir / "config" / "config.yaml"
+        if not cfg_file.is_file():
+            cfg_file = root_dir / "config" / "settings.yaml"
         audio_cfg = {}
         if cfg_file.is_file():
             try:
@@ -2368,7 +2372,8 @@ def get_qwen_tts() -> QwenTTS:
 def get_tts_engine(engine_type: Optional[str] = None) -> Union[PiperTTS, QwenTTS]:
     """Returns the configured TTS engine singleton (PiperTTS or QwenTTS)."""
     if engine_type is None:
-        cfg_file = Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
+        root_cfg_dir = Path(__file__).resolve().parent.parent.parent / "config"
+        cfg_file = root_cfg_dir / "config.yaml" if (root_cfg_dir / "config.yaml").is_file() else (root_cfg_dir / "settings.yaml")
         if cfg_file.is_file():
             try:
                 with open(cfg_file, "r") as f:

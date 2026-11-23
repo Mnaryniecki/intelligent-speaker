@@ -268,7 +268,7 @@ def test_self_healing_repair_service_and_tuning_config_awareness(tmp_path, monke
     monkeypatch.setattr("src.services.tuning_config._tuning_singleton", tc)
     router = HybridRouter()
     sys_prompt = router._get_system_prompt()
-    assert "config/tuning.yaml" in sys_prompt
+    assert "config/config.yaml" in sys_prompt
     assert "threshold=0.28" in sys_prompt
     assert "sleep_wake_threshold=0.6" in sys_prompt
 

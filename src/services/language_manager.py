@@ -20,7 +20,7 @@ logger = logging.getLogger("language_manager")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 PIPER_MODELS_DIR = PROJECT_ROOT / "models" / "piper"
-DEFAULT_SETTINGS_PATH = PROJECT_ROOT / "config" / "settings.yaml"
+DEFAULT_SETTINGS_PATH = PROJECT_ROOT / "config" / "config.yaml"
 HF_PIPER_BASE_URL = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
 
 

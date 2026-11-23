@@ -185,9 +185,12 @@ class HybridRouter:
 
         self.services = services or get_speaker_services()
 
-        # Load network & model settings from config/settings.yaml by default
+        # Load network & model settings from config/config.yaml by default (falling back to config/settings.yaml)
         if config_path is None:
-            config_path = Path(__file__).resolve().parent.parent.parent / "config" / "settings.yaml"
+            root_cfg_dir = Path(__file__).resolve().parent.parent.parent / "config"
+            config_path = root_cfg_dir / "config.yaml"
+            if not config_path.is_file() and (root_cfg_dir / "settings.yaml").is_file():
+                config_path = root_cfg_dir / "settings.yaml"
 
         settings = {}
         if Path(config_path).is_file():
