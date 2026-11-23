@@ -65,6 +65,12 @@ def test_language_tier1_classifier_and_web_api(tmp_path, monkeypatch):
     m_set = clf.classify("switch language to German")
     assert m_set is not None and m_set.intent == "SET_LANGUAGE" and m_set.params["language"] == "german"
 
+    m_back = clf.classify("switch back to English")
+    assert m_back is not None and m_back.intent == "SET_LANGUAGE" and m_back.params["language"] == "english"
+
+    m_tts = clf.classify("Switch the text to speech model to English")
+    assert m_tts is not None and m_tts.intent == "SET_LANGUAGE" and m_tts.params["language"] == "english"
+
     m_pl = clf.classify("mów po polsku")
     assert m_pl is not None and m_pl.intent == "SET_LANGUAGE" and m_pl.params["language"] == "polsku"
 

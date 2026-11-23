@@ -1102,6 +1102,45 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
+                    "name": "set_language",
+                    "description": "Switch J.A.R.V.I.S.'s active language for both Piper TTS (text-to-speech voice model) and Whisper STT (speech-to-text) — e.g. 'en' / 'English' / 'angielski', 'pl' / 'Polish' / 'polski', 'de' / 'German', 'es' / 'Spanish', 'fr' / 'French'. Call this whenever the user asks to switch language, voice, TTS, or STT to another language!",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "language": {
+                                "type": "string",
+                                "description": "Target language name or code (e.g. 'en', 'English', 'angielski', 'pl', 'Polish', 'polski', 'de', 'es', 'fr')"
+                            }
+                        },
+                        "required": ["language"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "list_languages",
+                    "description": "List all installed and available languages and Piper TTS voice models that J.A.R.V.I.S. can switch to",
+                    "parameters": {"type": "object", "properties": {}}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "install_language",
+                    "description": "Download and install a Piper ONNX TTS voice pack for a supported language ('en', 'pl', 'de', 'es', 'fr', 'it', 'uk', 'cs', 'nl', 'pt')",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "language": {"type": "string", "description": "Language name or code to install"}
+                        },
+                        "required": ["language"]
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
                     "name": "repair_system_service",
                     "description": "Self-healing repair tool: restarts and recovers offline or stuck services such as the Kinect 3D Vision Bridge ('kinect'), Host PC Ollama/OmniRoute ('host'), Webots ('webots'), Spotify ('spotify'), TV/HUD Kiosk ('tv'), Audio Router ('audio'), or 'auto' to restart all unhealthy services",
                     "parameters": {
@@ -1457,6 +1496,26 @@ class HybridRouter:
                 auto_rep = _clean_bool_arg(args.get("auto_repair", False))
                 rep = self.services.device.diagnose_system_issues(router=self, focus=focus, auto_repair=auto_rep)
                 return json.dumps(rep, ensure_ascii=False)
+            elif name == "set_language":
+                from src.services.language_manager import get_language_manager
+                lang = _clean_str_arg(args.get("language", "en"), "en")
+                res = get_language_manager().set_active_language(lang, auto_install=True)
+                return res.get("message", f"Switched language to {lang}.")
+            elif name == "list_languages":
+                from src.services.language_manager import get_language_manager
+                langs = get_language_manager().list_languages()
+                installed = [f"{l['name']} ({l['voice']})" for l in langs if l["installed"]]
+                active = next((f"{l['name']} ({l['voice']})" for l in langs if l["active"]), "English")
+                avail = [f"{l['name']} ({l['voice']})" for l in langs if not l["installed"]]
+                return (
+                    f"Active language & TTS model: {active}. Installed: {', '.join(installed) or 'none'}. "
+                    f"Available to install: {', '.join(avail)}."
+                )
+            elif name == "install_language":
+                from src.services.language_manager import get_language_manager
+                lang = _clean_str_arg(args.get("language", ""), "")
+                res = get_language_manager().install_language(lang)
+                return res.get("message", f"Installed language pack for {lang}.")
             elif name == "repair_system_service":
                 srv = _clean_str_arg(args.get("service", "auto"), "auto")
                 vis = getattr(self.services, "vision", None) if self.services else None
@@ -1990,6 +2049,8 @@ class HybridRouter:
             "config", "threshold", "sensitivity", "diagnose", "diagnostic", "diagnostics",
             "issue", "issues", "all systems", "logs", "check log", "woke up", "wake word",
             "why did you", "broken", "not working", "offline", "fix", "repair",
+            "language", "język", "angielski", "polski", "english", "polish", "text to speech",
+            "speech to text", "tts", "stt", "tekstu speech", "teksty spicz", "voice model",
         )
         if any(vc in p for vc in vision_cues):
             return True

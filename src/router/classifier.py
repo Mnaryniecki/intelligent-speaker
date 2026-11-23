@@ -226,7 +226,8 @@ class DeterministicClassifier:
             re.IGNORECASE,
         )
         self.set_language_pattern = re.compile(
-            rf"(?:(?:switch|change|set|zmień)\s+(?:your\s+|the\s+)?(?:language|voice|język)\s+(?:back\s+)?(?:to|na)\s+|"
+            rf"(?:(?:switch|change|set|zmień|przełącz)\s+(?:back\s+)?(?:your\s+|the\s+)?(?:(?:text\s+to\s+speech|tts|speech\s+to\s+text|stt|speech|language|voice|model|język|głos|model\s+głosu)\s+)*(?:back\s+)?(?:to|na)\s+|"
+            rf"(?:switch|change|go)\s+back\s+to\s+|"
             rf"(?:speak|talk|respond|reply|mów)\s+(?:in\s+|to\s+me\s+in\s+|po\s+)?)({_lang_names})\b",
             re.IGNORECASE,
         )
