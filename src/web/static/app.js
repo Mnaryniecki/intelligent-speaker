@@ -1082,7 +1082,7 @@ function syncLyricsHighlight(forceScroll = false) {
   }
 }
 
-setInterval(() => syncLyricsHighlight(false), 120);
+setInterval(() => syncLyricsHighlight(false), 50);
 
 function updateMedia(media) {
   if (!media) return;
@@ -1102,11 +1102,32 @@ function updateMedia(media) {
   }
 
   const progWrap = document.getElementById('media-progress-wrap');
-  lyricsState.isPlaying = media.status === 'PLAYING';
+  const wasPlaying = lyricsState.isPlaying;
+  const nowPlaying = media.status === 'PLAYING';
+  const incomingKey = `${String(media.current_track || '').trim().toLowerCase()}|||${String(media.current_artist || '').trim().toLowerCase()}`;
+  const sameTrack = incomingKey && (incomingKey === lyricsState.trackKey || incomingKey === lyricsState.loadingKey);
+
+  lyricsState.isPlaying = nowPlaying;
   if (typeof media.position_ms === 'number' && typeof media.duration_ms === 'number' && media.duration_ms > 0) {
-    lyricsState.basePosMs = media.position_ms;
+    const nowPerf = performance.now();
+    const curInterp = getInterpolatedPosMs();
     lyricsState.durationMs = media.duration_ms;
-    lyricsState.baseClockMs = performance.now();
+
+    if (!nowPlaying || !wasPlaying || !sameTrack || typeof curInterp !== 'number') {
+      lyricsState.basePosMs = media.position_ms;
+      lyricsState.baseClockMs = nowPerf;
+    } else {
+      const drift = media.position_ms - curInterp;
+      if (Math.abs(drift) > 1200) {
+        // Explicit seek or track restart -> snap immediately
+        lyricsState.basePosMs = media.position_ms;
+        lyricsState.baseClockMs = nowPerf;
+      } else if (Math.abs(drift) > 90) {
+        // Gentle phase-locked slew without ever jumping backward across lyric lines
+        lyricsState.basePosMs = Math.max(curInterp, curInterp + drift * 0.45);
+        lyricsState.baseClockMs = nowPerf;
+      }
+    }
     if (progWrap) progWrap.classList.remove('hidden');
   } else {
     lyricsState.basePosMs = null;
@@ -1122,6 +1143,7 @@ function updateMedia(media) {
   }
 
   ensureLyricsLoaded(media.current_track, media.current_artist, media.duration_ms);
+  syncLyricsHighlight(false);
 }
 
 // Media Controls Event Listeners

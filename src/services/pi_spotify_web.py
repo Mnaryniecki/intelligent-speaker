@@ -173,8 +173,20 @@ class PiSpotifyWebService:
     def get_state(self, force: bool = False) -> Dict[str, Any]:
         """Reads current playback state and track/artist metadata from the Spotify Web Player DOM."""
         now = time.monotonic()
-        if not force and (now - self._last_probe_ts) < 0.45:
-            return dict(self._last_state)
+        if not force and (now - self._last_probe_ts) < 0.35:
+            cached = dict(self._last_state)
+            if (
+                cached.get("available")
+                and cached.get("status") == "PLAYING"
+                and isinstance(cached.get("position_ms"), (int, float))
+            ):
+                elapsed_ms = int(round((now - self._last_probe_ts) * 1000.0))
+                pos = int(cached["position_ms"]) + max(0, elapsed_ms)
+                dur = cached.get("duration_ms")
+                if isinstance(dur, (int, float)) and dur > 0:
+                    pos = min(int(dur), pos)
+                cached["position_ms"] = pos
+            return cached
 
         expr = """(() => {
           const pp = document.querySelector('[data-testid="control-button-playpause"]');
@@ -185,11 +197,17 @@ class PiSpotifyWebService:
             artistEls = [...widget.querySelectorAll('a[href*="/artist/"]')];
           }
           const pb = document.querySelector('[data-testid="playback-progressbar"] input[type="range"]');
+          const pbBar = document.querySelector('[data-testid="progress-bar"]');
+          const posTextEl = document.querySelector('[data-testid="playback-position"]');
+          const durTextEl = document.querySelector('[data-testid="playback-duration"]');
           const artEl = document.querySelector('[data-testid="cover-art-image"]');
+          const msMeta = (navigator.mediaSession && navigator.mediaSession.metadata) ? navigator.mediaSession.metadata : null;
           const label = pp ? (pp.getAttribute('aria-label') || '') : '';
           const title = document.title || '';
-          let track = trackEl ? trackEl.textContent.trim() : null;
-          let artist = artistEls.length ? [...new Set(artistEls.map(e => e.textContent.trim()).filter(Boolean))].join(', ') : null;
+          let track = (msMeta && msMeta.title) ? String(msMeta.title).trim() : (trackEl ? trackEl.textContent.trim() : null);
+          let artist = (msMeta && msMeta.artist)
+            ? String(msMeta.artist).trim()
+            : (artistEls.length ? [...new Set(artistEls.map(e => e.textContent.trim()).filter(Boolean))].join(', ') : null);
           if (title.includes(' \\u2022 ')) {
             const parts = title.split(' \\u2022 ');
             if (!track && parts[0]) track = parts[0].trim();
@@ -201,9 +219,67 @@ class PiSpotifyWebService:
             if (low.includes('pause')) status = 'PLAYING';
             else if (low.includes('play') && track) status = 'PAUSED';
           }
-          const position_ms = pb && pb.value !== '' ? Math.round(Number(pb.value)) : null;
-          const duration_ms = pb && pb.max !== '' ? Math.round(Number(pb.max)) : null;
-          const art_url = artEl ? artEl.src : null;
+          const parseClockMs = (txt) => {
+            if (!txt) return null;
+            const p = String(txt).trim().split(':').map(Number);
+            if (p.some(Number.isNaN)) return null;
+            if (p.length === 2) return (p[0] * 60 + p[1]) * 1000;
+            if (p.length === 3) return (p[0] * 3600 + p[1] * 60 + p[2]) * 1000;
+            return null;
+          };
+          const rawMaxAttr = pb ? pb.getAttribute('max') : null;
+          let duration_ms = (rawMaxAttr !== null && rawMaxAttr !== '') ? Math.round(Number(rawMaxAttr)) : null;
+          if (!duration_ms && durTextEl) duration_ms = parseClockMs(durTextEl.textContent);
+
+          // IMPORTANT: Use pb.getAttribute('value') instead of pb.value because <input type="range" step="5000">
+          // snaps the DOM .value property to 5000ms (5-second) multiples, whereas the HTML attribute holds the exact ms!
+          const rawValAttr = pb ? pb.getAttribute('value') : null;
+          let raw_pos_ms = (rawValAttr !== null && rawValAttr !== '') ? Math.round(Number(rawValAttr)) : null;
+          if (raw_pos_ms === null && pbBar && duration_ms) {
+            const st = pbBar.getAttribute('style') || '';
+            const m = st.match(/--progress-bar-transform:\\s*([0-9.]+)%/);
+            if (m) raw_pos_ms = Math.round(( parseFloat(m[1]) / 100.0 ) * duration_ms);
+          }
+          if (raw_pos_ms === null && posTextEl) {
+            raw_pos_ms = parseClockMs(posTextEl.textContent);
+          }
+
+          // Install in-page MutationObserver on pb's value attribute for sub-second interpolation between 1s React ticks
+          if (pb && raw_pos_ms !== null) {
+            if (!window.__jarvisPb || window.__jarvisPb.el !== pb) {
+              if (window.__jarvisPb && window.__jarvisPb.obs) {
+                try { window.__jarvisPb.obs.disconnect(); } catch (e) {}
+              }
+              window.__jarvisPb = { el: pb, val: raw_pos_ms, ts: performance.now(), obs: null };
+              const obs = new MutationObserver(() => {
+                const v = pb.getAttribute('value');
+                if (v !== null && v !== '') {
+                  const num = Math.round(Number(v));
+                  if (!Number.isNaN(num) && num !== window.__jarvisPb.val) {
+                    window.__jarvisPb.val = num;
+                    window.__jarvisPb.ts = performance.now();
+                  }
+                }
+              });
+              obs.observe(pb, { attributes: true, attributeFilter: ['value'] });
+              window.__jarvisPb.obs = obs;
+            } else if (window.__jarvisPb.val !== raw_pos_ms) {
+              window.__jarvisPb.val = raw_pos_ms;
+              window.__jarvisPb.ts = performance.now();
+            }
+          }
+
+          let position_ms = raw_pos_ms;
+          if (position_ms !== null && status === 'PLAYING' && window.__jarvisPb && window.__jarvisPb.val === raw_pos_ms) {
+            const subElapsed = Math.max(0, Math.min(1250, performance.now() - window.__jarvisPb.ts));
+            position_ms = Math.round(raw_pos_ms + subElapsed);
+            if (duration_ms && duration_ms > 0) position_ms = Math.min(duration_ms, position_ms);
+          }
+
+          let art_url = artEl ? artEl.src : null;
+          if (!art_url && msMeta && Array.isArray(msMeta.artwork) && msMeta.artwork.length) {
+            art_url = msMeta.artwork[msMeta.artwork.length - 1].src || null;
+          }
           return { available: true, status, track, artist, title, position_ms, duration_ms, art_url };
         })()"""
         val = self._eval_js(expr)

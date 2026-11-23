@@ -1423,6 +1423,8 @@ class SpotifyService:
                         is_playing = data.get("is_playing", False)
                         self.status = "PLAYING" if is_playing else "PAUSED"
                         dev_name = (data.get("device") or {}).get("name", "Spotify") if data.get("device") else "Spotify"
+                        images = (item.get("album") or {}).get("images") or []
+                        art_url = images[0].get("url") if images and isinstance(images[0], dict) else None
                         msg = (
                             f"Currently playing '{self.current_track}' by {self.current_artist} on {dev_name}."
                             if is_playing
@@ -1434,6 +1436,10 @@ class SpotifyService:
                             "artist": self.current_artist,
                             "device": dev_name,
                             "status": self.status,
+                            "position_ms": data.get("progress_ms"),
+                            "duration_ms": item.get("duration_ms"),
+                            "art_url": art_url,
+                            "position_updated_at": round(now, 3),
                             "message": msg
                         }
                         self._cached_playback_info = info
@@ -1474,6 +1480,13 @@ class SpotifyService:
     def get_status(self) -> Dict[str, Any]:
         """Retrieve playback telemetry."""
         info = self.get_current_playback_info()
+        pos_ms = info.get("position_ms")
+        upd_at = info.get("position_updated_at")
+        if info.get("is_playing") and isinstance(pos_ms, (int, float)) and isinstance(upd_at, (int, float)):
+            pos_ms = int(pos_ms) + max(0, int(round((time.time() - upd_at) * 1000.0)))
+            dur_ms = info.get("duration_ms")
+            if isinstance(dur_ms, (int, float)) and dur_ms > 0:
+                pos_ms = min(int(dur_ms), pos_ms)
         return {
             "status": info.get("status", self.status),
             "current_track": info.get("track", self.current_track),
@@ -1482,5 +1495,9 @@ class SpotifyService:
             "is_radio": self.is_radio_mode,
             "volume": self.volume,
             "is_spotify_connected": self.is_authenticated,
+            "position_ms": pos_ms,
+            "duration_ms": info.get("duration_ms"),
+            "art_url": info.get("art_url"),
+            "position_updated_at": round(time.time(), 3),
             "mode": "spotify" if self.is_authenticated else ("mpris" if self._is_mpris_available() else "mock")
         }

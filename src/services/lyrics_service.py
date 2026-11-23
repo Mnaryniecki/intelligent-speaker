@@ -179,27 +179,34 @@ class LyricsService:
         # 2. Search fallback (handles remixes, multiple artists, slight title differences)
         if best_rec is None:
             search_queries = []
+            stripped = _clean_track_title(clean_track)
             if prim_artist:
                 search_queries.append({"track_name": clean_track, "artist_name": prim_artist})
-                stripped = _clean_track_title(clean_track)
                 if stripped and stripped.lower() != clean_track.lower():
                     search_queries.append({"track_name": stripped, "artist_name": prim_artist})
             else:
-                search_queries.append({"q": clean_track})
-                stripped = _clean_track_title(clean_track)
+                search_queries.append({"track_name": clean_track})
                 if stripped and stripped.lower() != clean_track.lower():
-                    search_queries.append({"q": stripped})
+                    search_queries.append({"track_name": stripped})
+                search_queries.append({"q": clean_track})
+
+            target_t_low = (stripped or clean_track).lower()
+            target_a_low = prim_artist.lower()
 
             for q_params in search_queries:
                 results = self._http_get_json("/api/search", q_params)
                 if isinstance(results, list) and results:
-                    # Prefer synced lyrics, and closest duration when known
-                    def _score(item: Dict[str, Any]) -> Tuple[int, float]:
+                    # Prefer exact track title match, artist match, synced lyrics, and closest duration
+                    def _score(item: Dict[str, Any]) -> Tuple[int, int, int, float]:
+                        item_t = _clean_track_title(str(item.get("trackName") or "")).lower()
+                        item_a = str(item.get("artistName") or "").lower()
+                        title_match = 2 if item_t == target_t_low else (1 if (target_t_low in item_t or item_t in target_t_low) else 0)
+                        artist_match = 1 if (not target_a_low or target_a_low in item_a or item_a in target_a_low) else 0
                         has_sync = 2 if item.get("syncedLyrics") else (1 if item.get("plainLyrics") else 0)
                         dur_pen = 0.0
                         if duration_s and item.get("duration"):
                             dur_pen = -abs(float(item["duration"]) - float(duration_s))
-                        return (has_sync, dur_pen)
+                        return (title_match, artist_match, has_sync, dur_pen)
 
                     ranked = sorted(results, key=_score, reverse=True)
                     top = ranked[0]
