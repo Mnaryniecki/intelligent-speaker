@@ -71,7 +71,7 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.health_pattern = re.compile(
-            r"(?:(?:system|robot)\s+)?(?:status|health|battery(?:\s+level)?|diagnostics|telemetry)",
+            r"^(?:(?:please\s+)?(?:check|get|show)\s+)?(?:(?:the\s+)?robot\s+(?:status|health|battery(?:\s+level)?|telemetry)|battery(?:\s+level)?)$",
             re.IGNORECASE
         )
         self.logs_pattern = re.compile(
@@ -948,8 +948,8 @@ class DeterministicClassifier:
                 params={"x": x, "y": y, "z": z}
             )
 
-        # 4. System Health & Diagnostics
-        if self.health_pattern.search(clean_text):
+        # 4. Robot Health & Battery (strict full-phrase match so general "run diagnostics on all systems" routes to LLM diagnose_system_issues)
+        if self.health_pattern.match(clean_text):
             return IntentMatch(
                 intent="QUERY_HEALTH",
                 tier="EDGE",

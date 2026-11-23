@@ -288,6 +288,10 @@ def test_self_healing_repair_service_and_tuning_config_awareness(tmp_path, monke
 
     # Verify Tier 1 classifier and repair_system_service execution for offline Kinect bridge
     clf = DeterministicClassifier()
+    # "Can you tell me if your having any issues right now, just run the diagnostics on all systems" must NOT be hijacked by Tier 1 QUERY_HEALTH!
+    assert clf.classify("Can you tell me if your having any issues right now, just run the diagnostics on all systems") is None
+    assert clf.classify("check robot status") is not None and clf.classify("check robot status").intent == "QUERY_HEALTH"
+
     m_rep = clf.classify("fix the kinect vision bridge")
     assert m_rep is not None and m_rep.intent == "REPAIR_SERVICE" and m_rep.params["service"] == "kinect"
 

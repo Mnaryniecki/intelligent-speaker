@@ -1987,8 +1987,9 @@ class HybridRouter:
             "calibrate the room", "co widzisz", "co trzymam", "w pokoju", "kamera",
             "remember that", "remember this", "save that", "note that", "this is you",
             "soul", "agent file", "soul file", "personality", "update your",
-            "config", "threshold", "sensitivity", "diagnose", "diagnostic", "logs", "check log",
-            "woke up", "wake word", "why did you", "broken", "not working", "offline", "fix", "repair",
+            "config", "threshold", "sensitivity", "diagnose", "diagnostic", "diagnostics",
+            "issue", "issues", "all systems", "logs", "check log", "woke up", "wake word",
+            "why did you", "broken", "not working", "offline", "fix", "repair",
         )
         if any(vc in p for vc in vision_cues):
             return True
@@ -2167,7 +2168,8 @@ class HybridRouter:
             "## Self-Editable Memory & Soul Rules:\n"
             "- You own two persistent markdown files that define who you are: `config/AGENT.md` (operational directives, hardware facts, and learned user memories) and `config/SOUL.md` (your personality matrix, tone, wit, and evolving traits).\n"
             "- Whenever the user teaches you a new fact about their setup, room, objects, or preferences (or corrects you, e.g. 'this white box is you', 'this phone is wired to my PC mic', 'remember that...'), proactively call `update_agent_file(content=..., mode='append')` so you remember it permanently!\n"
-            "- Whenever the user asks you to adjust, evolve, or rewrite your personality, humor, attitude, or soul (e.g. 'update your soul', 'be more sarcastic', 'change your personality'), call `update_soul_file(content=..., mode='append'|'replace')`!\n\n"
+            "- Whenever the user asks you to adjust, evolve, or rewrite your personality, humor, attitude, or soul (e.g. 'update your soul', 'be more sarcastic', 'change your personality'), call `update_soul_file(content=..., mode='append'|'replace')`!\n"
+            "- Whenever the user asks if you are having any issues, asks to run diagnostics on all systems, asks why something happened in the logs, or asks about your configuration, ALWAYS call `diagnose_system_issues` (and `read_config_file` when inspecting `config/config.yaml`) and report the actual service health, mic/AEC telemetry, and recent journal events.\n\n"
             "## Persona & Conversational Style:\n"
             f"{lang_instr}"
             "- Speak with genuine intelligence, warmth, humor, and dry British wit (like Tony Stark's J.A.R.V.I.S. in a live voice chat).\n"
