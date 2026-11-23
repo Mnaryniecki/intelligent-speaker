@@ -157,13 +157,18 @@ class V4L2WebcamSink:
             self.mode = "raw"
         return self.mode
 
-    def write_frame(self, raw_rgb: np.ndarray, annot_bgr: np.ndarray, depth_bgr: np.ndarray) -> None:
+    def write_frame(
+        self,
+        raw_rgb: np.ndarray,
+        annot_bgr: Optional[np.ndarray] = None,
+        depth_bgr: Optional[np.ndarray] = None,
+    ) -> None:
         if self._fd is None and not self.open():
             return
         try:
-            if self.mode == "hud":
+            if self.mode == "hud" and annot_bgr is not None:
                 yuyv = cv2.cvtColor(annot_bgr, cv2.COLOR_BGR2YUV_YUYV)
-            elif self.mode == "depth":
+            elif self.mode == "depth" and depth_bgr is not None:
                 yuyv = cv2.cvtColor(depth_bgr, cv2.COLOR_BGR2YUV_YUYV)
             else:
                 yuyv = cv2.cvtColor(raw_rgb, cv2.COLOR_RGB2YUV_YUYV)
@@ -754,6 +759,10 @@ class KinectVisionEngine:
         self._raw_jpg: bytes = b""
         self._annot_jpg: bytes = b""
         self._depth_jpg: bytes = b""
+        self._raw_jpg_frame: int = -1
+        self._annot_jpg_frame: int = -1
+        self._depth_jpg_frame: int = -1
+        self._latest_rgb: Optional[np.ndarray] = None
         self._latest_depth_mm: Optional[np.ndarray] = None
         self._frame_count: int = 0
         self._online: bool = False
@@ -1210,23 +1219,25 @@ class KinectVisionEngine:
                 inst_fps = 1.0 / dt
                 ema_fps = inst_fps if ema_fps == 0.0 else (0.85 * ema_fps + 0.15 * inst_fps)
 
-                raw_bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
-                annot_bgr = render_hud_annotated_bgr(
-                    rgb,
-                    detected,
-                    ema_fps,
-                    self.driver.tilt_deg,
-                    room_calibrated=bool(base_depth is not None),
-                    tracking_enabled=self._tracking_enabled,
+                # Only render HUD/depth in the hot loop if the V4L2 virtual webcam explicitly requests that mode;
+                # HTTP JPEGs (/snapshot.jpg, /depth.jpg, /stream.mjpg) are lazy-encoded on demand in get_jpeg().
+                cam_mode = self.webcam.mode
+                annot_bgr = (
+                    render_hud_annotated_bgr(
+                        rgb,
+                        detected,
+                        ema_fps,
+                        self.driver.tilt_deg,
+                        room_calibrated=bool(base_depth is not None),
+                        tracking_enabled=self._tracking_enabled,
+                    )
+                    if cam_mode == "hud"
+                    else None
                 )
-                depth_bgr = render_depth_colormap_bgr(depth_mm)
+                depth_bgr = render_depth_colormap_bgr(depth_mm) if cam_mode == "depth" else None
 
                 # Push live frame to V4L2 virtual webcam (/dev/video0) for Discord/OBS/Browser
                 self.webcam.write_frame(rgb, annot_bgr, depth_bgr)
-
-                _, raw_enc = cv2.imencode(".jpg", raw_bgr, [cv2.IMWRITE_JPEG_QUALITY, 82])
-                _, annot_enc = cv2.imencode(".jpg", annot_bgr, [cv2.IMWRITE_JPEG_QUALITY, 78])
-                _, depth_enc = cv2.imencode(".jpg", depth_bgr, [cv2.IMWRITE_JPEG_QUALITY, 75])
 
                 with self._lock:
                     self._online = True
@@ -1234,13 +1245,11 @@ class KinectVisionEngine:
                     self._objects = detected
                     self._summary = self._build_summary(detected)
                     self._updated_at = round(time.time(), 2)
-                    self._raw_jpg = raw_enc.tobytes()
-                    self._annot_jpg = annot_enc.tobytes()
-                    self._depth_jpg = depth_enc.tobytes()
+                    self._latest_rgb = rgb
                     self._frame_count += 1
                     frame_num = self._frame_count
 
-                del results, raw_bgr, annot_bgr, depth_bgr, raw_enc, annot_enc, depth_enc
+                del results, annot_bgr, depth_bgr
                 if frame_num % 300 == 0:
                     gc.collect()
 
@@ -1282,11 +1291,74 @@ class KinectVisionEngine:
 
     def get_jpeg(self, kind: str = "annotated") -> bytes:
         with self._lock:
+            frame_id = self._frame_count
             if kind == "raw":
+                if self._raw_jpg and self._raw_jpg_frame == frame_id:
+                    return self._raw_jpg
+                rgb = self._latest_rgb
+                depth_mm = None
+                detected = None
+                fps = self._fps
+                room_cal = False
+                tracking = False
+            elif kind == "depth":
+                if self._depth_jpg and self._depth_jpg_frame == frame_id:
+                    return self._depth_jpg
+                rgb = None
+                depth_mm = self._latest_depth_mm
+                detected = None
+                fps = self._fps
+                room_cal = False
+                tracking = False
+            else:
+                if self._annot_jpg and self._annot_jpg_frame == frame_id:
+                    return self._annot_jpg
+                rgb = self._latest_rgb
+                depth_mm = None
+                detected = list(self._objects)
+                fps = self._fps
+                room_cal = bool(self._baseline_depth_mm is not None)
+                tracking = self._tracking_enabled
+            tilt_deg = self.driver.tilt_deg
+
+        if kind == "raw":
+            if rgb is None:
                 return self._raw_jpg
-            if kind == "depth":
+            raw_bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+            _, enc = cv2.imencode(".jpg", raw_bgr, [cv2.IMWRITE_JPEG_QUALITY, 82])
+            jpg = enc.tobytes()
+            with self._lock:
+                self._raw_jpg = jpg
+                self._raw_jpg_frame = frame_id
+            return jpg
+
+        if kind == "depth":
+            if depth_mm is None:
                 return self._depth_jpg
+            depth_bgr = render_depth_colormap_bgr(depth_mm)
+            _, enc = cv2.imencode(".jpg", depth_bgr, [cv2.IMWRITE_JPEG_QUALITY, 75])
+            jpg = enc.tobytes()
+            with self._lock:
+                self._depth_jpg = jpg
+                self._depth_jpg_frame = frame_id
+            return jpg
+
+        if rgb is None:
             return self._annot_jpg
+        annot_bgr = render_hud_annotated_bgr(
+            rgb,
+            detected or [],
+            fps,
+            tilt_deg,
+            room_calibrated=room_cal,
+            tracking_enabled=tracking,
+        )
+        _, enc = cv2.imencode(".jpg", annot_bgr, [cv2.IMWRITE_JPEG_QUALITY, 78])
+        jpg = enc.tobytes()
+        with self._lock:
+            self._annot_jpg = jpg
+            self._annot_jpg_frame = frame_id
+        return jpg
 
 
 class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
