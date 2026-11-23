@@ -144,7 +144,7 @@ class TuningConfig:
         live_wake = mic_tel.get("recent_wake_score", "n/a")
 
         return (
-            "## System & Fine-Tuning Configuration Awareness (`config/config.yaml` — read-only, user-editable):\n"
+            "## System & Fine-Tuning Configuration Awareness (the config at `config/config.yaml` — read-only, user-editable):\n"
             f"- **Wake-Word & Sleep Guard (`wake_word`):** threshold={ww.get('threshold')}, "
             f"sleep_wake_threshold={ww.get('sleep_wake_threshold')}, "
             f"sleep_min_raw_rms={ww.get('sleep_min_raw_rms')}, "
@@ -163,7 +163,7 @@ class TuningConfig:
             f"- **Kinect 3D Vision (`kinect_vision`):** model={vis.get('yolo_model')}, "
             f"conf={vis.get('confidence_threshold')}, tracking_deadband_px=±{vis.get('tracking_deadband_px')}px, "
             f"foreground_new_object_delta_cm={vis.get('foreground_new_object_delta_cm')}cm.\n"
-            "- Note: You do NOT edit `config/config.yaml` directly; if a threshold needs fine-tuning, tell the user which key in `config/config.yaml` to adjust (or note the observation in `AGENT.md`). If a runtime service is offline or stuck, call `repair_system_service` to restart and fix it.\n\n"
+            "- Note: In spoken replies, refer to this file naturally as 'the config' (not 'config dot yaml'). You do NOT edit the config directly; if a threshold needs fine-tuning, tell the user which key in the config to adjust (or note the observation in `AGENT.md`). If a runtime service is offline or stuck, call `repair_system_service` to restart and fix it.\n\n"
         )
 
 

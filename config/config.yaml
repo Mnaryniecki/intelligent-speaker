@@ -37,9 +37,12 @@ hardware:
   diagnostics_simulated_latency_ms: 10.0
 
 audio:
-  whisper_model: "base"
+  whisper_model: "base"   # Multilingual ('base' supports English + Polish + 98 languages; avoids English-only lock-in)
   whisper_language: "en"
-  whisper_beam_size: 1
+  whisper_beam_size: 3    # Beam search width (3 gives much better grammar/homophone accuracy than greedy 1)
+  whisper_cpu_threads: 4  # Cortex-A76 CPU threads on Pi 5 (4 uses all cores during the brief ~1.5s STT burst)
+  whisper_speech_pad_ms: 400 # Extra padding around VAD segments so first/last syllables are never clipped
+  whisper_peak_normalize: true # Gently boosts quiet across-the-room speech (up to 3.5x) before Whisper mel-spectrogram
   compute_type: "float16" # use "int8" when deployed to Raspberry Pi 5
   device: "cuda"          # "cpu" on Raspberry Pi 5
   sample_rate: 16000

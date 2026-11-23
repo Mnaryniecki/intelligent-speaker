@@ -94,7 +94,10 @@ class WhisperTranscriber:
             compute_type = "int8"
 
         self.default_language = audio_cfg.get("whisper_language", "en") if 'audio_cfg' in locals() else "en"
-        self.default_beam_size = int(audio_cfg.get("whisper_beam_size", 5)) if 'audio_cfg' in locals() else 5
+        self.default_beam_size = int(audio_cfg.get("whisper_beam_size", 3)) if 'audio_cfg' in locals() else 3
+        self.cpu_threads = int(audio_cfg.get("whisper_cpu_threads", 4)) if 'audio_cfg' in locals() else 4
+        self.speech_pad_ms = int(audio_cfg.get("whisper_speech_pad_ms", 400)) if 'audio_cfg' in locals() else 400
+        self.peak_normalize = bool(audio_cfg.get("whisper_peak_normalize", True)) if 'audio_cfg' in locals() else True
         self.custom_initial_prompt: Optional[str] = None
 
         self.model_size = model_size
@@ -102,7 +105,10 @@ class WhisperTranscriber:
         self.compute_type = compute_type or "int8"
 
         self._model = None
-        logger.info(f"Initialized WhisperTranscriber (model={self.model_size}, device={self.device}, compute={self.compute_type})")
+        logger.info(
+            f"Initialized WhisperTranscriber (model={self.model_size}, device={self.device}, "
+            f"compute={self.compute_type}, beam={self.default_beam_size}, threads={self.cpu_threads})"
+        )
 
     def set_language(self, language_code: Optional[str], initial_prompt: Optional[str] = None) -> None:
         """Updates the active Whisper transcription language (e.g. 'en', 'pl', 'de', or None for auto-detect)."""
@@ -116,12 +122,12 @@ class WhisperTranscriber:
         """Lazy load the WhisperModel upon first transcription call."""
         if self._model is None:
             from faster_whisper import WhisperModel
-            logger.info(f"Loading faster-whisper '{self.model_size}' onto {self.device}...")
+            logger.info(f"Loading faster-whisper '{self.model_size}' onto {self.device} (threads={self.cpu_threads})...")
             self._model = WhisperModel(
                 self.model_size,
                 device=self.device,
                 compute_type=self.compute_type,
-                cpu_threads=2 if self.device == "cpu" else 0
+                cpu_threads=self.cpu_threads if self.device == "cpu" else 0
             )
         return self._model
 
@@ -130,12 +136,8 @@ class WhisperTranscriber:
         audio_input: Union[str, Path, bytes, BinaryIO],
         language: Optional[str] = None,
         initial_prompt: Optional[str] = (
-            "Jarvis, Spotify, music, song, artist, playlist, track, play, pause, resume, stop, "
-            "volume, mute, calibrate, audio, delay, latency, echo, HDMI, TV, Xbox, Xbox One, speaker, "
-            "shutdown, reboot, restart, Raspberry Pi, display, screen, "
-            "robot, arm, gripper, close the gripper, open the gripper, claw, orient, tilt, downwards, upwards, forward, "
-            "degrees, servo, Cartesian, coordinates, move, centimeters, drive, "
-            "timer, calendar, diagnostics, status, test, 6arelyhuman, d3r, kets4eki."
+            "Hey Jarvis, check the config and run diagnostics on all systems, or control Spotify, "
+            "the TV over HDMI, Xbox One, the Kinect camera, and the Panda robot arm."
         ),
         beam_size: Optional[int] = None,
         vad_filter: bool = True
@@ -143,21 +145,38 @@ class WhisperTranscriber:
         """
         Transcribes audio from a file path or raw bytes to text.
         Supports WebM, WAV, OGG, MP3 containers through PyAV.
-        Uses beam_size=5 and disables vad_filter clipping to guarantee accurate transcription.
+        Uses beam search, natural-sentence initial_prompt + hotwords, gated peak normalization,
+        and padded VAD filtering for high accuracy across the room.
         """
         tmp_file_path = None
         target_lang = language if language is not None else getattr(self, "default_language", "en")
         if isinstance(target_lang, str) and target_lang.strip().lower() in ("", "auto"):
             target_lang = None
-        target_beam = beam_size or getattr(self, "default_beam_size", 5)
+        target_beam = beam_size or getattr(self, "default_beam_size", 3)
         effective_prompt = getattr(self, "custom_initial_prompt", None) or initial_prompt
+        hotwords_str = (
+            "Jarvis, Spotify, Kinect, Webots, Raspberry Pi, HDMI, Xbox One, config, diagnostics, calibrate, gripper"
+            if (target_lang in (None, "en") and not getattr(self, "custom_initial_prompt", None))
+            else None
+        )
+        vad_params = {
+            "threshold": 0.25,
+            "speech_pad_ms": int(getattr(self, "speech_pad_ms", 400)),
+            "min_silence_duration_ms": 800,
+        }
 
         try:
             import numpy as np
 
             if isinstance(audio_input, np.ndarray):
-                # Directly pass float32 numpy array to faster-whisper without temp file
-                input_source = audio_input.astype(np.float32)
+                # Directly pass float32 numpy array to faster-whisper with gated peak normalization
+                arr = audio_input.astype(np.float32)
+                if getattr(self, "peak_normalize", True) and len(arr) > 0:
+                    peak = float(np.max(np.abs(arr)))
+                    if 0.020 <= peak < 0.55:
+                        gain = min(3.5, 0.80 / peak)
+                        arr = np.clip(arr * gain, -0.98, 0.98).astype(np.float32)
+                input_source = arr
             elif isinstance(audio_input, (bytes, bytearray)):
                 # Write in-memory bytes to temporary file for PyAV stream parsing
                 with tempfile.NamedTemporaryFile(suffix=".webm", delete=False) as tmp:
@@ -179,7 +198,9 @@ class WhisperTranscriber:
                 language=target_lang,
                 beam_size=target_beam,
                 initial_prompt=effective_prompt,
+                hotwords=hotwords_str,
                 vad_filter=vad_filter,
+                vad_parameters=vad_params if vad_filter else None,
                 temperature=0.0,
                 repetition_penalty=1.2,
                 no_repeat_ngram_size=3,
