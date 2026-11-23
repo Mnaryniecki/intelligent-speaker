@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import fcntl
+import gc
 import json
 import logging
 import math
@@ -400,6 +401,14 @@ class KinectSyncDriver:
             fn.freenect_start_video.restype = ctypes.c_int
             fn.freenect_start_depth.argtypes = [ctypes.c_void_p]
             fn.freenect_start_depth.restype = ctypes.c_int
+            fn.freenect_stop_video.argtypes = [ctypes.c_void_p]
+            fn.freenect_stop_video.restype = ctypes.c_int
+            fn.freenect_stop_depth.argtypes = [ctypes.c_void_p]
+            fn.freenect_stop_depth.restype = ctypes.c_int
+            fn.freenect_close_device.argtypes = [ctypes.c_void_p]
+            fn.freenect_close_device.restype = ctypes.c_int
+            fn.freenect_shutdown.argtypes = [ctypes.c_void_p]
+            fn.freenect_shutdown.restype = ctypes.c_int
             fn.freenect_process_events_timeout.argtypes = [ctypes.c_void_p, ctypes.POINTER(_Timeval)]
             fn.freenect_process_events_timeout.restype = ctypes.c_int
 
@@ -1229,6 +1238,11 @@ class KinectVisionEngine:
                     self._annot_jpg = annot_enc.tobytes()
                     self._depth_jpg = depth_enc.tobytes()
                     self._frame_count += 1
+                    frame_num = self._frame_count
+
+                del results, raw_bgr, annot_bgr, depth_bgr, raw_enc, annot_enc, depth_enc
+                if frame_num % 300 == 0:
+                    gc.collect()
 
             except Exception as exc:
                 logger.warning(f"Kinect vision loop frame error: {exc}")

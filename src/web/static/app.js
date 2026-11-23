@@ -609,7 +609,22 @@ async function startRecording() {
       }
     };
 
+    // Voice Activity Detection (VAD) via Web Audio API (Auto-Send on natural silence)
+    let speechDetected = false;
+    let silenceStartTime = null;
+    let vadAudioCtx = null;
+    let vadAnalyser = null;
+    let vadInterval = null;
+
     mediaRecorder.onstop = async () => {
+      if (vadInterval) {
+        clearInterval(vadInterval);
+        vadInterval = null;
+      }
+      if (vadAudioCtx && vadAudioCtx.state !== 'closed') {
+        vadAudioCtx.close().catch(() => {});
+      }
+
       const blobType = mimeType || 'audio/webm';
       const audioBlob = new Blob(audioChunks, { type: blobType });
 
@@ -630,13 +645,6 @@ async function startRecording() {
     systemStateLabel.textContent = 'LISTENING... (Speak now)';
     responseText.textContent = "Listening... Speak naturally (submits automatically when you finish speaking, or click mic to send).";
 
-    // Voice Activity Detection (VAD) via Web Audio API (Auto-Send on natural silence)
-    let speechDetected = false;
-    let silenceStartTime = null;
-    let vadAudioCtx = null;
-    let vadAnalyser = null;
-    let vadInterval = null;
-
     try {
       vadAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
       const vadSource = vadAudioCtx.createMediaStreamSource(stream);
@@ -649,6 +657,7 @@ async function startRecording() {
       vadInterval = setInterval(() => {
         if (!isRecording) {
           clearInterval(vadInterval);
+          vadInterval = null;
           if (vadAudioCtx && vadAudioCtx.state !== 'closed') {
             vadAudioCtx.close().catch(() => {});
           }
@@ -677,6 +686,10 @@ async function startRecording() {
               // 1.6s of natural silence after speech -> submit
               console.log("Natural silence detected for 1.6s after speech. Submitting.");
               clearInterval(vadInterval);
+              vadInterval = null;
+              if (vadAudioCtx && vadAudioCtx.state !== 'closed') {
+                vadAudioCtx.close().catch(() => {});
+              }
               stopRecording();
             }
           }

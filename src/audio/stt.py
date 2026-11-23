@@ -213,16 +213,35 @@ class WhisperTranscriber:
 
         except Exception as e:
             if "out of memory" in str(e).lower() and self.device == "cuda":
-                logger.warning("CUDA OOM in Whisper. Recovering via CPU int8 fallback...")
+                logger.warning("CUDA OOM in Whisper. Switching persistently to cached CPU int8 fallback...")
                 try:
+                    import gc
+                    import sys
                     from faster_whisper import WhisperModel
-                    cpu_model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
-                    segments, info = cpu_model.transcribe(
+                    self._model = None
+                    gc.collect()
+                    torch_mod = sys.modules.get("torch")
+                    if torch_mod is not None and hasattr(torch_mod, "cuda"):
+                        try:
+                            torch_mod.cuda.empty_cache()
+                        except Exception:
+                            pass
+                    self.device = "cpu"
+                    self.compute_type = "int8"
+                    self._model = WhisperModel(
+                        self.model_size,
+                        device="cpu",
+                        compute_type="int8",
+                        cpu_threads=self.cpu_threads,
+                    )
+                    segments, info = self._model.transcribe(
                         input_source,
                         language=target_lang,
                         beam_size=target_beam,
-                        initial_prompt=initial_prompt,
+                        initial_prompt=effective_prompt,
+                        hotwords=hotwords_str,
                         vad_filter=vad_filter,
+                        vad_parameters=vad_params if vad_filter else None,
                         temperature=0.0,
                         repetition_penalty=1.2,
                         no_repeat_ngram_size=3,

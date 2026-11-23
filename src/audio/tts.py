@@ -219,8 +219,14 @@ def compress_audio_transparent(
             "-f", "mp3", "pipe:1"
         ]
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        pcm = (np.clip(shaped, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
-        out_mp3, _ = proc.communicate(input=pcm)
+        try:
+            pcm = (np.clip(shaped, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
+            out_mp3, _ = proc.communicate(input=pcm, timeout=5.0)
+        except Exception:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            raise
         if out_mp3 and len(out_mp3) > 100:
             return out_mp3, "audio/mpeg", orig_size, len(out_mp3)
     except Exception as e:

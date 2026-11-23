@@ -19,6 +19,9 @@ TARGET_HOST = "127.0.0.1"
 TARGET_PORT = 20128
 
 
+SOCKET_TIMEOUT_SEC = 120.0
+
+
 def pipe_sockets(source: socket.socket, destination: socket.socket):
     try:
         while True:
@@ -37,7 +40,6 @@ def pipe_sockets(source: socket.socket, destination: socket.socket):
 
 def handle_client(client_sock: socket.socket, client_addr):
     target_sock = None
-    deadline = threading.Event()
     # Retry briefly on ConnectionRefusedError so requests sent while OmniRoute is waking from sleep succeed seamlessly
     import time
     t_end = time.monotonic() + 12.0
@@ -55,14 +57,29 @@ def handle_client(client_sock: socket.socket, client_addr):
 
     if target_sock is None:
         logger.error(f"Failed to connect to local OmniRoute on {TARGET_HOST}:{TARGET_PORT}: {last_err}")
-        client_sock.close()
+        try:
+            client_sock.close()
+        except Exception:
+            pass
         return
 
-    # Bi-directional piping in background daemon threads
-    t1 = threading.Thread(target=pipe_sockets, args=(client_sock, target_sock), daemon=True)
-    t2 = threading.Thread(target=pipe_sockets, args=(target_sock, client_sock), daemon=True)
-    t1.start()
-    t2.start()
+    try:
+        client_sock.settimeout(SOCKET_TIMEOUT_SEC)
+        target_sock.settimeout(SOCKET_TIMEOUT_SEC)
+
+        # Bi-directional piping in background daemon threads; join before closing FDs
+        t1 = threading.Thread(target=pipe_sockets, args=(client_sock, target_sock), daemon=True)
+        t2 = threading.Thread(target=pipe_sockets, args=(target_sock, client_sock), daemon=True)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+    finally:
+        for sock in (client_sock, target_sock):
+            try:
+                sock.close()
+            except Exception:
+                pass
 
 
 def main():
