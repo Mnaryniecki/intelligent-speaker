@@ -54,7 +54,7 @@ def test_language_manager_install_activate_and_persist(tmp_path, monkeypatch):
 
     saved = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
     assert saved["audio"]["whisper_language"] == "pl"
-    assert "pl_PL-darkman-medium.onnx" in saved["audio"]["piper_model"]
+    assert "pl_PL-jarvis_wg_glos-medium.onnx" in saved["audio"]["piper_model"]
 
 
 def test_language_tier1_classifier_and_web_api(tmp_path, monkeypatch):

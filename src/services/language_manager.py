@@ -47,8 +47,9 @@ LANGUAGE_CATALOG: Dict[str, Dict[str, Any]] = {
         "name": "Polish",
         "native_name": "Polski",
         "aliases": ["pl", "pl-pl", "polish", "polski", "polsku", "po polsku"],
-        "piper_hf_path": "pl/pl_PL/darkman/medium/pl_PL-darkman-medium.onnx",
-        "voice_label": "Darkman (pl_PL medium)",
+        "piper_hf_path": "pl/pl_PL/jarvis_wg_glos/medium/pl_PL-jarvis_wg_glos-medium.onnx",
+        "piper_hf_url": "https://huggingface.co/WitoldG/polish_piper_models/resolve/main/pl_PL-jarvis_wg_glos-medium.onnx",
+        "voice_label": "Jarvis WG (pl_PL medium)",
         "whisper_language": "pl",
         "barge_in_keywords": ("jarvis", "no", "stop", "nie", "stój", "przestań"),
         "whisper_prompt": (
@@ -291,8 +292,8 @@ class LanguageManager:
                 }
 
             hf_rel = meta["piper_hf_path"]
-            onnx_url = f"{HF_PIPER_BASE_URL}/{hf_rel}"
-            json_url = f"{HF_PIPER_BASE_URL}/{hf_rel}.json"
+            onnx_url = meta.get("piper_hf_url") or f"{HF_PIPER_BASE_URL}/{hf_rel}"
+            json_url = f"{onnx_url}.json"
             logger.info(f"Downloading Piper voice pack for {meta['name']} ({code}): {onnx_url}")
             try:
                 self._download_file(json_url, json_path, timeout=30.0)
