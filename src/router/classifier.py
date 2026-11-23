@@ -75,7 +75,7 @@ class DeterministicClassifier:
             re.IGNORECASE
         )
         self.logs_pattern = re.compile(
-            r"(?:show|read|check|get)\s+(?:serial\s+)?logs?",
+            r"(?:show|read|check|get)\s+serial\s+logs?",
             re.IGNORECASE
         )
 

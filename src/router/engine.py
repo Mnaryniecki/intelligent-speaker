@@ -1062,16 +1062,48 @@ class HybridRouter:
             {
                 "type": "function",
                 "function": {
-                    "name": "get_tuning_settings",
-                    "description": "Read J.A.R.V.I.S.'s current fine-tuning configuration (`config/tuning.yaml`) and live microphone/wake-word/AEC telemetry (read-only)",
-                    "parameters": {"type": "object", "properties": {}}
+                    "name": "read_config_file",
+                    "description": "Read J.A.R.V.I.S.'s unified configuration file (`config/config.yaml`) — either the full YAML file with comments or a specific section ('wake_word', 'vad_and_conversation', 'barge_in_and_aec', 'music_ducking', 'kinect_vision', 'audio', 'network', 'cloud') to inspect settings and thresholds",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "section": {
+                                "type": "string",
+                                "description": "Optional config section name (e.g. 'wake_word', 'barge_in_and_aec', 'kinect_vision', 'audio') or 'all' for the full config.yaml",
+                                "default": "all"
+                            }
+                        }
+                    }
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "diagnose_system_issues",
+                    "description": "Run a full system diagnostic: reads `config/config.yaml` thresholds, live microphone/wake-word/AEC telemetry, Raspberry Pi & Host PC service health (Kinect 3D Vision, Spotify, Kiosk, Ollama, OmniRoute), and recent `journalctl` logs (wake-word scores, near-misses, Sleep Guard events, errors) to explain why an issue happened or what needs tuning/repair",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "focus": {
+                                "type": "string",
+                                "enum": ["all", "wake_word", "audio", "kinect", "services", "logs"],
+                                "description": "Diagnostic area to inspect",
+                                "default": "all"
+                            },
+                            "auto_repair": {
+                                "type": "boolean",
+                                "description": "If true, automatically restart any offline service discovered during diagnosis",
+                                "default": False
+                            }
+                        }
+                    }
                 }
             },
             {
                 "type": "function",
                 "function": {
                     "name": "repair_system_service",
-                    "description": "Self-healing diagnostic and repair tool: restarts and recovers offline or stuck services such as the Kinect 3D Vision Bridge ('kinect'), Host PC Ollama/OmniRoute ('host'), Webots ('webots'), Spotify ('spotify'), TV/HUD Kiosk ('tv'), Audio Router ('audio'), or 'auto' to inspect and repair any unhealthy services",
+                    "description": "Self-healing repair tool: restarts and recovers offline or stuck services such as the Kinect 3D Vision Bridge ('kinect'), Host PC Ollama/OmniRoute ('host'), Webots ('webots'), Spotify ('spotify'), TV/HUD Kiosk ('tv'), Audio Router ('audio'), or 'auto' to restart all unhealthy services",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -1415,9 +1447,16 @@ class HybridRouter:
                 section = _clean_str_arg(args.get("section", "Evolved Traits & Notes"), "Evolved Traits & Notes")
                 res = get_persona_manager().update_file("soul", content=content, mode=mode, section=section)
                 return res.get("message", "Updated SOUL.md.")
-            elif name == "get_tuning_settings":
+            elif name in ("read_config_file", "get_tuning_settings"):
                 from src.services.tuning_config import get_tuning_config
-                return get_tuning_config().get_prompt_summary(self).strip()
+                sec = _clean_str_arg(args.get("section", "all"), "all")
+                return get_tuning_config().read_raw_config(section=sec)
+            elif name == "diagnose_system_issues":
+                import json
+                focus = _clean_str_arg(args.get("focus", "all"), "all")
+                auto_rep = _clean_bool_arg(args.get("auto_repair", False))
+                rep = self.services.device.diagnose_system_issues(router=self, focus=focus, auto_repair=auto_rep)
+                return json.dumps(rep, ensure_ascii=False)
             elif name == "repair_system_service":
                 srv = _clean_str_arg(args.get("service", "auto"), "auto")
                 vis = getattr(self.services, "vision", None) if self.services else None
@@ -1940,7 +1979,7 @@ class HybridRouter:
         """
         p = prompt.strip().lower()
 
-        # Always enable tools for Kinect 3D vision / camera / room inspection & AGENT.md / SOUL.md memory updates
+        # Always enable tools for Kinect 3D vision / camera / room inspection, AGENT.md / SOUL.md, and config / diagnostics
         vision_cues = (
             "what do you see", "what can you see", "do you see", "what am i holding",
             "holding", "in front of you", "in front of the camera", "camera", "kinect",
@@ -1948,6 +1987,8 @@ class HybridRouter:
             "calibrate the room", "co widzisz", "co trzymam", "w pokoju", "kamera",
             "remember that", "remember this", "save that", "note that", "this is you",
             "soul", "agent file", "soul file", "personality", "update your",
+            "config", "threshold", "sensitivity", "diagnose", "diagnostic", "logs", "check log",
+            "woke up", "wake word", "why did you", "broken", "not working", "offline", "fix", "repair",
         )
         if any(vc in p for vc in vision_cues):
             return True

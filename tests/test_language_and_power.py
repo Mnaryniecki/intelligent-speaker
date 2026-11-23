@@ -272,6 +272,20 @@ def test_self_healing_repair_service_and_tuning_config_awareness(tmp_path, monke
     assert "threshold=0.28" in sys_prompt
     assert "sleep_wake_threshold=0.6" in sys_prompt
 
+    # Verify read_config_file and diagnose_system_issues tools are declared and executable
+    from src.schema import QueryContext
+    tool_names = {t["function"]["name"] for t in router._get_tools_spec()}
+    assert {"read_config_file", "diagnose_system_issues", "repair_system_service"}.issubset(tool_names)
+
+    raw_ww = router._execute_tool("read_config_file", {"section": "wake_word"}, QueryContext.create("read wake_word config"))
+    assert "0.28" in raw_ww and "sleep_wake_threshold" in raw_ww
+
+    diag_out = router._execute_tool("diagnose_system_issues", {"focus": "all"}, QueryContext.create("diagnose issues"))
+    diag_data = json.loads(diag_out)
+    assert diag_data["success"] is True
+    assert diag_data["config_thresholds"]["wake_word"]["threshold"] == 0.28
+    assert "findings" in diag_data and isinstance(diag_data["findings"], list)
+
     # Verify Tier 1 classifier and repair_system_service execution for offline Kinect bridge
     clf = DeterministicClassifier()
     m_rep = clf.classify("fix the kinect vision bridge")

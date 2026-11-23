@@ -106,6 +106,27 @@ class TuningConfig:
             return sec[key]
         return default
 
+    def read_raw_config(self, section: Optional[str] = None) -> str:
+        """
+        Reads `config/config.yaml` (full YAML or a specific top-level section) so J.A.R.V.I.S.
+        can inspect all configured parameters and comments when diagnosing issues.
+        """
+        sec_norm = str(section or "").strip().lower()
+        if sec_norm and sec_norm not in ("all", "full", "*"):
+            data = self.get_all()
+            if sec_norm in data:
+                return yaml.safe_dump({sec_norm: data[sec_norm]}, sort_keys=False).strip()
+            # Fuzzy section match (e.g. "wake" -> "wake_word", "aec" -> "barge_in_and_aec", "vision" -> "kinect_vision")
+            for k, v in data.items():
+                if sec_norm in k.lower():
+                    return yaml.safe_dump({k: v}, sort_keys=False).strip()
+        try:
+            if self.path.is_file():
+                return self.path.read_text(encoding="utf-8", errors="ignore").strip()
+        except Exception as exc:
+            logger.debug(f"Failed reading raw config {self.path}: {exc}")
+        return yaml.safe_dump(self.get_all(), sort_keys=False).strip()
+
     def get_prompt_summary(self, router: Any = None) -> str:
         """
         Formats a concise read-only summary of `config/tuning.yaml` and live acoustic telemetry

@@ -1114,3 +1114,156 @@ class DeviceControlService:
             "repaired": repaired,
             "message": f"Diagnosed and restarted: {', '.join(repaired)}.",
         }
+
+    def diagnose_system_issues(
+        self,
+        router: Any = None,
+        focus: str = "all",
+        auto_repair: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Comprehensive diagnostic routine that reads `config/config.yaml`, live microphone/AEC/vision
+        telemetry, active Raspberry Pi & Host PC service states, and recent `journalctl` / host logs
+        so J.A.R.V.I.S. can identify the root cause of wake-word, audio, vision, or service issues.
+        """
+        from src.services.tuning_config import get_tuning_config
+        from src.audio.tts import get_audio_output
+        from src.audio.aec import load_aec_calibration
+
+        tuning = get_tuning_config()
+        cfg = tuning.get_all()
+        findings: List[str] = []
+        service_health: Dict[str, Any] = {}
+
+        # 1. Inspect microphone, wake-word, and AEC configuration vs live telemetry
+        ww_cfg = cfg.get("wake_word", {})
+        aec_cfg = cfg.get("barge_in_and_aec", {})
+        mic_tel = getattr(router, "mic_telemetry", {}) if router is not None else {}
+        aec_cal = load_aec_calibration()
+        cur_out = get_audio_output()
+        cal_out = aec_cal.get(cur_out, {})
+
+        raw_rms = float(mic_tel.get("raw_rms", 0.0) or 0.0)
+        recent_score = float(mic_tel.get("recent_wake_score", 0.0) or 0.0)
+        thr = float(ww_cfg.get("threshold", 0.25))
+        sleep_thr = float(ww_cfg.get("sleep_wake_threshold", 0.55))
+        sleep_rms = float(ww_cfg.get("sleep_min_raw_rms", 0.0018))
+
+        if cal_out:
+            lag_ms = cal_out.get("lag_ms")
+            conf = float(cal_out.get("confidence", 0.0) or 0.0)
+            if conf < 0.35:
+                findings.append(
+                    f"AEC calibration confidence for '{cur_out}' is low ({conf:.2f} at {lag_ms}ms); "
+                    f"re-running 'calibrate the {cur_out} audio delay' is recommended."
+                )
+        else:
+            findings.append(f"No AEC delay calibration found for active audio output '{cur_out}'.")
+
+        # 2. Inspect Kinect 3D Vision Bridge (:9091)
+        vis_srv = getattr(getattr(router, "services", None), "vision", None) if router is not None else None
+        if vis_srv is not None:
+            sc = vis_srv.get_scene(force=True)
+            vis_online = bool(sc.get("online"))
+            service_health["kinect_vision_bridge"] = {
+                "online": vis_online,
+                "fps": sc.get("fps", 0.0),
+                "frame_count": sc.get("frame_count", 0),
+                "webcam_active": sc.get("webcam_active", False),
+                "room_calibrated": bool(sc.get("room_calibration", {}).get("calibrated")),
+            }
+            if not vis_online:
+                findings.append("Kinect 3D Vision Bridge (:9091) is currently OFFLINE or returning 0 frames.")
+                try:
+                    res_klog = self._execute_cmd(
+                        ["tail", "-n", "15", "/tmp/jarvis-host/kinect_vision_bridge.log"],
+                        on_pc=True,
+                        timeout=3.0,
+                    )
+                    if res_klog.returncode == 0 and res_klog.stdout.strip():
+                        service_health["kinect_log_tail"] = res_klog.stdout.strip().splitlines()[-8:]
+                except Exception:
+                    pass
+
+        # 3. Inspect Raspberry Pi 5 local services & recent journalctl events
+        recent_journal_events: List[str] = []
+        if self.is_raspberry_pi():
+            for unit, sys_scope in (
+                ("jarvis-spotify.service", "--user"),
+                ("jarvis-kiosk.service", "system"),
+                ("jarvis-hdmi-mixer.service", "system"),
+            ):
+                try:
+                    cmd = ["systemctl", "--user", "is-active", unit] if sys_scope == "--user" else ["systemctl", "is-active", unit]
+                    r_u = subprocess.run(cmd, capture_output=True, text=True, timeout=2.0, check=False)
+                    st = (r_u.stdout or "").strip() or "unknown"
+                    service_health[unit] = st
+                    if st != "active" and not getattr(router, "is_sleeping", False):
+                        findings.append(f"Raspberry Pi service '{unit}' is '{st}' (expected 'active').")
+                except Exception:
+                    pass
+
+            try:
+                r_j = subprocess.run(
+                    ["sudo", "-n", "journalctl", "_SYSTEMD_USER_UNIT=jarvis.service", "-n", "55", "--no-pager"],
+                    capture_output=True, text=True, timeout=3.0, check=False,
+                )
+                if r_j.returncode == 0 and r_j.stdout:
+                    for ln in r_j.stdout.splitlines():
+                        if any(
+                            k in ln
+                            for k in (
+                                "WAKE-WORD",
+                                "Wake-word near-miss",
+                                "Sleep Guard",
+                                "WAKING J.A.R.V.I.S.",
+                                "BARGE-IN",
+                                "User Query:",
+                                "Action Executed:",
+                                "Response:",
+                                "⚠️",
+                                "ERROR",
+                            )
+                        ):
+                            # Strip leading hostname/pid prefix for concise LLM reading
+                            parts = ln.split("]: ", 1)
+                            ts_prefix = " ".join(ln.split()[:3])
+                            body = parts[1].strip() if len(parts) == 2 else ln.strip()
+                            recent_journal_events.append(f"[{ts_prefix}] {body}")
+            except Exception as exc:
+                logger.debug(f"Could not read jarvis.service journal: {exc}")
+
+        # 4. Optional auto-repair if offline services were found
+        repair_report = None
+        if auto_repair and findings:
+            if not service_health.get("kinect_vision_bridge", {}).get("online", True):
+                repair_report = self.repair_system_service(service="kinect", vision_service=vis_srv)
+            elif any("jarvis-spotify.service" in f for f in findings):
+                repair_report = self.repair_system_service(service="spotify", vision_service=vis_srv)
+
+        if not findings:
+            findings.append("All active services, AEC calibration, and Kinect 3D Vision Bridge are healthy.")
+
+        report = {
+            "success": True,
+            "audio_output": cur_out,
+            "sleeping": bool(getattr(router, "is_sleeping", False)) if router is not None else False,
+            "config_thresholds": {
+                "wake_word": ww_cfg,
+                "barge_in_and_aec": aec_cfg,
+                "vad_and_conversation": cfg.get("vad_and_conversation", {}),
+            },
+            "live_mic_telemetry": {
+                "raw_rms": raw_rms,
+                "recent_wake_score": recent_score,
+                "active_threshold": thr,
+                "sleep_wake_threshold": sleep_thr,
+                "sleep_min_raw_rms": sleep_rms,
+            },
+            "aec_calibration": cal_out,
+            "service_health": service_health,
+            "findings": findings,
+            "recent_journal_events": recent_journal_events[-18:],
+            "repair_executed": repair_report,
+        }
+        return report
