@@ -28,7 +28,7 @@ cloud:
   enabled: true
   provider: "omniroute"
   base_url: "http://192.168.50.210:20129/v1"
-  api_key: "sk-f09e75272f1cbdb8-2b2a93-cc720825"
+  api_key: "" # Loaded from config/secrets.yaml (cloud.api_key) or OMNIROUTE_API_KEY
   model: "antigravity/gemini-3.5-flash-lite"
   timeout_s: 15.0
 

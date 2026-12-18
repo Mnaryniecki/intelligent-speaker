@@ -24,7 +24,7 @@
 | **C. Robot Kinematics & Webots HRI Simulation** | 20% | `██████████████████████████████` **100%** | 🟢 Operational | Webots 7-DOF Franka Panda + claw, inverse kinematics bridge over LAN, FastMCP tool parity |
 | **D. Physical Audio Pipeline (I2S Hardware + ALSA)** | 15% | `██████████████████████████████` **100%** | 🟢 Operational | MAX98357A I2S DAC, voiceHAT I2S mic, WebRTC NS/AGC, ALSA `dmix` multi-stream, Shairport-Sync AirPlay, KDE Connect |
 | **E. Empirical Benchmarking on Target Platform** | 15% | `██████████████████████████████` **100%** | 🟢 Operational | 50-query dataset, automated benchmark harness, latency breakdown figures, resource footprint plots |
-| **F. Thesis Manuscript (LaTeX)** | 15% | `██████████████████████████░░░░` **85%** | 🟡 Finalizing | Empirical tables, system architecture diagrams, and benchmark charts mapped into thesis chapters |
+| **F. Thesis Manuscript (LaTeX)** | 15% | `█████████████████████████████░` **99%** | 🟢 Final Review | Full LaTeX manuscript drafted (Chapters 1--6 & Abstracts); minor supervisor edits pending |
 
 ---
 
@@ -263,3 +263,11 @@ Run the entire verification test suite:
 .venv/bin/pytest tests/ -v
 ```
 **Status:** 55/55 unit and integration tests passing cleanly across both x86_64 workstation and ARM64 Raspberry Pi 5.
+
+---
+
+## 📄 License
+
+This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see the `LICENSE` file for details.
+
+Commercial use without open-sourcing derivative works (including network-hosted services) requires a separate commercial license from the author.

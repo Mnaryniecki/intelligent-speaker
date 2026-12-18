@@ -208,7 +208,15 @@ class HybridRouter:
         cloud_cfg = settings.get("cloud", {})
         self.cloud_enabled = cloud_cfg.get("enabled", False)
         self.cloud_base_url = cloud_cfg.get("base_url", "http://192.168.50.210:20129/v1")
-        self.cloud_api_key = cloud_cfg.get("api_key", "")
+        self.cloud_api_key = cloud_cfg.get("api_key") or os.getenv("OMNIROUTE_API_KEY", "")
+        if not self.cloud_api_key:
+            secrets_path = Path(__file__).resolve().parent.parent.parent / "config" / "secrets.yaml"
+            if secrets_path.is_file():
+                try:
+                    secrets_data = yaml.safe_load(secrets_path.read_text(encoding="utf-8")) or {}
+                    self.cloud_api_key = (secrets_data.get("cloud") or {}).get("api_key", "")
+                except Exception:
+                    pass
         self.cloud_model = cloud_cfg.get("model", "antigravity/gemini-3.5-flash-lite")
         self.cloud_timeout_s = float(cloud_cfg.get("timeout_s", 15.0))
         self.tier_preference = kwargs.get("tier_preference", "auto")
