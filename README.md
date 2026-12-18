@@ -28,17 +28,6 @@
 
 ---
 
-## 🔒 Academic Safeguards & Anti-Plagiarism (JSA) Policy
-
-> [!WARNING]
-> ### REPOSITORY MUST REMAIN STRICTLY PRIVATE BEFORE DEFENSE
-> In Poland, all diploma theses uploaded to the university APD system undergo automated verification through **JSA (*Uniform Anti-Plagiarism System / Jednolity System Antyplagiatowy*)**.  
-> JSA indexes all public web content, including public GitHub repositories and open-access documents:
-> - **If code or thesis text is made public on GitHub prior to your defense**, JSA will flag a high **PRP (*Similarity Percentage Ratio / Procentowy Rozmiar Podobieństwa*)** against your own repository, triggering administrative plagiarism investigations.
-> - **Separation of Concerns:** Software source code resides in this private repository. The LaTeX manuscript directory is maintained strictly separate and blocked by `.gitignore`.
-
----
-
 ## 🏛️ Distributed System Topology
 
 ```
